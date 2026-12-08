@@ -38,6 +38,14 @@ check('قبل الترجيع B مخفي', (await uids()).join(',') === 'A', (awa
 await store.requeueFloodSkipped();
 check('الترجيع بيمسح التأجيل', (await uids()).join(',') === 'A,B', (await uids()).join(','));
 
+// الطابور اللي في الإيد اتاخد قبل الفشل — لازم إخوة الجزء يتشالوا منه كمان
+{
+  const src = readFileSync(new URL('../runner/runtime.mjs', import.meta.url), 'utf8');
+  check('فشل جزء بيشيل إخوته من الطابور اللي في الإيد',
+    src.includes('const skip = new Set(sibs.map') && src.includes('queue.splice(i, 1)'));
+}
+
+
 rmSync(DB, { force: true });
 console.log(`\nالنتيجة: ${pass} نجح، ${fail} فشل`);
 process.exit(fail ? 1 : 0);

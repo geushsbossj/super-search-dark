@@ -361,6 +361,12 @@ export function createRuntime(envIn) {
             if (partInfo && partInfo.base) {
               try {
                 const sibs = await store.listPartSet(partInfo.base);
+                const skip = new Set(sibs.map((x) => x.uid));
+                // الطابور اللي في الإيد اتاخد قبل الفشل، فتأجيل الداتابيز لوحده
+                // ما بيمنعش الأجزاء التانية إنها تحرق اللفة على نفس التنزيل الميت.
+                for (let i = queue.length - 1; i >= 0; i -= 1) {
+                  if (skip.has(queue[i].uid)) queue.splice(i, 1);
+                }
                 for (const sp of sibs) {
                   if (sp.uid !== job.uid) await store.deferItem(sp.uid, waitMin * 60);
                 }

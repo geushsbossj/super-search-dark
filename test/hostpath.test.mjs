@@ -112,7 +112,7 @@ test('فشل جزء بيأجل المجموعة كلها مش الجزء لوح�
   const src = readFileSync(new URL('../runner/runtime.mjs', import.meta.url), 'utf8');
   const at = src.indexOf('المجموعة كلها تتأجل');
   assert.ok(at > 0, 'التأجيل الجماعي مش موجود');
-  const block = src.slice(at, at + 700);
+  const block = src.slice(at, at + 1400);
   assert.match(block, /listPartSet\(partInfo\.base\)/, block.slice(0, 200));
   assert.match(block, /deferItem\(sp\.uid/);
 });
