@@ -197,7 +197,8 @@ async function main() {
   // وده بطيء جداً على أرشيف بالآلاف. البوت بياخدها من الإعدادات.
   const extractLimit = Number(env.EXTRACT_LIMIT || 3);
   const extractEvery = Number(env.EXTRACT_INTERVAL_SECONDS || 90) * 1000;
-  setInterval(() => extractionPass(extractLimit).catch(() => {}), extractEvery);
+  const extractConcurrency = Number(env.EXTRACT_CONCURRENCY || 1);
+  setInterval(() => extractionPass(extractLimit, extractConcurrency).catch(() => {}), extractEvery);
   app.handleTick().catch(() => {});
 
   process.on('SIGTERM', requestStop);

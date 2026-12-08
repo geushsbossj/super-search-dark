@@ -43,6 +43,7 @@ jobs:
           OWNER_IDS: ${{ vars.OWNER_IDS }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           LOOP_SECONDS: '20700'
-          EXTRACT_LIMIT: '10'
+          EXTRACT_LIMIT: '40'
           EXTRACT_INTERVAL_SECONDS: '45'
+          EXTRACT_CONCURRENCY: '8'
         run: node runner/gha.mjs

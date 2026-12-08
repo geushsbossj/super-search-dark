@@ -123,12 +123,16 @@ export function createRuntime(envIn) {
   }
 
   // ── استخراج النص: في نفس العملية، مفيش حد 10 مللي ثانية ──
-  async function extractionPass(limit = 5) {
+  // استخراج بمجموعة عمّال: كذا ملف في نفس الوقت، والطابور بيتفضّى باستمرار.
+  // كل ملف بيتحفظ لوحده أول ما يخلص، فإعادة التشغيل بتكمّل من مكانها.
+  async function extractionPass(limit = 5, concurrency = Number(env.EXTRACT_CONCURRENCY || 1)) {
     const jobs = await store.takeJobs(limit);
     if (!jobs.length) return 0;
-    log(`استخراج: ${jobs.length} ملف`);
+    const workers = Math.max(1, Math.min(concurrency, jobs.length));
+    log(`استخراج: ${jobs.length} ملف · ${workers} في نفس الوقت`);
     let done = 0;
-    for (const job of jobs) {
+    const queue = [...jobs];
+    const work = async (job) => {
       const label = `${job.uid} · ${job.clean_title || job.title}`;
       try {
         const buffer = await downloadFile(job.file_id);
@@ -150,7 +154,16 @@ export function createRuntime(envIn) {
         log(`  ❌ ${label} — ${reason}`);
         await store.ingestText(job.uid, { status: 'skipped', error: reason, extracted_at: now() });
       }
-    }
+    };
+    await Promise.all(
+      Array.from({ length: workers }, async () => {
+        for (;;) {
+          const job = queue.shift();
+          if (!job) return;
+          await work(job);
+        }
+      }),
+    );
     return done;
   }
 
