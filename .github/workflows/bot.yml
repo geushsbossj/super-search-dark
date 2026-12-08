@@ -1,0 +1,41 @@
+# البوت بيشتغل جوه GitHub Actions: سحب رسائل (long polling) + اللوب + الاستخراج.
+# كل job أقصاه 6 ساعات، فبيوقف قبل كده ويبعّت التشغيل اللي بعده على طول.
+name: bot
+
+on:
+  schedule:
+    # شبكة أمان: لو السلسلة اتقطعت لأي سبب، ده بيقوّمها كل 5 ساعات.
+    - cron: '0 */5 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: reven-bot
+  cancel-in-progress: false
+
+permissions:
+  contents: write   # حفظ الداتابيز على فرع state
+  actions: write    # تشغيل الـ job اللي بعده
+
+jobs:
+  bot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: أدوات استخراج النص
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq poppler-utils ffmpeg
+      - name: تشغيل
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          SETUP_CODE: ${{ secrets.SETUP_CODE }}
+          ALLOWED_CHANNELS: ${{ vars.ALLOWED_CHANNELS }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LOOP_SECONDS: '20700'
+        run: node runner/gha.mjs

@@ -1,0 +1,97 @@
+// ═══════════════════════════════════════════════════════════════════════
+//  استخراج النص: القرارات والحسابات — من غير أي I/O
+//
+//  الحقيقة اللي لازم تتقال بصراحة:
+//  الاستخراج الثقيل (PDF، Word، فيديو) ما ينفعش يشتغل جوه Worker على
+//  البلان المجاني: الحد 10 مللي ثانية CPU للفة، وفك PDF لوحده بياخد
+//  عشرات إلى مئات المللي ثانية. وكمان Telegram Bot API ما بيسمحش
+//  بتحميل ملف أكبر من 20 ميجا. فالتصميم:
+//
+//    • الوركر: بيسجّل إن الملف محتاج استخراج، وبيستقبل النص جاهز،
+//      وبيبني عليه فهرس البحث. مفيش أي CPU تقيل.
+//    • extractor (سكربت على جهازك): بيسحب الملفات اللي محتاجة استخراج،
+//      بينزّلها من تيليجرام، بيستخرج النص، ويرجّعه للوركر.
+//
+//  الملف ده بيحدد: أي ملف ينفع يتستخرج، وأي ملف يتخطى وليه،
+//  وإزاي النص المستخرج يتحول لنص بحث.
+// ═══════════════════════════════════════════════════════════════════════
+
+import { normalizeForSearch } from './normalize.js';
+import { splitChunks, extractEntities, extractNumbers } from './entities.js';
+
+// حد تيليجرام نفسه لتحميل أي ملف عن طريق البوت
+export const MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024;
+
+// الأنواع اللي الـ extractor بيعرف يطلع منها نص
+export const EXTRACTABLE_EXT = [
+  'pdf', 'txt', 'md', 'csv', 'srt', 'vtt', 'json', 'rtf',
+  'doc', 'docx', 'odt', 'epub', 'pptx', 'xlsx', 'html', 'htm',
+  'mp4', 'mkv', 'mov', 'webm', 'avi', // بترجمة مدمجة بس
+];
+
+export const DEFAULT_MAX_CHARS = 1200;
+
+/**
+ * الملف ده محتاج استخراج ولا لأ؟
+ * @returns {{status: 'queued'|'skipped', reason?: string}}
+ */
+export function planExtraction(item) {
+  const ext = String(item.ext || '').toLowerCase();
+  const mime = String(item.mime_type || '').toLowerCase();
+  const size = Number(item.size || 0);
+
+  const looksTexty =
+    EXTRACTABLE_EXT.includes(ext) ||
+    mime.startsWith('text/') ||
+    mime.includes('pdf') ||
+    mime.includes('word') ||
+    mime.includes('epub') ||
+    mime.includes('sheet') ||
+    mime.includes('presentation');
+
+  if (!looksTexty) {
+    return { status: 'skipped', reason: `نوع مش مدعوم (${ext || mime || 'غير معروف'})` };
+  }
+  if (size > MAX_DOWNLOAD_BYTES) {
+    return {
+      status: 'skipped',
+      reason: `أكبر من 20 ميجا — تيليجرام ما بيسمحش بتحميله عن طريق البوت`,
+    };
+  }
+  if (size <= 0) {
+    return { status: 'skipped', reason: 'الحجم مش معروف' };
+  }
+  return { status: 'queued' };
+}
+
+/**
+ * بيحوّل النص اللي رجع من الـ extractor لحقول الداتابيز.
+ * النص بيتقصّر (السقف مهم لمساحة D1 المجانية) وبيتحول لنص بحث مطبع.
+ */
+export function applyExtractedText(item, rawText, maxChars = DEFAULT_MAX_CHARS) {
+  const clean = String(rawText || '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (clean.length < 20) {
+    return { status: 'skipped', error: 'مفيش نص مفهوم جوه الملف', text_excerpt: '', text_chars: 0 };
+  }
+
+  const excerpt = clean.slice(0, maxChars);
+
+  // نص البحث بتاع الملف نفسه (الاسم + التاجات + التصنيف).
+  // محتوى الملف بيتفهرس في جدول المقاطع، عشان نعرف مكان كل كلمة.
+  const search_text = normalizeForSearch(
+    [item.clean_title || item.title || '', item.tags || '', item.category || '', item.ext || ''].join(' '),
+  );
+
+  return {
+    status: 'done',
+    text_excerpt: excerpt,
+    text_chars: clean.length,
+    search_text,
+    chunks: splitChunks(excerpt),
+    entities: [...extractEntities(excerpt), ...extractNumbers(excerpt)],
+  };
+}

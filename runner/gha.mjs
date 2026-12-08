@@ -1,0 +1,160 @@
+#!/usr/bin/env node
+// ═══════════════════════════════════════════════════════════════════════
+//  runner بتاع GitHub Actions — نفس الكود، شغّال جوه الـ job.
+//
+//  ليه محتاج حاجة زيادة عن المحلي؟ عشان الـ job بيتبني من الأول كل مرة
+//  وما بيحتفظش بأي حاجة. فبنعمل حاجتين بس:
+//    1) قبل ما نبدأ: بنجيب ملف الداتابيز من فرع اسمه `state`.
+//    2) بعد ما نخلص: بنحفظه تاني على نفس الفرع (commit واحد بس،
+//       عشان الريبو ما يتضخّمش مع كل تشغيل).
+//
+//  الرسائل نفسها مش بتضيع في الفترة بين تشغيلين: تيليجرام بيحتفظ
+//  بالتحديثات 24 ساعة، والـ offset محفوظ جوه الداتابيز نفسها.
+// ═══════════════════════════════════════════════════════════════════════
+
+import { execFileSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdirSync, rmSync, statSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { createRuntime, ROOT } from './runtime.mjs';
+
+const STATE_DIR = '/tmp/reven-state';
+const STATE_FILE = 'reven.db';
+// سقف الـ job 6 ساعات. بنسيب ربع ساعة عشان الحفظ والتنظيف.
+const LOOP_SECONDS = Number(process.env.LOOP_SECONDS || 20_700); // 5س 45د
+const HARD_CAP_SECONDS = 20_400; // 5س 40د — ما نتعداش الـ 6 ساعات أبداً
+
+const repo = process.env.GITHUB_REPOSITORY || '';
+const token = process.env.GITHUB_TOKEN || '';
+const branch = process.env.STATE_BRANCH || 'state';
+
+function git(args, cwd) {
+  return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+}
+
+function remoteUrl() {
+  if (!repo || !token) return null;
+  return `https://x-access-token:${token}@github.com/${repo}.git`;
+}
+
+// ── 1) رجّع الداتابيز من فرع الحالة ──
+function restoreState(dbPath) {
+  const url = remoteUrl();
+  if (!url) {
+    console.log('مفيش GITHUB_TOKEN/REPOSITORY — هبدأ بداتابيز فاضية.');
+    return false;
+  }
+  rmSync(STATE_DIR, { recursive: true, force: true });
+  mkdirSync(STATE_DIR, { recursive: true });
+  try {
+    git(['init', '-q'], STATE_DIR);
+    git(['remote', 'add', 'origin', url], STATE_DIR);
+    git(['fetch', '-q', '--depth=1', 'origin', branch], STATE_DIR);
+    git(['checkout', '-q', '-B', branch, 'FETCH_HEAD'], STATE_DIR);
+    const src = join(STATE_DIR, STATE_FILE);
+    if (!existsSync(src)) {
+      console.log('فرع الحالة موجود بس مفيهوش داتابيز — بداية جديدة.');
+      return false;
+    }
+    mkdirSync(dirname(dbPath), { recursive: true });
+    copyFileSync(src, dbPath);
+    const mb = (statSync(src).size / 1048576).toFixed(1);
+    console.log(`الداتابيز رجعت من فرع ${branch} (${mb} ميجا).`);
+    return true;
+  } catch (err) {
+    console.log(`مش قادر أجيب فرع الحالة (${String(err.message).split('\n')[0]}) — بداية جديدة.`);
+    return false;
+  }
+}
+
+// ── 2) احفظ الداتابيز على فرع الحالة (commit واحد، force push) ──
+function saveState(dbPath) {
+  const url = remoteUrl();
+  if (!url) {
+    console.log('مفيش توكن — الداتابيز هتضيع مع نهاية الـ job.');
+    return false;
+  }
+  try {
+    if (!existsSync(join(STATE_DIR, '.git'))) {
+      rmSync(STATE_DIR, { recursive: true, force: true });
+      mkdirSync(STATE_DIR, { recursive: true });
+      git(['init', '-q'], STATE_DIR);
+      git(['remote', 'add', 'origin', url], STATE_DIR);
+    }
+    const mb = statSync(dbPath).size / 1048576;
+    if (mb > 95) {
+      console.log(`⚠️ الداتابيز ${mb.toFixed(1)} ميجا — GitHub بيرفض أي ملف فوق 100 ميجا.`);
+    }
+    copyFileSync(dbPath, join(STATE_DIR, STATE_FILE));
+    git(['config', 'user.email', 'bot@users.noreply.github.com'], STATE_DIR);
+    git(['config', 'user.name', 'reven archive bot'], STATE_DIR);
+    git(['add', '-f', STATE_FILE], STATE_DIR);
+    try {
+      git(['commit', '-q', '--amend', '--no-edit'], STATE_DIR);
+    } catch {
+      git(['commit', '-q', '-m', `state ${new Date().toISOString()}`], STATE_DIR);
+    }
+    git(['push', '-q', '--force', 'origin', `HEAD:${branch}`], STATE_DIR);
+    console.log(`الداتابيز اتحفظت على فرع ${branch} (${mb.toFixed(1)} ميجا).`);
+    return true;
+  } catch (err) {
+    console.log(`فشل حفظ الحالة: ${String(err.message).split('\n')[0]}`);
+    return false;
+  }
+}
+
+// ── 3) شغّل التشغيل اللي بعده على طول (عشان الفجوة تبقى ثواني) ──
+async function chainNextRun() {
+  if (!repo || !token) return;
+  const workflow = process.env.GITHUB_WORKFLOW || 'bot.yml';
+  const ref = process.env.GITHUB_REF_NAME || 'main';
+  try {
+    const res = await fetch(`https://api.github.com/repos/${repo}/actions/workflows/${workflow}/dispatches`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        accept: 'application/vnd.github+json',
+        'content-type': 'application/json',
+        'user-agent': 'reven-archive-bot',
+      },
+      body: JSON.stringify({ ref }),
+    });
+    console.log(res.ok ? 'التشغيل اللي بعده اتبعت.' : `مش قادر أبعته (${res.status}).`);
+  } catch (err) {
+    console.log(`مش قادر أبعته: ${err.message}`);
+  }
+}
+
+async function main() {
+  // الداتابيز بترجع من الفرع **قبل** ما نفتحها، عشان نفتح النسخة الصح.
+  const dbPath = process.env.DB_PATH || join(ROOT, 'data', 'reven.db');
+  restoreState(dbPath);
+
+  const rt = createRuntime();
+  const { app, env, log, extractionPass, pollLoop, requestStop, DB_PATH, store } = rt;
+
+  const seconds = Math.min(LOOP_SECONDS, HARD_CAP_SECONDS);
+  const until = Date.now() + seconds * 1000;
+  log(`هشتغل ${(seconds / 3600).toFixed(1)} ساعة، وبعدها أحفظ وأكمّل.`);
+
+  setInterval(() => app.handleTick().catch((e) => log(`tick: ${e.message}`)), 60_000);
+  setInterval(() => extractionPass(Number(env.EXTRACT_LIMIT || 3)).catch(() => {}), 90_000);
+  app.handleTick().catch(() => {});
+
+  process.on('SIGTERM', requestStop);
+  process.on('SIGINT', requestStop);
+
+  await pollLoop({ until });
+
+  try {
+    store._db.raw.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    store._db.raw.exec('VACUUM');
+  } catch { /* مش مهم */ }
+  saveState(DB_PATH);
+  await chainNextRun();
+  process.exit(0);
+}
+
+main().catch((err) => {
+  console.error('CRASH', err);
+  process.exit(1);
+});

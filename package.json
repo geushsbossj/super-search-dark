@@ -1,0 +1,26 @@
+{
+  "name": "reven-archive-bot",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Telegram file index bot on Cloudflare Workers + D1 — zero cost, no server, files stay in Telegram",
+  "scripts": {
+    "dev": "wrangler dev --test-scheduled",
+    "deploy": "wrangler deploy",
+    "db:local": "wrangler d1 execute reven_archive --local --file=schema.sql -y",
+    "db:remote": "wrangler d1 execute reven_archive --remote --file=schema.sql -y",
+    "bundle": "wrangler deploy --dry-run --outdir=dist",
+    "test": "node test/unit.test.mjs && node test/archive.test.mjs && node test/extract.test.mjs && node test/local.test.mjs",
+    "test:unit": "node test/unit.test.mjs",
+    "test:extract": "node test/extract.test.mjs",
+    "test:local": "node test/local.test.mjs",
+    "extract": "node extractor/index.mjs",
+    "test:archive": "node test/archive.test.mjs",
+    "bench": "node bench/bench.mjs 100000",
+    "bot": "node runner/local.mjs",
+    "bot:once": "node runner/local.mjs --once"
+  },
+  "devDependencies": {
+    "wrangler": "4.171.1"
+  }
+}

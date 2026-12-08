@@ -1,0 +1,538 @@
+// استقبال رسالة تيليجرام وتنفيذ الأمر.
+// الملف ده pure: بيتكلم مع store و messenger بس (شوف ports.js).
+
+import * as T from './text.js';
+import { classify } from './classify.js';
+import { applyExtractedText } from './extract.js';
+import { smartSearch, parseQuery } from './search.js';
+import { normalizeForSearch } from './normalize.js';
+import { CATEGORY_AR } from './classify.js';
+
+const WEBHOOK_PATH = '/tg';
+
+export { WEBHOOK_PATH };
+
+export async function handleUpdate({ store, messenger, config, origin }, update) {
+  // قناة: كل بوست جديد بيتفهرس لوحده، من غير أي أمر ومن غير رد
+  if (update?.channel_post) {
+    await handleChannelPost({ store, config }, update.channel_post);
+    return;
+  }
+  // تعديل بوست قديم بيتساب (مش عايزين نسخة تانية من نفس الملف)
+  if (update?.edited_channel_post) return;
+
+  const msg = update?.message;
+  if (!msg || !msg.chat) return;
+
+  const chatId = msg.chat.id;
+  const fromId = msg.from?.id;
+  const text = String(msg.text || '').trim();
+
+  // ── أول تشغيل: التفعيل ──
+  let owner = await store.getSetting('owner_id');
+  if (!owner) {
+    if (!canClaim(config, text, fromId)) {
+      await messenger.sendText(chatId, T.LOCKED);
+      return;
+    }
+    owner = await store.claimOwner(fromId);
+    const name = msg.from?.first_name || 'يا صاحبي';
+    await messenger.sendText(chatId, T.WELCOME(name));
+    await messenger.sendText(chatId, T.HELP);
+    return;
+  }
+
+  // ── تفعيل حساب جديد بنفس كود التفعيل (طارق عنده كذا حساب) ──
+  if (/^\/start\b/.test(text) && canClaim(config, text, fromId)) {
+    const owners = await store.getOwners();
+    if (!owners.map(String).includes(String(fromId))) {
+      const list = await store.addOwner(fromId);
+      await messenger.sendText(chatId, T.enrolled(fromId, list.length));
+      return;
+    }
+  }
+
+  // ── مين مسموح له ──
+  // البوت لطارق بس. أي حد تاني بيتم تجاهله في صمت: مفيش رد،
+  // ومفيش أي محتوى من الفهرس ولا أعداد بتتسرّب.
+  if (!isAllowed(config, await store.getOwners(), fromId, owner)) {
+    await store.log('warn', 'blocked_user', String(fromId));
+    return;
+  }
+
+  // ── ملف؟ يتفهرس على طول من غير أي أمر ──
+  const file = extractFile(msg);
+  if (file) {
+    await indexFile({ store, messenger }, msg, file);
+    return;
+  }
+
+  // أي كلام من غير أمر = بحث في كل حاجة
+  if (!text.startsWith('/')) {
+    await searchAndReply({ store, messenger, chatId }, text, null);
+    return;
+  }
+
+  const parts = text.split(/\s+/);
+  const cmd = parts[0].replace(/@\w+$/, '').toLowerCase();
+  const arg = parts.slice(1).join(' ').trim();
+
+  switch (cmd) {
+    case '/start':
+    case '/help': {
+      if (cmd === '/start') {
+        await messenger.sendText(chatId, T.WELCOME(msg.from?.first_name || 'يا صاحبي'));
+      }
+      await messenger.sendText(chatId, T.HELP);
+      return;
+    }
+
+    case '/find':
+    case '/s':
+    case '/domain':
+    case '/user':
+    case '/phone':
+    case '/ip':
+    case '/cookie': {
+      if (!arg) {
+        await messenger.sendText(chatId, T.needArg(`${cmd} مثال`));
+        return;
+      }
+      const kinds = { '/domain': ['domain'], '/user': ['handle'], '/phone': ['phone'], '/ip': ['ip'], '/cookie': ['cookie'] };
+      await searchAndReply({ store, messenger, chatId }, arg, kinds[cmd] || null);
+      return;
+    }
+
+    case '/cat': {
+      if (!arg) {
+        await messenger.sendText(chatId, T.needArg(`/cat كتاب\n(التصنيفات: ${Object.values(CATEGORY_AR).join(' · ')})`));
+        return;
+      }
+      const { filters } = parseQuery(arg.includes(':') ? arg : `cat:${arg}`);
+      const category = filters.category || arg;
+      const rows = await store.listByCategory(category, 20);
+      if (!rows.length) {
+        await messenger.sendText(chatId, `مفيش حاجة في تصنيف "${T.categoryAr(category)}" لسه.`);
+        return;
+      }
+      await messenger.sendText(
+        chatId,
+        `${T.catHeader(T.categoryAr(category), rows.length)}\n\n${rows.map(T.found).join('\n')}`,
+      );
+      return;
+    }
+
+    case '/list': {
+      const rows = await store.listRecent(20);
+      if (!rows.length) {
+        await messenger.sendText(chatId, T.listEmpty);
+        return;
+      }
+      await messenger.sendText(
+        chatId,
+        `${T.listHeader(rows.length)}\n\n${rows.map(T.found).join('\n')}`,
+      );
+      return;
+    }
+
+    case '/review': {
+      const rows = await store.listReview(10);
+      if (!rows.length) {
+        await messenger.sendText(chatId, 'مفيش حاجة محتاجة مراجعة. كل الأسماء واضحة ✅');
+        return;
+      }
+      await messenger.sendText(
+        chatId,
+        `${T.reviewHeader(rows.length)}\n${rows.map(T.found).join('\n')}`,
+      );
+      return;
+    }
+
+    case '/stats': {
+      const s = await store.stats();
+      await messenger.sendText(chatId, T.stats(s, nowSeconds()));
+      return;
+    }
+
+    case '/del': {
+      if (!arg) {
+        await messenger.sendText(chatId, T.needArg('/del a1b2c3d4'));
+        return;
+      }
+      const ok = await store.deleteByUid(arg);
+      await messenger.sendText(chatId, ok ? T.deleted(arg) : T.notFound(arg));
+      return;
+    }
+
+    case '/get': {
+      if (!arg) {
+        await messenger.sendText(chatId, T.needArg('/get a1b2c3d4'));
+        return;
+      }
+      const item = await store.getItem(arg);
+      if (!item) {
+        await messenger.sendText(chatId, T.notFound(arg));
+        return;
+      }
+      const sent = await messenger.sendItem(chatId, item);
+      if (!sent.ok) {
+        await messenger.sendText(chatId, `تيليجرام رفض يبعت الملف: ${sent.description || 'خطأ مش معروف'}`);
+      }
+      return;
+    }
+
+    case '/retry': {
+      if (!arg) {
+        await messenger.sendText(chatId, T.needArg('/retry a1b2c3d4'));
+        return;
+      }
+      const ok = await store.retryByUid(arg);
+      await messenger.sendText(chatId, ok ? T.retried(arg) : T.notFound(arg));
+      return;
+    }
+
+    case '/rename': {
+      const [uid, ...rest] = arg.split(/\s+/);
+      const newTitle = rest.join(' ').trim();
+      if (!uid || !newTitle) {
+        await messenger.sendText(chatId, T.needArg('/rename a1b2c3d4 اسم الملف الصح'));
+        return;
+      }
+      const item = await store.getItem(uid);
+      if (!item) {
+        await messenger.sendText(chatId, T.notFound(uid));
+        return;
+      }
+      const c = classify({
+        title: newTitle,
+        caption: item.tags,
+        mime_type: item.mime_type,
+        kind: item.kind,
+        size: item.size,
+      });
+      await store.saveClassification(item.id, { ...c, title: newTitle, classified_at: nowSeconds() });
+      await messenger.sendText(chatId, T.renamed(uid, c.clean_title));
+      return;
+    }
+
+    case '/add': {
+      const target = msg.reply_to_message;
+      const f = target && extractFile(target);
+      if (!f) {
+        await messenger.sendText(
+          chatId,
+          'ردّ على الملف اللي عايز تفهرسه واكتب /add، أو فوروارد الملف نفسه على طول.',
+        );
+        return;
+      }
+      await indexFile({ store, messenger }, target, f);
+      return;
+    }
+
+    case '/setup': {
+      const hookUrl = `${origin}${WEBHOOK_PATH}`;
+      const r = await setupWebhook({ store, messenger }, hookUrl);
+      await messenger.sendText(chatId, r.ok ? T.setup_ok(hookUrl) : T.setup_fail(r.why));
+      return;
+    }
+
+    case '/ping':
+      await messenger.sendText(chatId, 'شغال ✅');
+      return;
+
+    default:
+      await messenger.sendText(chatId, T.NOT_A_COMMAND);
+  }
+}
+
+// القائمة المسموحة في مكان واحد: OWNER_ID في الإعدادات، أو المالك اللي اتفعّل،
+// زائد ALLOWED_IDS لو حبيت تسمح لحد تاني.
+export function isAllowed(config, owners = [], fromId, legacyOwner) {
+  const id = String(fromId ?? '');
+  if (!id) return false;
+  // القائمة ممكن تيجي من الداتابيز (كل حساب اتفعّل بكود) أو من الإعدادات.
+  if (owners.map(String).includes(id)) return true;
+  if (legacyOwner && id === String(legacyOwner)) return true;
+  if (config.ownerId && id === String(config.ownerId)) return true;
+  return (config.allowedIds || []).includes(id);
+}
+
+export function nowSeconds() {
+  return Math.floor(Date.now() / 1000);
+}
+
+// ── التفعيل ──
+function canClaim(config, text, fromId) {
+  if (config.ownerId) return String(fromId) === config.ownerId;
+  const m = /^\/start(?:@\w+)?(?:\s+(\S+))?/.exec(text);
+  if (!m) return false;
+  if (!config.setupCode) return true; // مفيش كود → أول واحد يفتح البوت
+  return m[1] === config.setupCode;
+}
+
+// ── استخراج الملف من أي نوع رسالة ──
+export function extractFile(msg) {
+  const caption = String(msg.caption || '').trim();
+  const capTitle = caption ? caption.split('\n')[0].slice(0, 80) : '';
+
+  const d = msg.document;
+  if (d) {
+    return {
+      kind: 'document',
+      file_id: d.file_id,
+      file_unique_id: d.file_unique_id,
+      title: d.file_name || capTitle || 'ملف',
+      mime_type: d.mime_type || '',
+      size: d.file_size || 0,
+    };
+  }
+
+  const v = msg.video;
+  if (v) {
+    return {
+      kind: 'video',
+      file_id: v.file_id,
+      file_unique_id: v.file_unique_id,
+      title: v.file_name || capTitle || 'فيديو',
+      mime_type: v.mime_type || 'video/mp4',
+      size: v.file_size || 0,
+    };
+  }
+
+  const a = msg.audio;
+  if (a) {
+    return {
+      kind: 'audio',
+      file_id: a.file_id,
+      file_unique_id: a.file_unique_id,
+      title: a.file_name || a.title || capTitle || 'صوت',
+      mime_type: a.mime_type || 'audio/mpeg',
+      size: a.file_size || 0,
+    };
+  }
+
+  const vo = msg.voice;
+  if (vo) {
+    return {
+      kind: 'voice',
+      file_id: vo.file_id,
+      file_unique_id: vo.file_unique_id,
+      title: capTitle || 'رسالة صوتية',
+      mime_type: vo.mime_type || 'audio/ogg',
+      size: vo.file_size || 0,
+    };
+  }
+
+  const an = msg.animation;
+  if (an) {
+    return {
+      kind: 'animation',
+      file_id: an.file_id,
+      file_unique_id: an.file_unique_id,
+      title: an.file_name || capTitle || 'صورة متحركة',
+      mime_type: an.mime_type || 'video/mp4',
+      size: an.file_size || 0,
+    };
+  }
+
+  if (Array.isArray(msg.photo) && msg.photo.length) {
+    const p = msg.photo[msg.photo.length - 1];
+    return {
+      kind: 'photo',
+      file_id: p.file_id,
+      file_unique_id: p.file_unique_id,
+      title: capTitle || 'صورة',
+      mime_type: 'image/jpeg',
+      size: p.file_size || 0,
+    };
+  }
+
+  return null;
+}
+
+async function indexFile({ store, messenger }, msg, file) {
+  const chatId = msg.chat.id;
+  const caption = String(msg.caption || '').trim();
+
+  const res = await store.addItem({
+    ...file,
+    tags: caption.toLowerCase(),
+    chat_id: msg.chat.id,
+    message_id: msg.message_id,
+    added_by: msg.from?.id,
+  });
+
+  if (res.duplicate) {
+    await messenger.sendText(chatId, T.duplicate(res.uid));
+    return;
+  }
+
+  const row = await store.getItem(res.uid);
+  await messenger.sendText(chatId, T.added(row || { ...file, uid: res.uid }));
+}
+
+// ── القناة ──
+// البوت لازم يكون أدمن في القناة عشان تيليجرام تبعتله channel_post.
+// القناة المسموحة بتتحدد في الإعدادات (ALLOWED_CHANNELS)، مش في الكود.
+// البحث والرد. قاعدة التسليم: نص عادي لحد 20 نتيجة، وأكتر من كده ملف .txt.
+// kinds: لو الأمر محدد نوع (دومين/يوزر/تليفون/IP/كوكي) بنقصر الكيانات عليه.
+export async function searchAndReply({ store, messenger, chatId }, query, kinds = null) {
+  const FULL = 1000;
+  const full = await smartSearch(store, query, { limit: FULL, kinds });
+  const total = full.items.length + full.groups.length;
+
+  if (!total) {
+    await messenger.sendText(chatId, T.findNone(query));
+    return { total: 0 };
+  }
+
+  if (total > 20 && typeof messenger.sendDocument === 'function') {
+    const bytes = new TextEncoder().encode(resultsFile(query, full));
+    const sent = await messenger.sendDocument(chatId, {
+      buffer: bytes,
+      filename: `results-${query.replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 30)}.txt`,
+      caption: `${total} نتيجة لـ "${query}" — كلها في الملف`,
+    });
+    if (sent.ok) return { total, file: true };
+  }
+
+  if (full.groups.length) {
+    const lines = [T.entityHeader(full.groups.length)];
+    for (const g of full.groups) {
+      lines.push('', T.groupLabel(g));
+      for (const h of g.hits) lines.push(T.groupHit(h));
+    }
+    await messenger.sendText(chatId, lines.join('\n'));
+    return { total };
+  }
+
+  const items = full.items.slice(0, 20);
+  const header = (T.RESULTS_HEADER[full.kind] || T.RESULTS_HEADER.exact)(items.length);
+  await messenger.sendText(chatId, `${header}\n\n${items.map((x) => T.found(x)).join('\n')}`);
+  return { total };
+}
+
+// ملف النتايج: كل اللي طلع، بالاسم والكود والتصنيف والحجم والمقتطف
+export function resultsFile(query, res) {
+  const lines = [
+    `نتايج البحث عن: ${query}`,
+    `العدد: ${res.items.length + res.groups.length}`,
+    `التاريخ: ${new Date().toISOString()}`,
+    '─'.repeat(60),
+    '',
+  ];
+  res.items.forEach((it, i) => {
+    lines.push(`${i + 1}. ${it.clean_title || it.title}`);
+    lines.push(`   الكود: ${it.uid} · ${T.categoryAr(it.category)} · ${T.fmtSize(it.size)}`);
+    if (it.snippet) lines.push(`   جوه الملف: ${String(it.snippet).replace(/\s+/g, ' ').slice(0, 200)}`);
+    lines.push('');
+  });
+  for (const g of res.groups) {
+    lines.push(`■ ${g.label} (${g.kind}) — ${g.hits.length} ملف`);
+    for (const h of g.hits) {
+      lines.push(`   • ${h.title} · ${h.uid} · موضع ${h.char_start}`);
+      if (h.snippet) lines.push(`     ${String(h.snippet).replace(/\s+/g, ' ').slice(0, 200)}`);
+    }
+    lines.push('');
+  }
+  return lines.join('\n');
+}
+
+export function isAllowedChannel(config, chatId) {
+  const list = (config?.allowedChannels || []).map(String);
+  return list.includes(String(chatId));
+}
+
+async function handleChannelPost({ store, config }, post) {
+  const chatId = post?.chat?.id;
+  if (!chatId) return;
+  if (!isAllowedChannel(config, chatId)) {
+    await store.log('warn', 'blocked_channel', String(chatId));
+    return;
+  }
+
+  const owner = await store.getSetting('owner_id');
+  const base = {
+    chat_id: chatId,
+    message_id: post.message_id,
+    added_by: owner ? Number(owner) : null,
+  };
+
+  const file = extractFile(post);
+  if (file) {
+    const res = await store.addItem({
+      ...file,
+      tags: String(post.caption || '').toLowerCase(),
+      ...base,
+    });
+    await store.log('info', res.duplicate ? 'channel_dup' : 'channel_add', res.uid);
+    return;
+  }
+
+  // بوست نصي: النص نفسه بيتفهرس كأنه محتوى ملف
+  const text = String(post.text || '').trim();
+  if (text.length < 40) return;
+  const key = `ch:${chatId}:${post.message_id}`;
+  const res = await store.addItem({
+    kind: 'post',
+    file_id: `text:${key}`,
+    file_unique_id: key,
+    title: text.split('\n')[0].slice(0, 80),
+    mime_type: 'text/plain',
+    size: text.length,
+    tags: '',
+    ...base,
+  });
+  if (res.duplicate) return;
+  const row = await store.getItem(res.uid);
+  const out = applyExtractedText(row || {}, text, config.extractMaxChars);
+  await store.ingestText(res.uid, { ...out, extracted_at: nowSeconds() });
+  await store.log('info', 'channel_text', res.uid);
+}
+
+// ── ظبط الويبهوك ──
+export async function setupWebhook({ store, messenger }, hookUrl) {
+  const secret = randomHex(24);
+  const r = await messenger.setWebhook(hookUrl, secret);
+  if (!r.ok) return { ok: false, why: r.description || 'خطأ مش معروف' };
+  await store.setSetting('webhook_secret', secret);
+  await store.setSetting('webhook_url', hookUrl);
+  await store.setSetting('last_heal', nowSeconds());
+  return { ok: true };
+}
+
+export function randomHex(bytes = 4) {
+  const b = new Uint8Array(bytes);
+  crypto.getRandomValues(b);
+  return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+}
+
+// صفحة أول فتحة: بتظبط الويبهوك لوحدها، لأن البوت من غير ويبهوك
+// ما بيستقبلش أي رسالة، فمفيش /start يشتغل من الأساس.
+export async function firstRun({ store, messenger, origin }) {
+  const hookUrl = `${origin}${WEBHOOK_PATH}`;
+  const stored = await store.getSetting('webhook_url');
+  const secret = await store.getSetting('webhook_secret');
+
+  let note = 'الويبهوك كان متظبط خلاص.';
+  if (stored !== hookUrl || !secret) {
+    const r = await setupWebhook({ store, messenger }, hookUrl);
+    note = r.ok ? `الويبهوك اتظبط على:\n${hookUrl}` : `الويبهوك مظبطش. تيليجرام قال: ${r.why}`;
+  }
+
+  const me = await messenger.getMe();
+  const owner = await store.getSetting('owner_id');
+
+  // مفيش أي محتوى من الفهرس ولا أعداد هنا: الصفحة دي مفتوحة لأي حد يعرف الرابط
+  return [
+    'reven archive bot',
+    '',
+    note,
+    me.ok && me.username ? `البوت: @${me.username}` : 'البوت: معرفتش أجيب اسمه، راجع توكن البوت.',
+    owner
+      ? 'البوت متفعّل ومقفول على صاحبه.'
+      : 'لسه مفيش مالك. ابعت /start ومعاه كود التفعيل من حسابك في تيليجرام.',
+    '',
+    'كود التفعيل في SETUP_CODE جوه wrangler.toml.',
+  ].join('\n');
+}

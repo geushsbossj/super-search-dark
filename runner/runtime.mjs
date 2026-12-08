@@ -1,0 +1,176 @@
+// ═══════════════════════════════════════════════════════════════════════
+//  الـ runtime المشترك: نفس الكود بيشتغل على جهازك وعلى GitHub Actions.
+//  الفرق الوحيد إن اللي بيشغّله هو اللي بيحدد امتى يقف (deadline).
+//
+//  كل حاجة هنا فوق طبقة التخزين (store) والمراسلة (messenger):
+//  لو حبيت تنقل لـ D1 أو أي حاجة تانية، بتغيّر adapter واحد بس.
+// ═══════════════════════════════════════════════════════════════════════
+
+import { readFileSync, mkdirSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createApp } from '../src/app.js';
+import { readConfig } from '../src/core/ports.js';
+import { createSqliteStore, ensureSchema } from '../src/adapters/node/store-sqlite.mjs';
+import { createTelegramMessenger } from '../src/adapters/telegram-api.js';
+import { extractText } from '../extractor/extract-text.mjs';
+import { applyExtractedText } from '../src/core/extract.js';
+
+export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
+// ── قراءة الإعدادات: من البيئة، وبتكمّل من .env لو موجود ──
+export function loadEnv() {
+  const env = { ...process.env };
+  // data/.env هو المكان الافتراضي للأسرار (data/ مستثنى من git)
+  for (const file of [join(ROOT, 'data', '.env'), join(ROOT, '.env'), join(ROOT, 'runner', '.env')]) {
+    try {
+      for (const line of readFileSync(file, 'utf8').split(/\r?\n/)) {
+        const t = line.trim();
+        if (!t || t.startsWith('#')) continue;
+        const eq = t.indexOf('=');
+        if (eq === -1) continue;
+        const k = t.slice(0, eq).trim();
+        const v = t.slice(eq + 1).trim().replace(/^["']|["']$/g, '');
+        if (!(k in env)) env[k] = v;
+      }
+    } catch {
+      // مفيش ملف، ماشي
+    }
+  }
+  return env;
+}
+
+export function createRuntime(envIn) {
+  const env = envIn || loadEnv();
+  if (!env.TELEGRAM_BOT_TOKEN) {
+    throw new Error('ناقص TELEGRAM_BOT_TOKEN. حطه في .env في جذر المشروع.');
+  }
+
+  const DB_PATH = env.DB_PATH || join(ROOT, 'data', 'reven.db');
+  mkdirSync(dirname(DB_PATH), { recursive: true });
+
+  const store = createSqliteStore(DB_PATH, { searchMode: env.SEARCH_MODE });
+  ensureSchema(store._db, readFileSync(join(ROOT, 'schema.sql'), 'utf8'));
+
+  const config = readConfig(env);
+  const messenger = createTelegramMessenger(env);
+  const app = createApp({ store, messenger, config });
+
+  // باسوردات الأرشيف: من البيئة أو من data/archive-passwords.txt (مش في الريبو).
+  // ما بتتطبعش ولا تتسجل في اللوج أبداً.
+  function loadPasswords() {
+    const fromEnv = String(env.ARCHIVE_PASSWORDS || '');
+    const raw = fromEnv || (() => {
+      try {
+        return readFileSync(join(ROOT, 'data', 'archive-passwords.txt'), 'utf8');
+      } catch {
+        return '';
+      }
+    })();
+    return String(raw)
+      .split(/[\n,]+/)
+      .map((x) => x.trim())
+      .filter(Boolean);
+  }
+  const passwords = loadPasswords();
+
+  const log = (...a) => console.log(`[${new Date().toISOString()}]`, ...a);
+  const now = () => Math.floor(Date.now() / 1000);
+
+  // ── تنزيل ملف من تيليجرام (نفس حد الـ 20 ميجا على أي استضافة) ──
+  async function downloadFile(fileId) {
+    const api = String(env.TELEGRAM_API_BASE || 'https://api.telegram.org').replace(/\/+$/, '');
+    const token = env.TELEGRAM_BOT_TOKEN;
+    const info = await (
+      await fetch(`${api}/bot${token}/getFile`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ file_id: fileId }),
+      })
+    ).json();
+    if (!info.ok) throw new Error(info.description || 'getFile فشل');
+    const res = await fetch(`${api}/file/bot${token}/${info.result.file_path}`);
+    if (!res.ok) throw new Error(`تحميل الملف رجّع ${res.status}`);
+    return Buffer.from(await res.arrayBuffer());
+  }
+
+  // ── استخراج النص: في نفس العملية، مفيش حد 10 مللي ثانية ──
+  async function extractionPass(limit = 5) {
+    const jobs = await store.takeJobs(limit);
+    if (!jobs.length) return 0;
+    log(`استخراج: ${jobs.length} ملف`);
+    let done = 0;
+    for (const job of jobs) {
+      const label = `${job.uid} · ${job.clean_title || job.title}`;
+      try {
+        const buffer = await downloadFile(job.file_id);
+        const { text, method, files } = extractText({
+          buffer, ext: job.ext, mime: job.mime_type, passwords,
+        });
+        const applied = applyExtractedText(job, text, config.extractMaxChars);
+        // كل ملف جوه الأرشيف بيتسجل: نجح ولا فشل وليه (مفيش حاجة بتضيع في صمت)
+        const detail = files ? { result: JSON.stringify(files).slice(0, 900) } : {};
+        await store.ingestText(job.uid, { ...applied, ...detail, extracted_at: now() });
+        if (applied.status === 'done') {
+          log(`  ✅ ${label} — ${applied.text_chars} حرف (${method})`);
+          done += 1;
+        } else {
+          log(`  ⚠️ ${label} — ${applied.error}`);
+        }
+      } catch (err) {
+        const reason = String(err?.message || err).slice(0, 250);
+        log(`  ❌ ${label} — ${reason}`);
+        await store.ingestText(job.uid, { status: 'skipped', error: reason, extracted_at: now() });
+      }
+    }
+    return done;
+  }
+
+  // ── سحب الرسائل (long polling) ──
+  //  الـ offset بيتحفظ في الداتابيز بعد كل دفعة، فلو العملية وقفت
+  //  في أي لحظة، اللي بعدها بيكمّل من نفس المكان بالظبط: مفيش رسالة
+  //  بتتعالج مرتين ومفيش رسالة بتضيع (تيليجرام بيحتفظ بيها 24 ساعة).
+  const state = { stop: false };
+  function requestStop() {
+    state.stop = true;
+  }
+
+  async function pollLoop({ until = Infinity, onCycle } = {}) {
+    let offset = Number(await store.getSetting('tg_offset')) || 0;
+    const cleared = await messenger.deleteWebhook();
+    if (cleared.ok) log('الويبهوك اتلغى، هسحب الرسائل بنفسي (long polling).');
+    log(`السحب بدأ من update_id ${offset}`);
+
+    while (!state.stop && Date.now() < until) {
+      try {
+        const r = await messenger.getUpdates(offset, 25);
+        if (r.ok && Array.isArray(r.result) && r.result.length) {
+          for (const update of r.result) {
+            offset = update.update_id + 1;
+            try {
+              await app.handleUpdate(update);
+            } catch (err) {
+              log(`خطأ في تحديث ${update.update_id}: ${err.message}`);
+            }
+            // بعد كل تحديث: لو العملية هتتقفل، ما نضيّعش اللي بعده
+            await store.setSetting('tg_offset', offset);
+          }
+        } else if (!r.ok) {
+          log(`getUpdates: ${r.description || 'فشل'}`);
+          await new Promise((res) => setTimeout(res, 5000));
+        }
+      } catch (err) {
+        log(`خطأ في السحب: ${err.message}`);
+        await new Promise((res) => setTimeout(res, 5000));
+      }
+      if (onCycle) await onCycle();
+    }
+    log(`السحب وقف عند update_id ${offset}`);
+    return offset;
+  }
+
+  return {
+    env, DB_PATH, store, config, messenger, app, passwords,
+    log, now, downloadFile, extractionPass, pollLoop, requestStop,
+  };
+}

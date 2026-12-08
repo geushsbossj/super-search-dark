@@ -1,0 +1,470 @@
+// ═══════════════════════════════════════════════════════════════════════
+//  التخزين على أي داتابيز SQLite-متوافقة (D1، SQLite محلي، LibSQL…)
+//  بينفّذ واجهة store اللي في core/ports.js. ده الملف الوحيد في المشروع
+//  اللي فيه SQL، وده اللي بيخلي نفس الكود يشتغل على كلاودفلير وعلى جهازك.
+//
+//  المتطلب الوحيد: prepare(sql).bind(...).all()/.first()/.run() بشكل D1.
+//  عشان تضيف داتابيز جديدة، بتكتب ملف صغير بيترجم واجهتها للشكل ده
+//  (شوف adapters/node/store-sqlite.mjs).
+// ═══════════════════════════════════════════════════════════════════════
+
+import { normalizeForSearch } from '../core/normalize.js';
+
+const ROW_FIELDS =
+  'i.uid, i.clean_title, i.title, i.size, i.status, i.category, i.ext, i.tags, ' +
+  'i.search_text, i.confidence, i.added_at, i.kind, i.needs_review, ' +
+  'i.text_status, i.text_excerpt, i.text_chars';
+
+const ALLOWED_PATCH = [
+  'title', 'clean_title', 'ext', 'category', 'tags', 'search_text',
+  'confidence', 'needs_review', 'classified_at', 'mime_type', 'size',
+  'text_status', 'text_excerpt', 'text_chars', 'extracted_at', 'extract_error',
+];
+
+const now = () => Math.floor(Date.now() / 1000);
+
+export function createSqlStore(db, options = {}) {
+  // auto = جرّب FTS5 ولو فشل ارجع لـ LIKE. like = LIKE بس (للمقارنة والاختبار).
+  const searchMode = String(options.searchMode || 'auto').toLowerCase();
+
+  async function all(sql, ...binds) {
+    const { results } = await db.prepare(sql).bind(...binds).all();
+    return results || [];
+  }
+
+  async function first(sql, ...binds) {
+    return db.prepare(sql).bind(...binds).first();
+  }
+
+  async function run(sql, ...binds) {
+    return db.prepare(sql).bind(...binds).run();
+  }
+
+  // ── الإعدادات ──
+  async function getSetting(key) {
+    const row = await first('SELECT value FROM settings WHERE key = ?', key);
+    return row ? row.value : null;
+  }
+
+  async function setSetting(key, value) {
+    await run(
+      `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      key,
+      String(value),
+      now(),
+    );
+  }
+
+  async function delSetting(key) {
+    await run('DELETE FROM settings WHERE key = ?', key);
+  }
+
+  // ── المالكين: قائمة، كل واحد بيتفعّل بكود التفعيل مرة واحدة ──
+  async function getOwners() {
+    const raw = await getSetting('owners');
+    try {
+      const list = JSON.parse(raw || '[]');
+      return Array.isArray(list) ? list.map(String) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  async function addOwner(userId) {
+    const id = String(userId);
+    const list = await getOwners();
+    // أول حساب اتسجل قبل ما القائمة تتوجد: بنضمه للقائمة الأول
+    const legacy = await getSetting('owner_id');
+    if (legacy && !list.includes(String(legacy))) list.unshift(String(legacy));
+    if (!list.includes(id)) list.push(id);
+    await setSetting('owners', JSON.stringify(list));
+    await claimOwner(id); // أول واحد يبقى owner_id
+    return list;
+  }
+
+  async function claimOwner(userId) {
+    const existing = await getSetting('owner_id');
+    if (existing) return existing;
+    await run(
+      `INSERT INTO settings (key, value, updated_at) VALUES ('owner_id', ?, ?)
+       ON CONFLICT(key) DO NOTHING`,
+      String(userId),
+      now(),
+    );
+    return getSetting('owner_id');
+  }
+
+  // ── الملفات ──
+  // نص بحث مبدئي من الاسم والكابشن، عشان الملف يبقى قابل للبحث
+  // من أول ثانية حتى قبل ما اللوب يصنّفه.
+  async function addItem(it) {
+    const uid = randomHex(4);
+    const t = now();
+    const provisional = normalizeForSearch(`${it.title || ''} ${it.tags || ''}`);
+
+    const res = await run(
+      `INSERT OR IGNORE INTO items
+         (uid, file_id, file_unique_id, kind, title, mime_type, size, tags,
+          chat_id, message_id, added_by, added_at, status, search_text, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+      uid,
+      it.file_id,
+      it.file_unique_id || null,
+      it.kind || 'document',
+      it.title,
+      it.mime_type || '',
+      it.size || 0,
+      it.tags || '',
+      it.chat_id ?? null,
+      it.message_id ?? null,
+      it.added_by ?? null,
+      t,
+      provisional,
+      t,
+    );
+
+    if ((res?.meta?.changes ?? 0) > 0) return { uid, duplicate: false };
+
+    const existing = it.file_unique_id
+      ? await first('SELECT uid FROM items WHERE file_unique_id = ?', it.file_unique_id)
+      : null;
+    return { uid: existing ? existing.uid : uid, duplicate: true };
+  }
+
+  async function getItem(uid) {
+    return first('SELECT * FROM items WHERE uid = ?', uid);
+  }
+
+  async function saveClassification(id, patch) {
+    const sets = [];
+    const binds = [];
+    for (const key of ALLOWED_PATCH) {
+      if (!(key in patch)) continue;
+      sets.push(`${key} = ?`);
+      let value = patch[key];
+      if (Array.isArray(value)) value = value.join(' ');
+      if (key === 'needs_review') value = value ? 1 : 0;
+      binds.push(value ?? null);
+    }
+    if (!sets.length) return;
+    sets.push('updated_at = ?');
+    binds.push(now(), id);
+    await run(`UPDATE items SET ${sets.join(', ')} WHERE id = ?`, ...binds);
+  }
+
+  async function deleteByUid(uid) {
+    const res = await run('DELETE FROM items WHERE uid = ?', uid);
+    return (res?.meta?.changes ?? 0) > 0;
+  }
+
+  async function retryByUid(uid) {
+    const res = await run(
+      `UPDATE items SET status = 'pending', attempts = 0, cursor = NULL,
+              last_error = NULL, locked_at = NULL, updated_at = ?
+        WHERE uid = ? AND status IN ('failed', 'done')`,
+      now(),
+      uid,
+    );
+    return (res?.meta?.changes ?? 0) > 0;
+  }
+
+  // ── اللوب ──
+  async function claimNext(staleBefore) {
+    const t = now();
+    return first(
+      `UPDATE items
+          SET status = 'working', locked_at = ?, ticks = ticks + 1, updated_at = ?
+        WHERE id = (
+          SELECT id FROM items
+           WHERE status = 'pending'
+              OR (status = 'working' AND COALESCE(locked_at, 0) < ?)
+           ORDER BY id ASC
+           LIMIT 1
+        )
+        RETURNING *`,
+      t,
+      t,
+      staleBefore,
+    );
+  }
+
+  async function finishItem(id, patch) {
+    const t = now();
+    const sets = ['locked_at = NULL', 'updated_at = ?'];
+    const binds = [t];
+
+    if (patch.status) { sets.push('status = ?'); binds.push(patch.status); }
+    if ('result' in patch) { sets.push('result = ?'); binds.push(patch.result); }
+    if ('cursor' in patch) { sets.push('cursor = ?'); binds.push(patch.cursor); }
+    if ('error' in patch) { sets.push('last_error = ?'); binds.push(patch.error); }
+    if ('attempts' in patch) { sets.push('attempts = ?'); binds.push(patch.attempts); }
+
+    binds.push(id);
+    await run(`UPDATE items SET ${sets.join(', ')} WHERE id = ?`, ...binds);
+  }
+
+  // ── البحث ──
+  function filterClauses(filters) {
+    const where = [];
+    const binds = [];
+    if (filters.category) { where.push('i.category = ?'); binds.push(filters.category); }
+    if (filters.ext) { where.push('i.ext = ?'); binds.push(filters.ext); }
+    if (filters.kind) { where.push('i.kind = ?'); binds.push(filters.kind); }
+    if (filters.tag) { where.push("i.tags LIKE ? ESCAPE '\\'"); binds.push(`%${filters.tag}%`); }
+    return { where, binds };
+  }
+
+  async function searchFts(tokens, mode, filters, limit) {
+    const { where, binds } = filterClauses(filters);
+    const params = [];
+    let sql = `SELECT ${ROW_FIELDS} FROM items_fts JOIN items i ON i.id = items_fts.rowid`;
+
+    if (tokens.length) {
+      const expr = tokens.map((t) => `${t}*`).join(mode === 'any' ? ' OR ' : ' AND ');
+      where.unshift('items_fts MATCH ?');
+      params.push(expr);
+    }
+    sql += ` WHERE ${where.length ? where.join(' AND ') : '1=1'}`;
+    sql += tokens.length ? ' ORDER BY items_fts.rank LIMIT ?' : ' ORDER BY i.added_at DESC LIMIT ?';
+
+    return all(sql, ...params, ...binds, limit);
+  }
+
+  async function searchLike(tokens, mode, filters, limit) {
+    const { where, binds } = filterClauses(filters);
+    const params = [];
+    if (tokens.length) {
+      const clauses = tokens.map(() => "i.search_text LIKE ? ESCAPE '\\'");
+      where.unshift(`(${clauses.join(mode === 'any' ? ' OR ' : ' AND ')})`);
+      for (const t of tokens) params.push(`%${String(t).slice(0, 15)}%`);
+    }
+    const sql = `SELECT ${ROW_FIELDS} FROM items i
+                  WHERE ${where.length ? where.join(' AND ') : '1=1'}
+                  ORDER BY i.added_at DESC LIMIT ?`;
+    return all(sql, ...params, ...binds, limit);
+  }
+
+  async function searchCandidates({ tokens = [], mode = 'all', filters = {}, limit = 40 }) {
+    if (searchMode === 'like') return searchLike(tokens, mode, filters, limit);
+    try {
+      return await searchFts(tokens, mode, filters, limit);
+    } catch (err) {
+      // لو الداتابيز مش فيها FTS5، بنكمل بالـ LIKE بدل ما البحث يقع
+      await log('warn', 'fts_fallback', String(err?.message || err));
+      return searchLike(tokens, mode, filters, limit);
+    }
+  }
+
+  async function recent(limit = 300, filters = {}) {
+    const f = filterClauses(filters);
+    return all(
+      `SELECT ${ROW_FIELDS} FROM items i
+        WHERE ${f.where.length ? f.where.join(' AND ') : '1=1'}
+        ORDER BY i.added_at DESC LIMIT ?`,
+      ...f.binds,
+      limit,
+    );
+  }
+
+  async function listRecent(limit = 20) {
+    return all(`SELECT ${ROW_FIELDS} FROM items i ORDER BY i.added_at DESC, i.id DESC LIMIT ?`, limit);
+  }
+
+  async function listByCategory(category, limit = 20) {
+    return all(
+      `SELECT ${ROW_FIELDS} FROM items i WHERE i.category = ? ORDER BY i.added_at DESC LIMIT ?`,
+      category,
+      limit,
+    );
+  }
+
+  async function listReview(limit = 10) {
+    return all(
+      `SELECT ${ROW_FIELDS} FROM items i WHERE i.needs_review = 1 ORDER BY i.added_at DESC LIMIT ?`,
+      limit,
+    );
+  }
+
+  // ── طابور الاستخراج ──
+  async function takeJobs(limit = 20) {
+    return all(
+      `SELECT uid, file_id, title, clean_title, mime_type, size, ext, kind
+         FROM items WHERE text_status = 'queued' ORDER BY id ASC LIMIT ?`,
+      limit,
+    );
+  }
+
+  // بيكتب نتيجة الاستخراج. لو النص اتخزن، search_text بيتحدث
+  // والـ trigger بيحدّث فهرس البحث لوحده.
+  async function ingestText(uid, patch) {
+    const sets = [];
+    const binds = [];
+    const map = {
+      status: 'text_status',
+      text_excerpt: 'text_excerpt',
+      text_chars: 'text_chars',
+      search_text: 'search_text',
+      extracted_at: 'extracted_at',
+      error: 'extract_error',
+      result: 'result',
+    };
+    for (const [key, column] of Object.entries(map)) {
+      if (!(key in patch)) continue;
+      sets.push(`${column} = ?`);
+      binds.push(patch[key] ?? null);
+    }
+    if (!sets.length) return;
+    sets.push('updated_at = ?');
+    binds.push(now(), uid);
+    await run(`UPDATE items SET ${sets.join(', ')} WHERE uid = ?`, ...binds);
+
+    // المقاطع والكيانات: بنمسح القديم ونكتب الجديد (عشان التكرار يبقى آمن)
+    if (patch.chunks || patch.entities) {
+      const row = await first('SELECT id FROM items WHERE uid = ?', uid);
+      if (!row) return;
+      await run('DELETE FROM chunks WHERE item_id = ?', row.id);
+      await run('DELETE FROM entities WHERE item_id = ?', row.id);
+      for (const c of patch.chunks || []) {
+        await run(
+          'INSERT INTO chunks (item_id, ord, char_start, text, search_text) VALUES (?, ?, ?, ?, ?)',
+          row.id, c.ord, c.char_start, c.text, c.search_text,
+        );
+      }
+      for (const e of patch.entities || []) {
+        await run(
+          'INSERT INTO entities (item_id, kind, value, norm, char_start, context) VALUES (?, ?, ?, ?, ?, ?)',
+          row.id, e.kind, e.value, e.norm, e.char_start, e.context,
+        );
+      }
+    }
+  }
+
+  // ── البحث جوه المحتوى والكيانات ──
+  async function searchChunks({ tokens = [], mode = 'all', limit = 30 }) {
+    if (!tokens.length) return [];
+    const expr = tokens.map((t) => `${t}*`).join(mode === 'any' ? ' OR ' : ' AND ');
+    try {
+      return await all(
+        `SELECT c.char_start, c.text AS chunk_text, i.uid, i.clean_title, i.title,
+                i.category, i.ext, i.size, i.added_at, i.status
+           FROM chunks_fts
+           JOIN chunks c ON c.id = chunks_fts.rowid
+           JOIN items i ON i.id = c.item_id
+          WHERE chunks_fts MATCH ?
+          ORDER BY chunks_fts.rank LIMIT ?`,
+        expr,
+        limit,
+      );
+    } catch (err) {
+      await log('warn', 'chunks_fts_fallback', String(err?.message || err));
+      const clauses = tokens.map(() => "c.search_text LIKE ? ESCAPE '\\'");
+      const binds = tokens.map((t) => `%${String(t).slice(0, 15)}%`);
+      return all(
+        `SELECT c.char_start, c.text AS chunk_text, i.uid, i.clean_title, i.title,
+                i.category, i.ext, i.size, i.added_at, i.status
+           FROM chunks c JOIN items i ON i.id = c.item_id
+          WHERE ${clauses.join(mode === 'any' ? ' OR ' : ' AND ')} LIMIT ?`,
+        ...binds,
+        limit,
+      );
+    }
+  }
+
+  // الكيانات: مطابقة تامة أو بادئة.
+  // مهم: LIKE 'x%' مش بيستخدم الفهرس إلا لو case_sensitive_like متظبط،
+  // فبنستخدم مدى (>= x AND <= x+\uffff) وهو بيمشي على idx_entities_norm
+  // مباشرة. ده الفرق بين 1.5 ثانية و20 مللي على 575 ألف كيان.
+  async function searchEntities({ tokens = [], phrase = '', kinds = null, mode = 'all', limit = 30 }) {
+    if (!tokens.length && !phrase) return [];
+    // سقف 8 كلمات: تحمّل الغلطات بيولّد عشرات البدائل، وكل بديل استعلام.
+    const t = tokens.slice(0, 8);
+    const clauses = [];
+    const binds = [];
+    for (const tok of t) {
+      const x = String(tok).slice(0, 20);
+      clauses.push('(e.norm = ? OR (e.norm >= ? AND e.norm <= ?))');
+      binds.push(x, x, `${x}\uffff`);
+    }
+    // العبارة كاملة (إيميل/لينك/رقم): تطابق تام، ولو كلمة واحدة ممكن "جواها".
+    let phraseSql = '';
+    if (phrase) {
+      const ph = phrase.slice(0, 40);
+      if (ph.includes(' ')) {
+        phraseSql = 'e.norm = ?';
+        binds.push(ph);
+      } else {
+        phraseSql = "(e.norm = ? OR e.norm LIKE ? ESCAPE '\\')";
+        binds.push(ph, `%${ph.replace(/[%_\\]/g, (m) => `\\${m}`)}%`);
+      }
+    }
+    const tokenSql = clauses.length ? clauses.join(mode === 'any' ? ' OR ' : ' AND ') : '0';
+    let where = phraseSql ? `(${tokenSql} OR ${phraseSql})` : tokenSql;
+    if (Array.isArray(kinds) && kinds.length) {
+      where = `(${where}) AND e.kind IN (${kinds.map(() => '?').join(',')})`;
+      binds.push(...kinds);
+    }
+    return all(
+      `SELECT e.kind, e.value, e.norm, e.char_start, e.context,
+              i.uid, i.clean_title, i.title, i.category, i.size, i.added_at
+         FROM entities e JOIN items i ON i.id = e.item_id
+        WHERE ${where}
+        ORDER BY i.added_at DESC LIMIT ?`,
+      ...binds,
+      limit,
+    );
+  }
+
+  async function stats() {
+    const byStatus = await all(
+      'SELECT status, COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM items GROUP BY status',
+    );
+    const out = { total: 0, bytes: 0, pending: 0, working: 0, done: 0, failed: 0, categories: [] };
+    for (const row of byStatus) {
+      out.total += row.n;
+      out.bytes += row.bytes;
+      if (row.status in out) out[row.status] = row.n;
+    }
+    out.categories = await all(
+      'SELECT category, COUNT(*) AS n FROM items GROUP BY category ORDER BY n DESC LIMIT 6',
+    );
+    out.text = { none: 0, queued: 0, done: 0, skipped: 0 };
+    for (const row of await all('SELECT text_status, COUNT(*) AS n FROM items GROUP BY text_status')) {
+      if (row.text_status in out.text) out.text[row.text_status] = row.n;
+    }
+    out.lastTickAt = Number(await getSetting('last_tick_at')) || 0;
+    out.lastTick = (await getSetting('last_tick')) || '';
+    out.lastError = (await getSetting('last_error')) || '';
+    return out;
+  }
+
+  async function log(level, event, detail) {
+    try {
+      await run(
+        'INSERT INTO log (ts, level, event, detail) VALUES (?, ?, ?, ?)',
+        now(),
+        level,
+        event,
+        String(detail ?? '').slice(0, 2000),
+      );
+    } catch {
+      // لو اللوج نفسه فشل ما نكسرش البوت عشانه
+    }
+  }
+
+  return {
+    getSetting, setSetting, delSetting, claimOwner, getOwners, addOwner,
+    addItem, getItem, saveClassification, deleteByUid, retryByUid,
+    claimNext, finishItem,
+    searchCandidates, recent, listRecent, listByCategory, listReview,
+    takeJobs, ingestText,
+    searchChunks, searchEntities,
+    stats, log,
+  };
+}
+
+function randomHex(bytes = 4) {
+  const b = new Uint8Array(bytes);
+  crypto.getRandomValues(b);
+  return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+}

@@ -1,0 +1,206 @@
+// ═══════════════════════════════════════════════════════════════════════
+//  استخراج النص من الملفات — بيشتغل على جهازك، مش جوه الوركر.
+//  ملف pure (بياخد Buffer ويرجّع نص) عشان يبقى قابل للاختبار لوحده.
+//
+//  المدعوم من غير أي مكتبات:
+//    txt md csv json html xml log  → نص عادي
+//    srt vtt                       → ترجمة/كابتشن
+//    docx pptx xlsx odt epub       → فك ZIP وقراءة XML
+//  المدعوم بأدوات النظام:
+//    pdf  → pdftotext (poppler)
+//    mp4 mkv mov webm avi → ffmpeg (بس لو فيه ترجمة مدمجة)
+// ═══════════════════════════════════════════════════════════════════════
+
+import { inflateRawSync } from 'node:zlib';
+import { extractArchive, ARCHIVE_EXT } from './archive.mjs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const TEXT_EXT = ['txt', 'md', 'csv', 'json', 'rtf', 'html', 'htm', 'log', 'xml', 'tsv'];
+const SUB_EXT = ['srt', 'vtt', 'ass', 'ssa'];
+const ZIP_EXT = ['docx', 'pptx', 'xlsx', 'odt', 'epub'];
+const VIDEO_EXT = ['mp4', 'mkv', 'mov', 'webm', 'avi', 'm4v'];
+
+export function extractText({ buffer, ext, mime = '', passwords = [] }) {
+  const e = String(ext || '').toLowerCase();
+  const m = String(mime || '').toLowerCase();
+
+  if (TEXT_EXT.includes(e) || m.startsWith('text/')) {
+    return { text: decodeText(buffer), method: 'plain' };
+  }
+  if (SUB_EXT.includes(e)) {
+    return { text: cleanSubtitles(decodeText(buffer)), method: 'subtitles' };
+  }
+  if (e === 'pdf' || m === 'application/pdf') {
+    return { text: pdfToText(buffer), method: 'pdftotext' };
+  }
+  if (ARCHIVE_EXT.includes(e)) {
+    // أرشيف حقيقي (مش مستند أوفيس): بنفتحه وندخل جواه
+    const arc = extractArchive({ buffer, ext: e, passwords });
+    if (!arc.text) throw new Error(arc.reason || 'الأرشيف فاضي');
+    return { text: arc.text, method: arc.method, files: arc.files, passwordUsed: arc.passwordUsed };
+  }
+  if (ZIP_EXT.includes(e)) {
+    return { text: officeToText(buffer, e), method: 'zip+xml' };
+  }
+  if (VIDEO_EXT.includes(e) || m.startsWith('video/')) {
+    return { text: videoSubtitles(buffer, e), method: 'ffmpeg' };
+  }
+  throw new Error(`نوع مش مدعوم للاستخراج: ${e || m || 'غير معروف'}`);
+}
+
+export function decodeText(buffer) {
+  const b = Buffer.from(buffer);
+  if (b.length >= 2 && b[0] === 0xff && b[1] === 0xfe) return b.slice(2).toString('utf16le');
+  if (b.length >= 2 && b[0] === 0xfe && b[1] === 0xff) {
+    const swapped = Buffer.from(b.slice(2));
+    swapped.swap16();
+    return swapped.toString('utf16le');
+  }
+  const s = b.toString('utf8');
+  return s.charCodeAt(0) === 0xfeff ? s.slice(1) : s;
+}
+
+export function cleanSubtitles(raw) {
+  const lines = String(raw || '').split(/\r?\n/);
+  const out = [];
+  for (const line of lines) {
+    const t = line.trim();
+    if (!t) continue;
+    if (/^WEBVTT/i.test(t)) continue;
+    if (/^\d+$/.test(t)) continue; // رقم الكيو
+    if (t.includes('-->')) continue; // التوقيت
+    if (/^NOTE\b/.test(t)) continue;
+    const clean = t.replace(/<[^>]+>/g, '').replace(/\{[^}]*\}/g, '').trim();
+    if (!clean) continue;
+    if (out.length && out[out.length - 1] === clean) continue; // مكرر
+    out.push(clean);
+  }
+  return out.join(' ');
+}
+
+function pdfToText(buffer) {
+  const dir = mkdtempSync(join(tmpdir(), 'reven-pdf-'));
+  const file = join(dir, 'in.pdf');
+  try {
+    writeFileSync(file, buffer);
+    return execFileSync('pdftotext', ['-enc', 'UTF-8', '-q', file, '-'], {
+      maxBuffer: 128 * 1024 * 1024,
+      timeout: 120_000,
+    }).toString('utf8');
+  } catch (err) {
+    if (err?.code === 'ENOENT') {
+      throw new Error('pdftotext مش موجود. سطّب poppler (فيه نسخة ويندوز) أو استخدم PDF.js');
+    }
+    throw new Error(`pdftotext فشل: ${String(err?.message || err).slice(0, 120)}`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function videoSubtitles(buffer, ext) {
+  const dir = mkdtempSync(join(tmpdir(), 'reven-vid-'));
+  const file = join(dir, `in.${ext || 'mp4'}`);
+  try {
+    writeFileSync(file, buffer);
+    const out = execFileSync(
+      'ffmpeg',
+      ['-v', 'error', '-i', file, '-map', '0:s:0', '-f', 'srt', '-'],
+      { maxBuffer: 64 * 1024 * 1024, timeout: 120_000 },
+    ).toString('utf8');
+    const text = cleanSubtitles(out);
+    if (!text) throw new Error('مفيش ترجمة مدمجة في الفيديو');
+    return text;
+  } catch (err) {
+    if (err?.code === 'ENOENT') throw new Error('ffmpeg مش موجود، فمش قادر أطلع الترجمة');
+    throw new Error(`مفيش ترجمة مدمجة: ${String(err?.message || err).slice(0, 100)}`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// ── ZIP بسيط من غير مكتبات ──
+export function unzipEntries(buffer) {
+  const buf = Buffer.from(buffer);
+  const eocd = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  if (eocd < 0) throw new Error('الملف مش ZIP صالح');
+  const count = buf.readUInt16LE(eocd + 10);
+  let off = buf.readUInt32LE(eocd + 16);
+  const out = new Map();
+
+  for (let i = 0; i < count; i += 1) {
+    if (off + 46 > buf.length || buf.readUInt32LE(off) !== 0x02014b50) break;
+    const method = buf.readUInt16LE(off + 10);
+    const compSize = buf.readUInt32LE(off + 20);
+    const nameLen = buf.readUInt16LE(off + 28);
+    const extraLen = buf.readUInt16LE(off + 30);
+    const commentLen = buf.readUInt16LE(off + 32);
+    const localOff = buf.readUInt32LE(off + 42);
+    const name = buf.slice(off + 46, off + 46 + nameLen).toString('utf8');
+
+    if (localOff + 30 <= buf.length) {
+      const lNameLen = buf.readUInt16LE(localOff + 26);
+      const lExtraLen = buf.readUInt16LE(localOff + 28);
+      const start = localOff + 30 + lNameLen + lExtraLen;
+      const data = buf.slice(start, start + compSize);
+      try {
+        out.set(name, method === 0 ? data : inflateRawSync(data));
+      } catch {
+        // مدخل تالف — بنكمل الباقي
+      }
+    }
+    off += 46 + nameLen + extraLen + commentLen;
+  }
+  return out;
+}
+
+function officeToText(buffer, ext) {
+  const entries = unzipEntries(buffer);
+  let parts = [];
+
+  const pick = (re) => {
+    for (const [name, data] of entries) if (re.test(name)) parts.push(data.toString('utf8'));
+  };
+
+  if (ext === 'docx') {
+    pick(/^word\/document\.xml$/);
+    pick(/^word\/footnotes\.xml$/);
+  } else if (ext === 'pptx') {
+    for (const [name, data] of [...entries].sort()) {
+      if (/^ppt\/slides\/slide\d+\.xml$/.test(name)) parts.push(data.toString('utf8'));
+    }
+  } else if (ext === 'xlsx') {
+    pick(/^xl\/sharedStrings\.xml$/);
+    for (const [name, data] of [...entries].sort()) {
+      if (/^xl\/worksheets\/sheet\d+\.xml$/.test(name)) parts.push(data.toString('utf8'));
+    }
+  } else if (ext === 'odt') {
+    pick(/^content\.xml$/);
+  } else if (ext === 'epub') {
+    for (const [name, data] of [...entries].sort()) {
+      if (/\.x?html?$/i.test(name)) parts.push(data.toString('utf8'));
+    }
+  }
+
+  if (!parts.length) throw new Error('مفيش محتوى نصي جوه الملف');
+  return parts.map(xmlToText).join('\n').trim();
+}
+
+export function xmlToText(xml) {
+  return String(xml || '')
+    .replace(/<\/(w:p|a:p|text:p|p|div|br|tr|si)>/gi, '\n')
+    .replace(/<w:tab\/>/gi, '\t')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
+    .replace(/&amp;/g, '&')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{2,}/g, '\n')
+    .trim();
+}

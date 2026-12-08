@@ -1,0 +1,80 @@
+import { readFileSync, rmSync } from 'node:fs';
+import { createApp } from '../src/app.js';
+import { createSqliteStore, ensureSchema } from '../src/adapters/node/store-sqlite.mjs';
+import { smartSearch } from '../src/core/search.js';
+import { applyExtractedText } from '../src/core/extract.js';
+
+let pass = 0, fail = 0; const bad = [];
+const check = (n, ok, x = '') => { if (ok) { pass++; console.log(`  PASS  ${n}`); } else { fail++; bad.push(n); console.log(`  FAIL  ${n}  ->  ${x}`); } };
+
+const DB = '/tmp/reven-node-test.db';
+rmSync(DB, { force: true });
+const store = createSqliteStore(DB);
+ensureSchema(store._db.raw, readFileSync(new URL('../schema.sql', import.meta.url), 'utf8'));
+
+const sent = [];
+const messenger = {
+  async sendText(chatId, text) { sent.push({ kind: 'text', text }); return { ok: true }; },
+  async sendDocument(chatId, doc) { sent.push({ kind: 'doc', ...doc }); return { ok: true }; },
+  async sendItem() { return { ok: true }; },
+  async setWebhook() { return { ok: true }; },
+};
+const config = { setupCode: 'c0de', ownerId: '', allowedIds: [], allowedChannels: [], batchSize: 5, maxTicks: 50, leaseSeconds: 60, maxAttempts: 3, extractMaxChars: 1200 };
+const app = createApp({ store, messenger, config, origin: 'http://x' });
+
+const OWNER = 777;
+let id = 1;
+const msg = (text, from = OWNER) => ({ update_id: id++, message: { message_id: id, from: { id: from, first_name: 'T' }, chat: { id: from, type: 'private' }, date: 1, text } });
+
+await app.handleUpdate(msg('/start c0de'));
+check('activation records owner', String(await store.getSetting('owner_id')) === String(OWNER));
+
+await app.handleUpdate(msg('/start c0de', 888));
+const owners = await store.getOwners();
+check('second account enrols with same code', owners.includes('777') && owners.includes('888'), JSON.stringify(owners));
+
+sent.length = 0;
+await app.handleUpdate(msg('/list', 999));
+check('stranger gets silence', sent.length === 0, JSON.stringify(sent));
+
+await app.handleUpdate({ update_id: id++, message: { message_id: id, from: { id: OWNER, first_name: 'T' }, chat: { id: OWNER, type: 'private' }, date: 1,
+  document: { file_id: 'FILE1', file_unique_id: 'U1', file_name: 'networks 2024.pdf', mime_type: 'application/pdf', file_size: 5000 } } });
+const items = await store.listRecent(10);
+check('file stored in sqlite', items.length === 1, JSON.stringify(items.map((i) => i.uid)));
+const uid = items[0].uid;
+
+const applied = applyExtractedText(items[0], 'chapter one about routers and TCP, contact ahmed@example.com or 01012345678, server 192.168.1.9 and cookie session=abc123; theme=dark', 1200);
+await store.ingestText(uid, { ...applied, extracted_at: 1 });
+const after = await store.getItem(uid);
+check('text stored', after.text_status === 'done' && after.text_chars > 20, JSON.stringify({ s: after.text_status, c: after.text_chars }));
+
+const r1 = await smartSearch(store, 'routers', { limit: 10 });
+check('name search returns a hit (local path)', r1.items.length >= 1, JSON.stringify(r1.kind));
+const r2 = await smartSearch(store, 'ahmed@example.com', { limit: 10 });
+check('email search returns a hit', r2.groups.length + r2.items.length >= 1, JSON.stringify({ g: r2.groups.length, i: r2.items.length, k: r2.kind }));
+const r3 = await smartSearch(store, '192.168.1.9', { limit: 10, kinds: ['ip'] });
+check('IP search (typed) returns a hit', r3.groups.length + r3.items.length >= 1, JSON.stringify(r3.kind));
+const r4 = await smartSearch(store, 'routrs', { limit: 10 });
+check('typo search still returns something', r4.items.length >= 1, JSON.stringify(r4.kind));
+const r5 = await smartSearch(store, 'session=abc123', { limit: 10, kinds: ['cookie'] });
+check('cookie search returns a hit', r5.groups.length + r5.items.length >= 1, JSON.stringify(r5.kind));
+
+const st = await store.stats();
+check('stats work', st.total === 1, JSON.stringify(st));
+
+sent.length = 0;
+await app.handleUpdate(msg('/s routers'));
+check('/s replies with the item', sent.some((s) => s.kind === 'text' && s.text.includes(uid)), JSON.stringify(sent.map((s) => s.kind)));
+sent.length = 0;
+await app.handleUpdate(msg('/ip 192.168.1.9'));
+check('/ip replies', sent.length > 0 && !/مفيش/.test(sent[0].text), JSON.stringify(sent[0]?.text?.slice(0, 60)));
+sent.length = 0;
+await app.handleUpdate(msg('routers'));
+check('free text searches too', sent.length > 0, JSON.stringify(sent.map((s) => s.kind)));
+sent.length = 0;
+await app.handleUpdate(msg('/help'));
+check('/help lists the typed commands', ['/s', '/domain', '/user', '/phone', '/ip', '/cookie'].every((c) => sent[0].text.includes(c)), sent[0]?.text?.slice(0, 80));
+
+rmSync(DB, { force: true });
+console.log(`\nRESULT: ${pass} passed, ${fail} failed`);
+if (fail) { console.log(bad.join('\n')); process.exit(1); }

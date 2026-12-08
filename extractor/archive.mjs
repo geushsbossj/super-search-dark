@@ -1,0 +1,186 @@
+// ═══════════════════════════════════════════════════════════════════════
+//  فتح الأرشيف: zip / rar / 7z / tar.gz … وأرشيف جوه أرشيف.
+//
+//  القواعد اللي بنمشي عليها:
+//    • بنجرّب الباسورد الفاضي الأول، وبعدين قائمة باسورداته بالترتيب.
+//    • عمق الأرشيف محدود (MAX_DEPTH) عشان ما نلفّش في دوامة.
+//    • كل أرشيف له سقف وقت، وكل ملف جواه بيتسجل: نجح ولا فشل وليه.
+//    • مفيش استثناء بيوقف اللوب: أي فشل بيترجع كسجل، مش throw.
+//
+//  الباسوردات بتمرّر للأداة على سطر الأوامر (7z مش بياخدها من البيئة)،
+//  وده مقبول لأن العملية بتشتغل على جهازك أو جوه الـ job بتاعك بس.
+// ═══════════════════════════════════════════════════════════════════════
+
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { extname, join } from 'node:path';
+import { extractText } from './extract-text.mjs';
+
+export const ARCHIVE_EXT = ['zip', 'rar', '7z', 'tar', 'gz', 'tgz', 'bz2', 'xz', 'cbz', 'cbr'];
+
+const MAX_DEPTH = 2; // أرشيف جوه أرشيف جوه أرشيف: لأ
+const MAX_FILES = 40; // أقصى عدد ملفات نستخرجها من أرشيف واحد
+const MAX_TOTAL_BYTES = 80 * 1024 * 1024;
+const TIMEOUT_MS = 45_000; // سقف الأرشيف الواحد
+
+export function isArchive(ext) {
+  return ARCHIVE_EXT.includes(String(ext || '').toLowerCase());
+}
+
+function which(bin) {
+  try {
+    execFileSync('sh', ['-c', `command -v ${bin}`], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+let sevenZip = null;
+function has7z() {
+  if (sevenZip === null) sevenZip = which('7z') || which('7zz') || which('7za');
+  return sevenZip;
+}
+
+function tryExtract(file, outDir, password) {
+  // 7z بيرجّع 0 لو نجح، و 255 (أو 2) لو الباسورد غلط أو الملف باظ.
+  try {
+    const args = ['x', '-y', `-o${outDir}`];
+    if (password) args.push(`-p${password}`);
+    else args.push('-p');
+    args.push(file);
+    const out = execFileSync(has7z() ? '7z' : '7z', args, {
+      timeout: TIMEOUT_MS,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      maxBuffer: 8 * 1024 * 1024,
+    });
+    return { ok: true, out: String(out).slice(-2000) };
+  } catch (err) {
+    const stderr = String(err?.stderr || '');
+    const stdout = String(err?.stdout || '');
+    const msg = `${stdout}\n${stderr}`.trim() || String(err?.message || err);
+    const wrongPassword = /Wrong password|Can not open encrypted|Data Error in encrypted/i.test(msg);
+    const timeout = err?.signal === 'SIGTERM' || /ETIMEDOUT/i.test(String(err?.code || ''));
+    return {
+      ok: false,
+      reason: timeout
+        ? 'الأرشيف خد وقت أطول من الحد'
+        : wrongPassword
+          ? 'باسورد غلط'
+          : `فشل الفتح: ${msg.split('\n').filter(Boolean).slice(-2).join(' / ').slice(0, 160)}`,
+      wrongPassword,
+      timeout,
+    };
+  }
+}
+
+function walk(dir, base = '') {
+  const out = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    const rel = base ? `${base}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) out.push(...walk(full, rel));
+    else out.push({ path: full, rel, size: statSync(full).size });
+  }
+  return out;
+}
+
+/**
+ * بيفتح أرشيف ويرجّع النص اللي جواه.
+ *
+ * @param {object} o
+ * @param {Buffer} o.buffer
+ * @param {string} o.ext
+ * @param {string[]} [o.passwords]  الباسوردات بالترتيب (بعد الفاضي)
+ * @param {number} [o.depth]
+ * @returns {{text:string, method:string, files:object[], passwordUsed:(string|null), reason?:string}}
+ */
+export function extractArchive({ buffer, ext, passwords = [], depth = 0 }) {
+  const files = [];
+  const work = mkdtempSync(join(tmpdir(), 'reven-arc-'));
+  const zipPath = join(work, `input.${ext || 'bin'}`);
+  const outDir = join(work, 'out');
+  try {
+    writeFileSync(zipPath, Buffer.from(buffer));
+    if (!has7z()) {
+      return { text: '', method: 'archive', files, passwordUsed: null, reason: 'مفيش أداة 7z على الجهاز' };
+    }
+
+    // 1) جرّب الفاضي، وبعدين كل باسورد في القائمة
+    const tries = [''].concat(passwords.filter((p) => p && p.length));
+    let opened = null;
+    let lastReason = '';
+    let attempts = 0;
+    for (const pw of tries) {
+      attempts += 1;
+      rmSync(outDir, { recursive: true, force: true });
+      const r = tryExtract(zipPath, outDir, pw);
+      if (r.ok) {
+        opened = pw;
+        break;
+      }
+      lastReason = r.reason;
+      if (!r.wrongPassword) break; // مش مشكلة باسورد → بلاش نجرّب الباقي
+    }
+
+    if (opened === null) {
+      return { text: '', method: 'archive', files, passwordUsed: null, reason: lastReason || 'مش قادر أفتح الأرشيف', attempts };
+    }
+
+    // 2) امشي على اللي طلع: أرشيف جوه أرشيف، أو مستند عادي
+    const entries = walk(outDir).slice(0, MAX_FILES);
+    const parts = [];
+    let bytes = 0;
+    for (const f of entries) {
+      if (bytes > MAX_TOTAL_BYTES) {
+        files.push({ name: f.rel, status: 'skipped', reason: 'تعدّينا سقف الحجم' });
+        continue;
+      }
+      const fext = extname(f.rel).replace('.', '').toLowerCase();
+      try {
+        if (isArchive(fext)) {
+          if (depth + 1 > MAX_DEPTH) {
+            files.push({ name: f.rel, status: 'skipped', reason: 'أرشيف جوه أرشيف أعمق من الحد' });
+            continue;
+          }
+          const inner = extractArchive({
+            buffer: readFileSync(f.path),
+            ext: fext,
+            passwords,
+            depth: depth + 1,
+          });
+          if (inner.text) parts.push(inner.text);
+          files.push({
+            name: f.rel,
+            status: inner.text ? 'done' : 'failed',
+            reason: inner.reason || '',
+            chars: inner.text.length,
+            nested: true,
+          });
+          continue;
+        }
+        const { text, method } = extractText({ buffer: readFileSync(f.path), ext: fext });
+        bytes += f.size;
+        if (text && text.trim()) {
+          parts.push(text);
+          files.push({ name: f.rel, status: 'done', chars: text.length, method });
+        } else {
+          files.push({ name: f.rel, status: 'failed', reason: 'مفيش نص مفهوم' });
+        }
+      } catch (err) {
+        files.push({ name: f.rel, status: 'failed', reason: String(err?.message || err).slice(0, 160) });
+      }
+    }
+
+    return {
+      text: parts.join('\n\n'),
+      method: `archive(${ext})`,
+      files,
+      passwordUsed: opened || null,
+      attempts,
+    };
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}
