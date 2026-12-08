@@ -86,9 +86,13 @@ export function countLines(raw) {
  * النص بيتقصّر (السقف مهم لمساحة D1 المجانية) وبيتحول لنص بحث مطبع.
  */
 export function applyExtractedText(item, rawText, maxChars = DEFAULT_MAX_CHARS) {
+  // سطور الملف بتتحفظ زي ما هي: بنوحّد \r\n وبنضغط المسافات بس، مش بنمسح الأسطر.
+  // (المسح القديم كان بيحوّل الملف كله لسطر واحد، وضاع معاه عدّ السطور)
   const clean = String(rawText || '')
+    .replace(/\r\n?/g, '\n')
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, ' ')
-    .replace(/\s+/g, ' ')
+    .replace(/[ \t\f\v]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
     .trim();
 
   if (clean.length < 20) {

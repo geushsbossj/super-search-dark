@@ -223,7 +223,12 @@ async function handleUpdateInner({ store, messenger, config, origin }, update) {
 
     case '/lines': {
       const t = await store.lineTotal();
-      await messenger.sendText(chatId, `إجمالي السطور: ${t.lines.toLocaleString('en-US')}\nمن ${t.files.toLocaleString('en-US')} ملف مفكوك.`);
+      const fmt = (x) => Number(x || 0).toLocaleString('en-US');
+      let msg = `إجمالي السطور: ${fmt(t.lines)}\nمن ${fmt(t.files)} ملف متقاس بالظبط.`;
+      if (t.unknown) {
+        msg += `\n\n${fmt(t.unknown)} ملف عندهم نص بس العدّ لسه ما اتعملش عليهم — هيتحسبوا بدقة لما يتفكّوا تاني.`;
+      }
+      await messenger.sendText(chatId, msg);
       return;
     }
 

@@ -487,7 +487,26 @@ export function createSqlStore(db, options = {}) {
   async function lineTotal() {
     const row = await first("SELECT value FROM settings WHERE key = 'total_lines'");
     const files = await first('SELECT COUNT(*) AS n FROM items WHERE lines > 0');
-    return { lines: Number(row?.value || 0), files: Number(files?.n || 0) };
+    const unknown = await first("SELECT COUNT(*) AS n FROM items WHERE lines = 0 AND text_status = 'done'");
+    return { lines: Number(row?.value || 0), files: Number(files?.n || 0), unknown: Number(unknown?.n || 0) };
+  }
+
+  /** عدّ السطور من النص المخزّن (للملفات اللي عندها نص بالفعل) */
+  async function backfillLines() {
+    const rows = await all(
+      `SELECT i.id AS id, (SELECT group_concat(c.text, char(10)) FROM chunks c WHERE c.item_id = i.id) AS body
+         FROM items i WHERE i.lines = 0 AND i.text_status = 'done'`,
+    );
+    let done = 0;
+    for (const r of rows) {
+      const body = String(r.body || '');
+      if (!body) continue;
+      const n = body.split('\n').length;
+      await run('UPDATE items SET lines = ?, updated_at = ? WHERE id = ?', n, now(), r.id);
+      done += 1;
+    }
+    const res = await reconcileLines();
+    return { files: done, ...res };
   }
 
   /** مصالحة كاملة: بيعيد جمع سطور كل الملفات ويصحّح الإجمالي */
@@ -547,7 +566,7 @@ export function createSqlStore(db, options = {}) {
     searchCandidates, recent, listRecent, listByCategory, listReview,
     takeJobs, ingestText,
     searchChunks, searchEntities, countMatches,
-    stats, log, topBySize, lineTotal, reconcileLines, queueExtraction,
+    stats, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines,
   };
 }
 
