@@ -461,6 +461,20 @@ export function createSqlStore(db, options = {}) {
   }
 
 
+
+  /** بيدخل ملفات معيّنة تاني في طابور الاستخراج (/big تشغيل) */
+  async function queueExtraction(uids = []) {
+    const list = (uids || []).filter(Boolean);
+    if (!list.length) return 0;
+    const marks = list.map(() => '?').join(', ');
+    const res = await run(
+      `UPDATE items SET text_status = 'queued', extract_error = NULL, updated_at = ?
+       WHERE uid IN (${marks})`,
+      now(), ...list,
+    );
+    return Number(res?.meta?.changes ?? res?.changes ?? list.length);
+  }
+
   /** أكبر ملفات القناة بالحجم — للعرض والطلب */
   async function topBySize(limit = 10) {
     return all(
@@ -533,7 +547,7 @@ export function createSqlStore(db, options = {}) {
     searchCandidates, recent, listRecent, listByCategory, listReview,
     takeJobs, ingestText,
     searchChunks, searchEntities, countMatches,
-    stats, log, topBySize, lineTotal, reconcileLines,
+    stats, log, topBySize, lineTotal, reconcileLines, queueExtraction,
   };
 }
 

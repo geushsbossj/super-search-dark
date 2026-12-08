@@ -228,10 +228,21 @@ async function handleUpdateInner({ store, messenger, config, origin }, update) {
     }
 
     case '/big': {
-      const n = Math.max(1, Math.min(20, Number(arg) || 10));
+      const parts = String(arg || '').trim().split(/\s+/).filter(Boolean);
+      const runNow = parts[0] === 'تشغيل' || parts[0] === 'run';
+      const n = Math.max(1, Math.min(20, Number(runNow ? parts[1] : parts[0]) || 10));
       const rows = await store.topBySize(n);
+      if (!rows.length) {
+        await messenger.sendText(chatId, 'لسه مفيش ملفات متسجلة.');
+        return;
+      }
+      if (runNow) {
+        const queued = await store.queueExtraction(rows.map((r) => r.uid));
+        await messenger.sendText(chatId, `حطيت أكبر ${queued} ملف في طابور المعالجة. هتلاقيهم في البحث بعد شوية.`);
+        return;
+      }
       const body = rows.map((r, i) => `${i + 1}. ${r.clean_title || r.title} — ${(Number(r.size || 0) / 1e9).toFixed(2)} GB`).join('\n');
-      await messenger.sendText(chatId, `أكبر ${rows.length} ملف في القناة:\n\n${body}`);
+      await messenger.sendText(chatId, `أكبر ${rows.length} ملف في القناة:\n\n${body}\n\nعايز تعالجهم؟ اكتب /big تشغيل ${rows.length}`);
       return;
     }
 

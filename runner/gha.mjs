@@ -196,25 +196,41 @@ export function workflowFile(env = process.env) {
 }
 
 async function chainNextRun() {
-  if (!repo || !token) return;
+  if (!repo || !token) return false;
   const workflow = workflowFile();
   const ref = process.env.GITHUB_REF_NAME || 'main';
-  try {
-    const res = await fetch(`https://api.github.com/repos/${repo}/actions/workflows/${workflow}/dispatches`, {
-      method: 'POST',
-      headers: {
-        authorization: `Bearer ${token}`,
-        accept: 'application/vnd.github+json',
-        'content-type': 'application/json',
-        'user-agent': 'reven-archive-bot',
-      },
-      body: JSON.stringify({ ref }),
-    });
-    console.log(res.ok ? 'التشغيل اللي بعده اتبعت.' : `مش قادر أبعته (${res.status}).`);
-  } catch (err) {
-    console.log(`مش قادر أبعته: ${err.message}`);
+  // لو التشغيل الحالي ماشي بلفة مخصصة، بنورّثها للتشغيل اللي بعده (للاختبار)
+  const loop = String(process.env.LOOP_SECONDS || '');
+  const body = { ref };
+  if (loop && loop !== '20700') body.inputs = { loop_seconds: loop };
+
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const res = await fetch(`https://api.github.com/repos/${repo}/actions/workflows/${workflow}/dispatches`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${token}`,
+          accept: 'application/vnd.github+json',
+          'content-type': 'application/json',
+          'user-agent': 'reven-archive-bot',
+        },
+        body: JSON.stringify(body),
+      });
+      if (res.ok) {
+        console.log('التشغيل اللي بعده اتبعت.');
+        return true;
+      }
+      console.log(`مش قادر أبعته (${res.status}) — محاولة ${attempt} من 3.`);
+    } catch (err) {
+      console.log(`مش قادر أبعته: ${err.message} — محاولة ${attempt} من 3.`);
+    }
+    if (attempt < 3) await new Promise((r) => setTimeout(r, 5000 * attempt));
   }
+  // فشل الإرسال: بنسجّل الوقت عشان التشغيل اللي بعده (من الـ cron) يعرف إن فيه وقفة
+  console.log('السلسلة اتقطعت — الـ cron هو اللي هيرجّعه.');
+  return false;
 }
+
 
 async function main() {
   // الداتابيز بترجع من الفرع **قبل** ما نفتحها، عشان نفتح النسخة الصح.
@@ -222,7 +238,7 @@ async function main() {
   restoreState(dbPath);
 
   const rt = createRuntime();
-  const { app, env, log, extractionPass, pollLoop, requestStop, DB_PATH, store, installCommands } = rt;
+  const { app, env, log, extractionPass, pollLoop, requestStop, DB_PATH, store, installCommands, messenger } = rt;
 
   // منيو الأوامر بتتظبط في كل تشغيل، مش مرة واحدة
   const menu = await installCommands();
@@ -299,6 +315,8 @@ async function main() {
   }
 
   setInterval(workCycle, cycleEvery);
+  await reconcileIfDue();
+  setInterval(reconcileIfDue, 30 * 60 * 1000);
   // كل 5 دقايق: نبضة بالطابور، عشان أي وقفة تبان في اللوج بدل ما تكون صامتة
   setInterval(async () => {
     try {
@@ -308,6 +326,22 @@ async function main() {
       log(`النبضة فشلت: ${err.message}`);
     }
   }, 300_000);
+
+  // لو التشغيل اللي فات مقدرش يبعت اللي بعده، أول تشغيل جديد (من الـ cron) بيقول للمالك إنه رجع
+  try {
+    const brokenAt = Number(await store.getSetting('chain_broken_at')) || 0;
+    if (brokenAt) {
+      await store.setSetting('chain_broken_at', '0');
+      const mins = Math.max(1, Math.round((Math.floor(Date.now() / 1000) - brokenAt) / 60));
+      const owner = await store.getSetting('owner_id');
+      if (owner) {
+        await messenger.sendText(owner, `رجعت أشتغل تاني بعد وقفة حوالي ${mins} دقيقة. كل حاجة زي ما هي.`);
+      }
+      log(`استرجاع بعد وقفة ${mins} دقيقة`);
+    }
+  } catch (err) {
+    log(`فحص الاسترجاع فشل: ${String(err?.message || err).slice(0, 120)}`);
+  }
 
   await workCycle();
 
@@ -323,7 +357,10 @@ async function main() {
   } catch { /* مش مهم */ }
   saveState(snapshotDb(store, DB_PATH));
   rt.setDurableOffset(Number(await store.getSetting('tg_offset')) || 0);
-  await chainNextRun();
+  const chained = await chainNextRun();
+  if (!chained) {
+    try { await store.setSetting('chain_broken_at', String(Math.floor(Date.now() / 1000))); } catch { /* مش مهم */ }
+  }
   process.exit(0);
 }
 
