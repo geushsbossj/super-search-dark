@@ -27,6 +27,9 @@ export const EXTRACTABLE_EXT = [
   'pdf', 'txt', 'md', 'csv', 'srt', 'vtt', 'json', 'rtf',
   'doc', 'docx', 'odt', 'epub', 'pptx', 'xlsx', 'html', 'htm',
   'mp4', 'mkv', 'mov', 'webm', 'avi', // بترجمة مدمجة بس
+  // الأرشيفات: كانت بتتحسب "نوع مش مدعوم" وده كان بيسيب معظم القناة بره البحث
+  'zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'xz', 'tgz',
+  '001', '002', '003', '004', '005', '006', '007', '008', '009',
 ];
 
 export const DEFAULT_MAX_CHARS = 1200;

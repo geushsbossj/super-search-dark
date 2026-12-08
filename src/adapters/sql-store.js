@@ -498,7 +498,8 @@ export function createSqlStore(db, options = {}) {
     const res = await run(
       `UPDATE items SET text_status = 'queued', extract_error = NULL, updated_at = ?
         WHERE text_status IN ('skipped','failed')
-          AND (extract_error LIKE '%retry after%' OR extract_error LIKE '%Too Many Requests%')`,
+          AND (extract_error LIKE '%retry after%' OR extract_error LIKE '%Too Many Requests%'
+               OR extract_error LIKE '%أكبر من 20 ميجا%')`,
       now(),
     );
     return Number(res?.meta?.changes ?? res?.changes ?? 0);
