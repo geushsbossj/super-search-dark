@@ -13,6 +13,7 @@
 // ═══════════════════════════════════════════════════════════════════════
 
 import { execFileSync } from 'node:child_process';
+import { recoverChannelFiles } from './recover.mjs';
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createRuntime, ROOT } from './runtime.mjs';
@@ -294,6 +295,22 @@ async function main() {
   const manifestKey = scope ? `corpus_manifest${scopeSlug}` : 'corpus_manifest';
   if (scope) log(`النطاق: قناة واحدة (…${scope.slice(-4)}) · كوربس ${corpusTag}`);
   else log('⚠️ مفيش نطاق متثبت لسه — الفهرس مفتوح على كل القنوات المسموحة');
+  // لو القناة فيها ملفات اترفعت قبل ما البوت يبقى أدمن، بنسترجعها لوحده
+  if (scope) {
+    try {
+      await recoverChannelFiles({
+        chatId: scope,
+        token: env.TELEGRAM_BOT_TOKEN,
+        app,
+        store,
+        log,
+        env,
+        scan: Number(env.RECOVER_SCAN || 25),
+      });
+    } catch (err) {
+      log(`⚠️ استرجاع القناة فشل: ${String(err?.message || err).slice(0, 120)}`);
+    }
+  }
   const relStore = githubReleaseStore({ repo, token, tag: corpusTag, log: (m) => console.log(m) });
   let manifest = [];
   try { manifest = JSON.parse((await store.getSetting(manifestKey)) || '[]'); } catch { manifest = []; }
