@@ -515,7 +515,9 @@ export function createSqlStore(db, options = {}) {
 
   /** ملفات اتقفلت بسبب 429 من تيليجرام: بترجع الطابور لوحدها */
   async function requeueFloodSkipped() {
-    const res = await run(
+    // (1) أعطال مؤقتة (429، الشبكة، الملف الكبير، مسار مش موجود): بترجع الطابور
+    // من غير حد أقصى، لأنها بتنجح لما الظرف يتحسّن.
+    const transient = await run(
       `UPDATE items SET text_status = 'queued', extract_error = NULL, updated_at = ?
         WHERE text_status IN ('skipped','failed')
           AND (extract_error LIKE '%retry after%' OR extract_error LIKE '%Too Many Requests%'
@@ -525,14 +527,24 @@ export function createSqlStore(db, options = {}) {
                OR extract_error LIKE '%fetch failed%'
                -- جزء أرشيف اتقال عليه "نوع مش دعم للاستخراج" قبل ما ضم الأجزاء يتصلح:
                -- الأجزاء (.001 .002 …) مدعومة دلوقتي، فبيرجع الطابور لوحده
-               OR extract_error LIKE 'نوع مش دعم للاستخراج: 0%'
-               -- تنزيل فشل بمسار السيرفر المحلي القديم (اتصلح: مسار الجهاز و docker cp)
-               OR extract_error LIKE 'تحميل الملف رجّع 404%'
+               OR extract_error LIKE 'نوع مش دعم للاستخراج: 0%')`,
+      now(),
+    );
+    // (2) أعطال اتصلحت في الكود نفسه (مسار السيرفر، listfile، errno=2): بنعيد
+    // المحاولة 3 مرات بس. لو رجعت تاني بنفس السبب يبقى الملف نفسه هو المشكلة،
+    // وما نلفّش على الفاضي كل تشغيل.
+    const codeFixed = await run(
+      `UPDATE items SET text_status = 'queued', extract_error = NULL, updated_at = ?,
+              extract_tries = COALESCE(extract_tries, 0) + 1
+        WHERE text_status IN ('skipped','failed')
+          AND COALESCE(extract_tries, 0) < 3
+          AND (extract_error LIKE 'تحميل الملف رجّع 404%'
                -- فشل 7-Zip على اسم بيبدأ بـ @ (كان بيتقرا listfile) — اتصلح بـ -i!
                OR extract_error LIKE '%listfile%' OR extract_error LIKE '%errno=2%')`,
       now(),
     );
-    return Number(res?.meta?.changes ?? res?.changes ?? 0);
+    const changes = (r) => Number(r?.meta?.changes ?? r?.changes ?? 0);
+    return changes(transient) + changes(codeFixed);
   }
 
 

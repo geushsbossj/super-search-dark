@@ -53,7 +53,10 @@ export function createSqliteStore(file, options = {}) {
 export function ensureSchema(db, schemaSql) {
   db.exec(schemaSql);
   // ترقية الداتابيز القديمة: الأعمدة الجديدة بتتضاف من غير ما نمسح حاجة
-  for (const sql of ['ALTER TABLE items ADD COLUMN lines INTEGER NOT NULL DEFAULT 0']) {
+  for (const sql of [
+    'ALTER TABLE items ADD COLUMN lines INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE items ADD COLUMN extract_tries INTEGER NOT NULL DEFAULT 0',
+  ]) {
     try { db.exec(sql); } catch { /* العمود موجود خلاص */ }
   }
 }

@@ -39,12 +39,35 @@ rmSync(DB, { force: true });
   const { readFileSync } = await import('node:fs');
   const src = readFileSync(new URL('../src/adapters/sql-store.js', import.meta.url), 'utf8');
   const fn = src.slice(src.indexOf('async function requeueFloodSkipped'));
-  const body = fn.slice(0, fn.indexOf('return Number'));
+  const body = fn.slice(0, fn.indexOf('const changes'));
   check('الجزء 0xx بيرجع الطابور', body.includes("نوع مش دعم للاستخراج: 0%"));
   check('fetch failed بيرجع الطابور', body.includes('fetch failed'));
   check('نوع مش مدعوم (exe) مش بيرجع', !body.includes('نوع مش مدعوم (%'));
   check('404 القديم بيرجع الطابور', body.includes('تحميل الملف رجّع 404%'));
   check('فشل listfile بيرجع الطابور', body.includes('%listfile%'));
+}
+
+// أعطال اتصلحت في الكود: 3 محاولات وبس، وبعدها الملف بيفضل فاشل (ما نلفّش على الفاضي)
+{
+  rmSync(DB, { force: true });
+  const s2 = createSqliteStore(DB);
+  ensureSchema(s2._db.raw, readFileSync(new URL('../schema.sql', import.meta.url), 'utf8'));
+  const ins = (uid, err, tries) =>
+    s2._db.raw.prepare(
+      `INSERT INTO items (uid, file_id, title, clean_title, ext, size, text_status, extract_error, extract_tries, added_at)
+       VALUES (?, ?, ?, ?, 'zip', 1000, 'failed', ?, ?, 1)`,
+    ).run(uid, `f-${uid}`, uid, uid, err, tries);
+  ins('P', 'تحميل الملف رجّع 404 (Not Found)', 0);
+  ins('Q', 'فشل الفتح: 7-Zip errno=2 listfile', 3);
+  const n2 = await s2.requeueFloodSkipped();
+  const rows = Object.fromEntries(
+    s2._db.raw.prepare('SELECT uid, text_status, extract_tries FROM items').all().map((r) => [r.uid, r]),
+  );
+  check('404 بيرجع الطابور أول مرة', rows.P.text_status === 'queued', rows.P.text_status);
+  check('عداد المحاولات زاد لواحد', Number(rows.P.extract_tries) === 1, String(rows.P.extract_tries));
+  check('بعد 3 محاولات الملف بيفضل فاشل', rows.Q.text_status === 'failed', rows.Q.text_status);
+  check('العدد اللي اترجّع = 1', n2 === 1, String(n2));
+  rmSync(DB, { force: true });
 }
 
 console.log(`\nالنتيجة: ${pass} نجح، ${fail} فشل`);
