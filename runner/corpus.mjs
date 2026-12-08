@@ -100,6 +100,7 @@ export function createCorpus({
   async function load() {
     let loaded = 0;
     let failed = 0;
+    let dropped = 0;
     for (const meta of manifest || []) {
       const n = Number(meta.n);
       const path = pathOf(n);
@@ -110,7 +111,9 @@ export function createCorpus({
           writeFileSync(path, gunzipSync(enc));
         } catch (err) {
           failed += 1;
-          log(`⚠️ قطعة ${n} مش رجعت: ${String(err?.message || err).slice(0, 120)}`);
+          dropped += 1;
+          known.delete(n); // قطعة اتمسحت من الريلز: بنشيلها من المانيڤست بدل ما تفشل كل تشغيل
+          log(`⚠️ قطعة ${n} مش رجعت — اتشالت من المانيڤست: ${String(err?.message || err).slice(0, 100)}`);
           continue;
         }
       }
@@ -120,8 +123,13 @@ export function createCorpus({
         loaded += 1;
       } catch (err) {
         failed += 1;
-        log(`⚠️ قطعة ${n} مش اتفتحت: ${String(err?.message || err).slice(0, 120)}`);
+        dropped += 1;
+        known.delete(n);
+        log(`⚠️ قطعة ${n} مش اتفتحت — اتشالت من المانيڤست: ${String(err?.message || err).slice(0, 100)}`);
       }
+    }
+    if (dropped) {
+      try { await onManifest([...known.values()].sort((a, b) => a.n - b.n)); } catch { /* الحفظ الجاي هياخده */ }
     }
     segments.sort((a, b) => a.n - b.n);
     return { loaded, failed };
