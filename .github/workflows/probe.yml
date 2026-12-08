@@ -1,21 +1,22 @@
 name: probe
-# إثبات إن السيرفر المحلي بيتخطى حد الـ 20 ميجا: بينزّل ملف بـ file_id وبيقيس الوقت والمساحة.
+# بيقيس تحميل ملفات بأحجام مختلفة عبر سيرفر تيليجرام المحلي:
+# getFile بيرجّع إيه، والتحميل بينجح ولا لأ، والسرعة، والمساحة.
 on:
   workflow_dispatch:
     inputs:
-      file_id:
-        description: 'file_id الملف اللي عايزين نقيس تحميله'
+      file_ids:
+        description: 'file_id لكل سطر'
         required: true
 
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     env:
       TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
       TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-      FILE_ID: ${{ inputs.file_id }}
+      FILE_IDS: ${{ inputs.file_ids }}
     steps:
       - name: مساحة قبل
         run: df -h / /tmp; free -g
@@ -30,27 +31,29 @@ jobs:
             if curl -sf "http://127.0.0.1:8081/bot${TELEGRAM_BOT_TOKEN}/getMe" >/dev/null; then break; fi
             sleep 2
           done
-          curl -s "http://127.0.0.1:8081/bot${TELEGRAM_BOT_TOKEN}/getMe" | head -c 200; echo
-      - name: getFile + تنزيل
+          curl -s "http://127.0.0.1:8081/bot${TELEGRAM_BOT_TOKEN}/getMe" | head -c 120; echo
+          docker exec tba sh -lc 'telegram-bot-api --version 2>/dev/null || true' | head -2
+      - name: قياس كل ملف
         run: |
-          set -o pipefail
-          echo "== getFile =="
-          curl -s "http://127.0.0.1:8081/bot${TELEGRAM_BOT_TOKEN}/getFile?file_id=${FILE_ID}" | tee /tmp/gf.json | head -c 400; echo
-          P=$(python3 -c "import json;print(json.load(open('/tmp/gf.json'))['result']['file_path'])" 2>/dev/null || true)
-          S=$(python3 -c "import json;print(json.load(open('/tmp/gf.json')).get('result',{}).get('file_size','?'))" 2>/dev/null || true)
-          echo "file_path=$P file_size=$S"
-          [ -n "$P" ] || { echo "getFile فشل"; exit 1; }
-          echo "== تنزيل =="
-          START=$(date +%s)
-          curl -s -o /tmp/big.bin -w "http=%{http_code} bytes=%{size_download} speed=%{speed_download}B/s time=%{time_total}s\n" \
-            "http://127.0.0.1:8081/file/bot${TELEGRAM_BOT_TOKEN}/${P}"
-          END=$(date +%s)
-          echo "elapsed=$((END-START))s"
-          ls -l /tmp/big.bin
-          sha256sum /tmp/big.bin | cut -c1-24
-          rm -f /tmp/big.bin
+          printf '%s\n' "$FILE_IDS" | while IFS= read -r FID; do
+            [ -z "$FID" ] && continue
+            echo "=========== $FID"
+            R=$(curl -s "http://127.0.0.1:8081/bot${TELEGRAM_BOT_TOKEN}/getFile?file_id=${FID}")
+            echo "getFile: $(printf '%s' "$R" | head -c 200)"
+            P=$(printf '%s' "$R" | python3 -c "import json,sys;print(json.load(sys.stdin).get('result',{}).get('file_path',''))" 2>/dev/null || true)
+            SZ=$(printf '%s' "$R" | python3 -c "import json,sys;print(json.load(sys.stdin).get('result',{}).get('file_size',''))" 2>/dev/null || true)
+            echo "file_path=$P file_size=$SZ"
+            if [ -n "$P" ]; then
+              START=$(date +%s)
+              curl -s -o /dev/null -w "download: http=%{http_code} bytes=%{size_download} speed=%{speed_download} time=%{time_total}\n" \
+                "http://127.0.0.1:8081/file/bot${TELEGRAM_BOT_TOKEN}/${P}"
+              END=$(date +%s)
+              echo "elapsed=$((END-START))s"
+              df -h /tmp | tail -1
+            fi
+          done
       - name: مساحة بعد
         run: df -h / /tmp
       - name: لوج السيرفر
         if: always()
-        run: docker logs tba 2>&1 | tail -15
+        run: docker logs tba 2>&1 | tail -20
