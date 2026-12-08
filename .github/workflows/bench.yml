@@ -1,0 +1,49 @@
+# قياس سرعة الاستخراج على نفس الـ runner اللي البوت بيشتغل عليه.
+# بيتشغّل يدوي: Actions → bench → Run workflow
+name: bench
+
+on:
+  workflow_dispatch:
+    inputs:
+      files:
+        description: 'عدد الملفات'
+        default: '60'
+      conc:
+        description: 'مستويات التوازي'
+        default: '1,4,8'
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: أدوات
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq poppler-utils ffmpeg
+          python3 -m pip install --quiet reportlab
+      - name: توليد ملفات الاختبار
+        run: |
+          python3 - <<'PY'
+          from reportlab.pdfgen import canvas
+          from reportlab.lib.pagesizes import A4
+          import os
+          os.makedirs('/tmp/extheavy', exist_ok=True)
+          words = 'المصفوفات القوائم الدوال الشبكات الراوترات البروتوكول التصميم المونتاج python networking design algorithms routers tcp ip'.split()
+          for i in range(80):
+              c = canvas.Canvas(f'/tmp/extheavy/h{i}.pdf', pagesize=A4)
+              for page in range(30):
+                  y = 800
+                  for line in range(34):
+                      c.drawString(30, y, ' '.join(words[(i+page+line+k)%len(words)] for k in range(9)))
+                      y -= 23
+                  c.showPage()
+              c.save()
+          print('generated', len(os.listdir('/tmp/extheavy')))
+          PY
+      - name: القياس
+        run: node bench/extract-throughput.mjs /tmp/extheavy ${{ inputs.files }} ${{ inputs.conc }}
