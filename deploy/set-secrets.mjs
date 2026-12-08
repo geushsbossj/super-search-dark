@@ -49,6 +49,11 @@ async function putSecret(name, value) {
 const wanted = {
   TELEGRAM_BOT_TOKEN: env.TELEGRAM_BOT_TOKEN,
   SETUP_CODE: env.SETUP_CODE,
+  // مفتاح تشفير الحالة — من غيره الداتابيز بتترجع فاضية
+  STATE_KEY: env.STATE_KEY,
+  // سيرفر تيليجرام المحلي (2 جيجا) — لو موجودين
+  TELEGRAM_API_ID: env.TELEGRAM_API_ID,
+  TELEGRAM_API_HASH: env.TELEGRAM_API_HASH,
 };
 for (const [k, v] of Object.entries(wanted)) {
   if (!v) { console.log(`  – ${k} مش موجود في data/.env، اتخطى`); continue; }
