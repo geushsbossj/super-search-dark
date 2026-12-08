@@ -521,7 +521,11 @@ export function createSqlStore(db, options = {}) {
           AND (extract_error LIKE '%retry after%' OR extract_error LIKE '%Too Many Requests%'
                OR extract_error LIKE '%أكبر من 20 ميجا%' OR extract_error LIKE '%file is too big%'
                OR extract_error LIKE '%ENOENT%' OR extract_error LIKE '%wrong file_id%'
-               OR extract_error LIKE '%file is temporarily unavailable%')`,
+               OR extract_error LIKE '%file is temporarily unavailable%'
+               OR extract_error LIKE '%fetch failed%'
+               -- جزء أرشيف اتقال عليه "نوع مش دعم للاستخراج" قبل ما ضم الأجزاء يتصلح:
+               -- الأجزاء (.001 .002 …) مدعومة دلوقتي، فبيرجع الطابور لوحده
+               OR extract_error LIKE 'نوع مش دعم للاستخراج: 0%')`,
       now(),
     );
     return Number(res?.meta?.changes ?? res?.changes ?? 0);
