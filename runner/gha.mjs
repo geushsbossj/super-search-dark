@@ -31,6 +31,8 @@ const HARD_CAP_SECONDS = 20_400; // 5س 40د — ما نتعداش الـ 6 سا
 const repo = process.env.GITHUB_REPOSITORY || '';
 const token = process.env.GITHUB_TOKEN || '';
 const branch = process.env.STATE_BRANCH || 'state';
+const STATE_ENC = 'reven.db.enc';
+const LOG_ENC = 'log.txt.enc';
 
 // كل اللي بيتطبع بيتكتب كمان في ملف، عشان آخر سطوره تتحفظ مع الحالة
 // وأقدر أشوف من بره البوت رد على مين وإمتى.
@@ -68,15 +70,23 @@ function restoreState(dbPath) {
     git(['remote', 'add', 'origin', url], STATE_DIR);
     git(['fetch', '-q', '--depth=1', 'origin', branch], STATE_DIR);
     git(['checkout', '-q', '-B', branch, 'FETCH_HEAD'], STATE_DIR);
+    const enc = join(STATE_DIR, STATE_ENC);
     const src = join(STATE_DIR, STATE_FILE);
+    const key = keyFromEnv(process.env);
+    mkdirSync(dirname(dbPath), { recursive: true });
+    if (existsSync(enc)) {
+      if (!key) throw new Error('الحالة مشفّرة ومفيش STATE_KEY — مش هقدر أفتحها');
+      const plain = decryptBuffer(readFileSync(enc), key);
+      writeFileSync(dbPath, plain);
+      console.log(`الداتابيز المشفّرة رجعت من فرع ${branch} (${(plain.length / 1048576).toFixed(1)} ميجا).`);
+      return true;
+    }
     if (!existsSync(src)) {
       console.log('فرع الحالة موجود بس مفيهوش داتابيز — بداية جديدة.');
       return false;
     }
-    mkdirSync(dirname(dbPath), { recursive: true });
     copyFileSync(src, dbPath);
-    const mb = (statSync(src).size / 1048576).toFixed(1);
-    console.log(`الداتابيز رجعت من فرع ${branch} (${mb} ميجا).`);
+    console.log('⚠️ الحالة القديمة كانت من غير تشفير — هتتشفر مع أول حفظ.');
     return true;
   } catch (err) {
     console.log(`مش قادر أجيب فرع الحالة (${String(err.message).split('\n')[0]}) — بداية جديدة.`);
@@ -122,11 +132,24 @@ export function saveState(dbPath) {
     if (mb > 95) {
       console.log(`⚠️ الداتابيز ${mb.toFixed(1)} ميجا — GitHub بيرفض أي ملف فوق 100 ميجا.`);
     }
-    copyFileSync(dbPath, join(STATE_DIR, STATE_FILE));
     saveLogTail();
+    const key = keyFromEnv(process.env);
+    if (key) {
+      // المشفّر بس هو اللي بيتكتب في الريبو
+      writeFileSync(join(STATE_DIR, STATE_ENC), encryptBuffer(readFileSync(dbPath), key));
+      writeFileSync(join(STATE_DIR, LOG_ENC), encryptBuffer(readFileSync(join(STATE_DIR, 'log.txt')), key));
+      rmSync(join(STATE_DIR, STATE_FILE), { force: true });
+      rmSync(join(STATE_DIR, 'log.txt'), { force: true });
+    } else {
+      console.log('⚠️ مفيش STATE_KEY — الحالة بتتحفظ من غير تشفير.');
+      copyFileSync(dbPath, join(STATE_DIR, STATE_FILE));
+    }
     git(['config', 'user.email', 'bot@users.noreply.github.com'], STATE_DIR);
     git(['config', 'user.name', 'reven archive bot'], STATE_DIR);
-    git(['add', '-f', STATE_FILE, 'log.txt'], STATE_DIR);
+    // بنشيل أي نسخة قديمة من الفهرس، عشان ما يفضلش نص صريح في الشجرة
+    try { git(['rm', '-q', '--cached', '--ignore-unmatch', STATE_FILE, 'log.txt'], STATE_DIR); } catch { /* مش موجودة */ }
+    if (key) git(['add', '-f', STATE_ENC, LOG_ENC], STATE_DIR);
+    else git(['add', '-f', STATE_FILE, 'log.txt'], STATE_DIR);
     try {
       git(['commit', '-q', '--amend', '--no-edit'], STATE_DIR);
     } catch {

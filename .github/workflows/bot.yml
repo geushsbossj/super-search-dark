@@ -72,6 +72,7 @@ jobs:
           ALLOWED_CHANNELS: ${{ vars.ALLOWED_CHANNELS }}
           OWNER_IDS: ${{ vars.OWNER_IDS }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          STATE_KEY: ${{ secrets.STATE_KEY }}
           LOOP_SECONDS: '20700'
           EXTRACT_LIMIT: '40'
           EXTRACT_INTERVAL_SECONDS: '45'
