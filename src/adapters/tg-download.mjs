@@ -37,8 +37,8 @@ export function hostPathFor(filePath, env = process.env) {
 /** التوكن بيمشي جوّه المسار اللي السيرفر بيرجّعه — مش بنكتبه في أي لوج. */
 export function redactToken(s) {
   return String(s || '')
-    .replace(/\d{6,}:[A-Za-z0-9_-]{30,}/g, '<التوكن>')
-    .replace(/(bot)\d{6,}:[A-Za-z0-9_-]{30,}/g, '$1<التوكن>');
+    .replace(/\d{6,}:[A-Za-z0-9_-]{10,}/g, '<التوكن>')
+    .replace(/(bot)\d{6,}:[A-Za-z0-9_-]{10,}/g, '$1<التوكن>');
 }
 
 /** المساحة الفاضية بالبايت. لو مش عارفين، بنرجّع ما لا نهاية (ما نمنعش شغل). */
