@@ -7,6 +7,10 @@ on:
     # شبكة أمان: لو السلسلة اتقطعت لأي سبب، ده بيقوّمها كل 5 ساعات.
     - cron: '0 */5 * * *'
   workflow_dispatch:
+    inputs:
+      loop_seconds:
+        description: 'مدة اللفة بالثواني (فاضي = الافتراضي)'
+        required: false
 
 concurrency:
   group: reven-bot
@@ -72,7 +76,7 @@ jobs:
           OWNER_IDS: ${{ vars.OWNER_IDS }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           STATE_KEY: ${{ secrets.STATE_KEY }}
-          LOOP_SECONDS: '20700'
+          LOOP_SECONDS: ${{ inputs.loop_seconds || '20700' }}
           EXTRACT_LIMIT: '100'
           EXTRACT_INTERVAL_SECONDS: '30'
           EXTRACT_BUDGET_SECONDS: '240'
