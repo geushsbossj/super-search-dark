@@ -192,14 +192,41 @@ async function main() {
     }
   }, SAVE_EVERY_SECONDS * 1000);
 
-  setInterval(() => app.handleTick().catch((e) => log(`tick: ${e.message}`)), 60_000);
-  // كل قد إيه وكام ملف: الافتراضي 3 ملفات كل 90 ثانية = 120 ملف/ساعة،
-  // وده بطيء جداً على أرشيف بالآلاف. البوت بياخدها من الإعدادات.
+  // ── دورة الشغل: تصنيف وبعدين استخراج، كل 30 ثانية ──
+  // قبل كده كان التصنيف كل دقيقة والاستخراج كل 90 ثانية، ولو حصل خطأ
+  // كان بيتاكل في صمت والبوت يفضل ساكت والملفات "مستني دورها".
   const extractLimit = Number(env.EXTRACT_LIMIT || 3);
-  const extractEvery = Number(env.EXTRACT_INTERVAL_SECONDS || 90) * 1000;
   const extractConcurrency = Number(env.EXTRACT_CONCURRENCY || 1);
-  setInterval(() => extractionPass(extractLimit, extractConcurrency).catch(() => {}), extractEvery);
-  app.handleTick().catch(() => {});
+  const cycleEvery = Number(env.WORK_CYCLE_SECONDS || 30) * 1000;
+  let cycling = false;
+
+  async function workCycle() {
+    if (cycling) return;
+    cycling = true;
+    try {
+      const tick = await app.handleTick();
+      if (tick && tick.processed) log(`تصنيف: ${tick.processed} ملف (${tick.state})`);
+      const done = await extractionPass(extractLimit, extractConcurrency);
+      if (done) log(`استخراج: خلّص ${done} ملف`);
+    } catch (err) {
+      log(`دورة الشغل فشلت: ${String(err?.message || err).slice(0, 200)}`);
+    } finally {
+      cycling = false;
+    }
+  }
+
+  setInterval(workCycle, cycleEvery);
+  // كل 5 دقايق: نبضة بالطابور، عشان أي وقفة تبان في اللوج بدل ما تكون صامتة
+  setInterval(async () => {
+    try {
+      const st = await store.stats();
+      log(`نبضة: ${st.total} ملف · مستني ${st.pending} · شغال ${st.working} · نص في الطابور ${st.text.queued}`);
+    } catch (err) {
+      log(`النبضة فشلت: ${err.message}`);
+    }
+  }, 300_000);
+
+  await workCycle();
 
   process.on('SIGTERM', requestStop);
   process.on('SIGINT', requestStop);
