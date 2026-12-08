@@ -25,6 +25,7 @@ export async function recoverChannelFiles({ chatId, token, app, store, log = () 
   const from = Math.max(1, anchor + 1 - back);
   const to = Math.max(anchor, from) + (deep ? Math.max(scan, 60) : scan);
   let found = 0;
+  let requeued = 0;
   let misses = 0;
   for (let id = from; id <= to; id += 1) {
     const fw = await call('forwardMessage', { chat_id: chatId, from_chat_id: chatId, message_id: id });
@@ -42,6 +43,8 @@ export async function recoverChannelFiles({ chatId, token, app, store, log = () 
     try { await call('deleteMessage', { chat_id: chatId, message_id: msg.message_id }); } catch { /* مش قاتل */ }
     const hasFile = Boolean(msg.document || msg.video || msg.audio || msg.voice);
     if (!hasFile) continue;
+    const uniq = msg.document?.file_unique_id || msg.video?.file_unique_id
+      || msg.audio?.file_unique_id || msg.voice?.file_unique_id || '';
     const post = { ...msg, message_id: id, chat: { ...(msg.chat || {}), id: Number(chatId), type: 'channel' } };
     delete post.forward_origin;
     delete post.forward_from_chat;
@@ -51,10 +54,22 @@ export async function recoverChannelFiles({ chatId, token, app, store, log = () 
     try {
       await app.handleUpdate({ update_id: 0, channel_post: post });
       found += 1;
+      // الملف كان عندنا بالفعل بس نصه ما اتعملش، أو اتسجّل على نطاق تاني:
+      // بنرجّعه الطابور. من غير ده الاسترجاع بيقول "دخل الطابور" والطابور فاضي.
+      try {
+        const row = await store.itemByUniqueId?.(uniq);
+        if (row && row.text_status !== 'done') {
+          if (await store.requeueExtract?.(row.uid, chatId)) requeued += 1;
+        } else if (row && row.text_status === 'done' && !Number(row.corpus_at) && Number(row.lines) > 0) {
+          await store.requeueCorpus?.([row.uid]);
+          requeued += 1;
+        }
+      } catch { /* مش قاتل */ }
     } catch (err) {
       log(`⚠️ استرجاع ${id} فشل: ${String(err?.message || err).slice(0, 120)}`);
     }
   }
+  if (requeued) log(`♻️ استرجاع: ${requeued} ملف رجعوا الطابور`);
   if (found) log(`♻️ استرجاع: ${found} ملف من القناة دخل الطابور`);
   return found;
 }

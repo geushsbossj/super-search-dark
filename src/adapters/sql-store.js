@@ -158,6 +158,26 @@ export function createSqlStore(db, options = {}) {
     return (res?.meta?.changes ?? 0) > 0;
   }
 
+  // ملف موجود عندنا بالفعل بس نصه ما اتعملش (فشل / اتخطى / نطاق غلط):
+  // الزرار بيرجّعه الطابور بدل ما يعدّي عليه ويعمل نفسه مش شايفه.
+  async function itemByUniqueId(fileUniqueId) {
+    if (!fileUniqueId) return null;
+    return first(
+      'SELECT uid, chat_id, text_status, corpus_at, lines FROM items WHERE file_unique_id = ?',
+      String(fileUniqueId),
+    );
+  }
+
+  async function requeueExtract(uid, chatId = null) {
+    const res = await run(
+      `UPDATE items SET text_status = 'queued', extract_error = NULL, retry_after = 0,
+              attempts = 0, updated_at = ?${chatId ? ', chat_id = ?' : ''}
+        WHERE uid = ? AND COALESCE(text_status, '') <> 'done'`,
+      ...(chatId ? [now(), Number(chatId), String(uid)] : [now(), String(uid)]),
+    );
+    return Number(res?.meta?.changes ?? res?.changes ?? 0) > 0;
+  }
+
   async function retryByUid(uid) {
     const res = await run(
       `UPDATE items SET status = 'pending', attempts = 0, cursor = NULL,
@@ -825,7 +845,7 @@ export function createSqlStore(db, options = {}) {
 
   return {
     getSetting, setSetting, delSetting, claimOwner, getOwners, addOwner,
-    addItem, getItem, saveClassification, deleteByUid, retryByUid,
+    addItem, getItem, itemByUniqueId, requeueExtract, saveClassification, deleteByUid, retryByUid,
     claimNext, finishItem,
     searchCandidates, recent, listRecent, listByCategory, listReview,
     takeJobs, ingestText, deferItem,
