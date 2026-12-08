@@ -28,8 +28,7 @@ export const EXTRACTABLE_EXT = [
   'doc', 'docx', 'odt', 'epub', 'pptx', 'xlsx', 'html', 'htm',
   'mp4', 'mkv', 'mov', 'webm', 'avi', // بترجمة مدمجة بس
   // الأرشيفات: كانت بتتحسب "نوع مش مدعوم" وده كان بيسيب معظم القناة بره البحث
-  'zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'xz', 'tgz',
-  '001', '002', '003', '004', '005', '006', '007', '008', '009',
+  'zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'xz', 'tgz', 'tsv', 'log', 'xml', 'conf', 'ini', 'eml', 'sql',
 ];
 
 export const DEFAULT_MAX_CHARS = 1200;
@@ -43,7 +42,9 @@ export function planExtraction(item, maxBytes = MAX_DOWNLOAD_BYTES) {
   const mime = String(item.mime_type || '').toLowerCase();
   const size = Number(item.size || 0);
 
+  const isPart = /^\d{3}$/.test(ext); // أجزاء الأرشيف: .001 .011 .019 ...
   const looksTexty =
+    isPart ||
     EXTRACTABLE_EXT.includes(ext) ||
     mime.startsWith('text/') ||
     mime.includes('pdf') ||
