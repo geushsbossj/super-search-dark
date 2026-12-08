@@ -95,6 +95,10 @@ export function createRuntime(envIn) {
   mkdirSync(dirname(DB_PATH), { recursive: true });
 
   const store = createSqliteStore(DB_PATH, { searchMode: env.SEARCH_MODE });
+  // كوربس النص الكامل: بيتحط من بره (gha.mjs) بعد ما الداتابيز تفتح، لأن
+  // المانيفست بتاعه محفوظ جوه الداتابيز نفسها. البحث بيقراه من store.corpus.
+  const corpusRef = { value: null };
+  Object.defineProperty(store, 'corpus', { get: () => corpusRef.value, configurable: true, enumerable: false });
   // في النسخة الملف الواحد (bundle) الـ schema بيتحط جوه الكود وقت البناء
   const schemaSql =
     typeof __REVEN_SCHEMA__ === 'string'
@@ -347,6 +351,17 @@ export function createRuntime(envIn) {
         // كل ملف جوه الأرشيف بيتسجل: نجح ولا فشل وليه (مفيش حاجة بتضيع في صمت)
         const detail = files ? { result: JSON.stringify(files).slice(0, 900) } : {};
         await store.ingestText(job.uid, { ...applied, ...detail, extracted_at: now() });
+        // النص الكامل بيتحفظ في الكوربس — مش المقتطف بس. لو ده فشل، الملف
+        // بيتعلمش إنه محفوظ، فبيرجع للطابور ويتملى بعدين لوحده.
+        const corp = corpusRef.value;
+        if (corp && applied.status === 'done' && text) {
+          try {
+            const saved = await corp.add(job.uid, text);
+            if (saved.added) await store.markCorpus(job.uid);
+          } catch (err) {
+            log(`  ⚠️ الكوربس: ${errorTag(err)}`);
+          }
+        }
         if (applied.status === 'done') {
           log(`  ✅ ${label} — ${applied.text_chars} حرف (${method})`);
           done += 1;
@@ -524,7 +539,7 @@ export function createRuntime(envIn) {
   }
 
   return {
-    env, DB_PATH, store, config, messenger, app, passwords,
+    env, DB_PATH, store, config, messenger, app, passwords, corpusRef,
     log, now, downloadFile, extractionPass, pollLoop, requestStop, installCommands, setDurableOffset,
   };
 }

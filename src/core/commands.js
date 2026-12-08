@@ -483,6 +483,39 @@ async function indexFile({ store, messenger }, msg, file) {
 // القناة المسموحة بتتحدد في الإعدادات (ALLOWED_CHANNELS)، مش في الكود.
 // البحث والرد. قاعدة التسليم: نص عادي لحد 20 نتيجة، وأكتر من كده ملف .txt.
 // kinds: لو الأمر محدد نوع (دومين/يوزر/تليفون/IP/كوكي) بنقصر الكيانات عليه.
+// السطر المطابق مع اللي حواليه — ده اللي بيتشال من نص الملف الكامل
+export function corpusMessages(hits = [], maxLen = 3800) {
+  if (!hits.length) return [];
+  const clip = (t, n = 220) => {
+    const x = String(t || '').replace(/\s+/g, ' ').trim();
+    return x.length > n ? `${x.slice(0, n)}…` : x;
+  };
+  const blocks = hits.map((h) => {
+    const rows = [];
+    if (h.before) rows.push(`  ${clip(h.before)}`);
+    rows.push(`▶ ${clip(h.line, 400)}`);
+    if (h.after) rows.push(`  ${clip(h.after)}`);
+    return `📄 ${h.uid} · سطر ${h.lineno}\n${rows.join('\n')}`;
+  });
+  const out = [];
+  let buf = 'جوّه الملفات — السطر اللي فيه الكلمة:\n';
+  for (const b of blocks) {
+    if ((buf + b).length > maxLen) { out.push(buf); buf = ''; }
+    buf += `${b}\n\n`;
+  }
+  if (buf.trim()) out.push(buf);
+  return out;
+}
+
+export function corpusFileText(hits = []) {
+  if (!hits.length) return '';
+  const rows = hits.map((h) => {
+    const around = [h.before ? `  ${h.before}` : null, `▶ ${h.line}`, h.after ? `  ${h.after}` : null].filter(Boolean).join('\n');
+    return `📄 ${h.uid} · سطر ${h.lineno}\n${around}`;
+  });
+  return `\n${'─'.repeat(60)}\nجوّه الملفات (السطر المطابق):\n${rows.join('\n\n')}\n`;
+}
+
 export async function searchAndReply({ store, messenger, chatId }, query, kinds = null) {
   const FULL = 1000;
   // رد فوري قبل أي حاجة: مفيش رسالة من غير جواب
@@ -494,7 +527,16 @@ export async function searchAndReply({ store, messenger, chatId }, query, kinds 
   const quiet = Array.isArray(kinds) && kinds.includes('password');
   await messenger.sendText(chatId, quiet ? T.searchingQuiet() : T.searching(q));
   const full = await smartSearch(store, query, { limit: FULL, kinds });
-  const shown = full.items.length + full.groups.length;
+  // ── كوربس النص الكامل ──
+  // البحث هنا بيدور جوّه كل سطر من كل ملف، مش في أول صفحة منه بس، وكل
+  // نتيجة بترجع السطر اللي فيه الكلمة والسطر اللي قبله واللي بعده.
+  let lineHits = [];
+  try {
+    if (store.corpus && full.tokens && full.tokens.length) {
+      lineHits = store.corpus.search(full.tokens, { limit: 8 });
+    }
+  } catch { lineHits = []; }
+  const shown = full.items.length + full.groups.length + lineHits.length;
   // العدد الحقيقي للمطابقات. الفهرس بيرجّع أول ألف مرشح بس، فمن غير العدّ
   // ده كنا بنقول "كلها في الملف" وفيه مطابقات اتقصّت.
   let exact = shown;
@@ -514,11 +556,12 @@ export async function searchAndReply({ store, messenger, chatId }, query, kinds 
   const isEntity = Array.isArray(kinds) && kinds.length > 0;
   const all = { ...full, items: isEntity ? flattenGroups(full.groups) : [...(full.items || []), ...flattenGroups(full.groups)] };
   for (const msg of toMessages(all, total)) await messenger.sendText(chatId, msg);
+  for (const msg of corpusMessages(lineHits)) await messenger.sendText(chatId, msg);
 
   let fileOk = false;
   if (typeof messenger.sendDocument === 'function') {
     const sent = await messenger.sendDocument(chatId, {
-      buffer: new TextEncoder().encode(toFileText(all, total)),
+      buffer: new TextEncoder().encode(`${toFileText(all, total)}${corpusFileText(lineHits)}`),
       filename: `results-${query.replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 30)}.txt`,
       caption: shown < total ? `${total} مطابقة لـ "${query}" — الملف فيه أول ${shown}` : `${total} مطابقة لـ "${query}" — كلها في الملف`,
     });

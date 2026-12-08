@@ -1,0 +1,67 @@
+// تخزين قطع الكوربس على GitHub Releases.
+//
+// ليه Releases مش فرع في الريبو؟ لأن فرع في ريبو عام معناه حد أقصى للريبو
+// كله (1 جيجا نصيحة، والملف الواحد 100 ميجا)، والكوربس هيكبر أضعاف كده.
+// الـ Releases بتاخد ملفات لحد 2 جيجا للقطعة، ومش بتتحسب على حجم الريبو.
+//
+// القطع مشفّرة قبل الرفع بنفس مفتاح الحالة (STATE_KEY)، فاللي بيتحمل من
+// الريبو العام بايتات مش مقروءة.
+export function githubReleaseStore({ repo, token, tag = 'corpus', api = 'https://api.github.com', uploadApi = 'https://uploads.github.com', log = () => {} } = {}) {
+  if (!repo || !token) {
+    return { upload: null, download: null, available: false };
+  }
+  const headers = {
+    Authorization: `Bearer ${token}`,
+    Accept: 'application/vnd.github+json',
+    'X-GitHub-Api-Version': '2022-11-28',
+    'User-Agent': 'reven-archive-bot',
+  };
+  let releaseId = null;
+
+  async function ensureRelease() {
+    if (releaseId) return releaseId;
+    const got = await fetch(`${api}/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`, { headers });
+    if (got.ok) {
+      const body = await got.json();
+      releaseId = body.id;
+      return releaseId;
+    }
+    const made = await fetch(`${api}/repos/${repo}/releases`, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tag_name: tag, name: 'corpus segments', body: 'قطع فهرس النص الكامل (مشفّرة)', draft: false, prerelease: false }),
+    });
+    if (!made.ok) throw new Error(`إنشاء الـ release فشل: ${made.status}`);
+    const body = await made.json();
+    releaseId = body.id;
+    return releaseId;
+  }
+
+  async function upload(name, buffer) {
+    const id = await ensureRelease();
+    const url = `${uploadApi}/repos/${repo}/releases/${id}/assets?name=${encodeURIComponent(name)}`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/octet-stream' },
+      body: buffer,
+    });
+    if (!res.ok) {
+      const t = await res.text().catch(() => '');
+      throw new Error(`رفع ${name} فشل: ${res.status} ${t.slice(0, 120)}`);
+    }
+    const body = await res.json();
+    log(`☁️ قطعة ${name} اترفعت (${(Number(body.size || buffer.length) / 1048576).toFixed(1)} ميجا)`);
+    return { asset: String(body.id), bytes: Number(body.size || buffer.length) };
+  }
+
+  async function download(assetId) {
+    const res = await fetch(`${api}/repos/${repo}/releases/assets/${assetId}`, {
+      headers: { ...headers, Accept: 'application/octet-stream' },
+      redirect: 'follow',
+    });
+    if (!res.ok) throw new Error(`تنزيل القطعة ${assetId} فشل: ${res.status}`);
+    return Buffer.from(await res.arrayBuffer());
+  }
+
+  return { upload, download, available: true, _reset: () => { releaseId = null; } };
+}

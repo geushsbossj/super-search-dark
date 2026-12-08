@@ -1,0 +1,220 @@
+// ═══════════════════════════════════════════════════════════════════════
+//  كوربس النص الكامل: كل سطر من كل ملف، مفهرس، ومحفوظ بين التشغيلات.
+//
+//  ليه؟ لأن النص اللي بيتستخرج كان بيتعدّ وبعدين يتشال، فالبحث كان شايف
+//  أول 1200 حرف من كل ملف بس. هنا بنحفظ النص كله ونفهره سطر سطر.
+//
+//  الشكل: "قطعة" (segment) = داتابيز SQLite مستقلة فيها جدول سطور + فهرس
+//  FTS5 عليه. القطعة بتتحفظ مشفّرة على GitHub Releases (مش جوّه الريبو،
+//  عشان حجم الريبو ما يتضخّمش)، والبوت بينزّلها أول ما يشتغل ويفتحها
+//  للقراية. البحث بيسأل كل القطع وبيجمع النتايج.
+//
+//  الإضافة تدريجية: الملفات الجديدة بتتضاف على آخر قطعة وهي شغالة، وأول
+//  ما القطعة تكبر بتتقفل وتتحفظ، واللي بعدها بيفتح قطعة جديدة.
+// ═══════════════════════════════════════════════════════════════════════
+
+import { DatabaseSync } from 'node:sqlite';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { gunzipSync, gzipSync } from 'node:zlib';
+
+const DEFAULT_SEG_MAX = 120 * 1024 * 1024; // 120 ميجا للقطعة قبل ما نقفلها
+const MAX_LINE = 4000; // أطول سطر بنحفظه (سطر أطول بيتقص وبيتعلم)
+const SEG_FILE = (n) => `seg-${String(n).padStart(4, '0')}.db`;
+const SEG_ASSET = (n) => `seg-${String(n).padStart(4, '0')}.enc`;
+
+export function openSegment(path) {
+  const db = new DatabaseSync(path);
+  db.exec('PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF; PRAGMA cache_size=-64000;');
+  db.exec(`CREATE TABLE IF NOT EXISTS lines(
+    id INTEGER PRIMARY KEY,
+    uid TEXT NOT NULL,
+    lineno INTEGER NOT NULL,
+    text TEXT NOT NULL
+  );`);
+  db.exec('CREATE INDEX IF NOT EXISTS idx_lines_uid ON lines(uid, lineno);');
+  db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS lines_fts USING fts5(
+    text, content='lines', content_rowid='id', tokenize='unicode61 remove_diacritics 2'
+  );`);
+  // الفهرس مربوط بالجدول بمشغّلات: كل سطر جديد بيدخل الفهرس لوحده
+  db.exec(`CREATE TRIGGER IF NOT EXISTS lines_ai AFTER INSERT ON lines BEGIN
+    INSERT INTO lines_fts(rowid, text) VALUES (new.id, new.text);
+  END;`);
+  db.exec(`CREATE TRIGGER IF NOT EXISTS lines_ad AFTER DELETE ON lines BEGIN
+    INSERT INTO lines_fts(lines_fts, rowid, text) VALUES ('delete', old.id, old.text);
+  END;`);
+  db.exec(`CREATE TRIGGER IF NOT EXISTS lines_au AFTER UPDATE ON lines BEGIN
+    INSERT INTO lines_fts(lines_fts, rowid, text) VALUES ('delete', old.id, old.text);
+    INSERT INTO lines_fts(rowid, text) VALUES (new.id, new.text);
+  END;`);
+  return db;
+}
+
+/**
+ * الكوربس: قطع مفتوحة للبحث + قطعة شغالة بتتبني.
+ * upload(name, buffer) -> Promise<{ asset, bytes }>
+ * download(asset)      -> Promise<Buffer>
+ */
+export function createCorpus({
+  dir,
+  segMaxBytes = DEFAULT_SEG_MAX,
+  upload = null,
+  download = null,
+  manifest = [],
+  onManifest = async () => {},
+  log = () => {},
+} = {}) {
+  mkdirSync(dir, { recursive: true });
+
+  /** @type {{n:number, db:any, path:string, items:number, bytes:number}[]} */
+  const segments = [];
+  let current = null;
+  let nextN = (manifest || []).reduce((m, s) => Math.max(m, Number(s.n) || 0), 0) + 1;
+  const known = new Map((manifest || []).map((s) => [Number(s.n), s]));
+
+  const pathOf = (n) => join(dir, SEG_FILE(n));
+
+  async function startBuild() {
+    const n = nextN++;
+    const path = pathOf(n);
+    if (existsSync(path)) rmSync(path, { force: true });
+    const db = openSegment(path);
+    current = { n, db, path, items: 0, bytes: 0 };
+    segments.push(current);
+    return current;
+  }
+
+  // ── التحميل أول ما نشتغل: القطع المحفوظة بترجع من مكانها ──
+  async function load() {
+    let loaded = 0;
+    let failed = 0;
+    for (const meta of manifest || []) {
+      const n = Number(meta.n);
+      const path = pathOf(n);
+      if (!existsSync(path)) {
+        if (!download || !meta.asset) { failed += 1; continue; }
+        try {
+          const enc = await download(meta.asset);
+          writeFileSync(path, gunzipSync(enc));
+        } catch (err) {
+          failed += 1;
+          log(`⚠️ قطعة ${n} مش رجعت: ${String(err?.message || err).slice(0, 120)}`);
+          continue;
+        }
+      }
+      try {
+        const db = openSegment(path);
+        segments.push({ n, db, path, items: Number(meta.items) || 0, bytes: Number(meta.bytes) || 0 });
+        loaded += 1;
+      } catch (err) {
+        failed += 1;
+        log(`⚠️ قطعة ${n} مش اتفتحت: ${String(err?.message || err).slice(0, 120)}`);
+      }
+    }
+    segments.sort((a, b) => a.n - b.n);
+    return { loaded, failed };
+  }
+
+  // ── إضافة نص ملف كامل ──
+  async function add(uid, text) {
+    const body = String(text || '');
+    if (!body.trim()) return { added: false, lines: 0 };
+    if (!current) await startBuild();
+    const rows = body.split('\n');
+    const ins = current.db.prepare('INSERT INTO lines(uid, lineno, text) VALUES (?, ?, ?)');
+    current.db.exec('BEGIN');
+    let n = 0;
+    for (let i = 0; i < rows.length; i += 1) {
+      const line = rows[i];
+      if (!line.trim()) continue;
+      ins.run(String(uid), i + 1, line.length > MAX_LINE ? `${line.slice(0, MAX_LINE)}…` : line);
+      n += 1;
+    }
+    current.db.exec('COMMIT');
+    current.items += 1;
+    current.bytes = statSync(current.path).size;
+    if (current.bytes >= segMaxBytes) await close();
+    return { added: true, lines: n };
+  }
+
+  // ── قفل القطعة الحالية ورفعها ──
+  async function close() {
+    if (!current) return null;
+    const seg = current;
+    current = null;
+    try {
+      seg.db.exec("INSERT INTO lines_fts(lines_fts) VALUES('optimize')");
+      seg.db.exec('ANALYZE');
+    } catch { /* التحسين مش أساسي */ }
+    const raw = readFileSync(seg.path);
+    let asset = null;
+    let bytes = raw.length;
+    if (upload) {
+      try {
+        const gz = gzipSync(raw, { level: 6 });
+        const res = await upload(SEG_ASSET(seg.n), gz);
+        asset = res?.asset || SEG_ASSET(seg.n);
+        bytes = res?.bytes || gz.length;
+      } catch (err) {
+        log(`⚠️ رفع القطعة ${seg.n} فشل: ${String(err?.message || err).slice(0, 120)}`);
+      }
+    }
+    const meta = { n: seg.n, asset, items: seg.items, bytes, raw_bytes: raw.length };
+    known.set(seg.n, meta);
+    seg.bytes = bytes;
+    try { await onManifest([...known.values()].sort((a, b) => a.n - b.n)); } catch { /* الحفظ مش قاتل */ }
+    return meta;
+  }
+
+  // ── البحث: كل القطع، وكل نتيجة بترجع السطر اللي فوقه واللي تحته ──
+  function search(tokens = [], { limit = 8, perSegment = 5 } = {}) {
+    const clean = tokens
+      .filter(Boolean)
+      .map((t) => String(t).replace(/["*()]/g, ' ').trim())
+      .filter(Boolean);
+    if (!clean.length) return [];
+    const expr = clean.map((t) => `"${t}"*`).join(' AND ');
+    const hits = [];
+    for (const seg of segments) {
+      let rows = [];
+      try {
+        rows = seg.db
+          .prepare(`SELECT l.uid, l.lineno, l.text FROM lines_fts f JOIN lines l ON l.id = f.rowid
+                    WHERE lines_fts MATCH ? ORDER BY rank LIMIT ?`)
+          .all(expr, perSegment);
+      } catch { continue; }
+      if (!rows.length) continue;
+      const ctx = seg.db.prepare('SELECT lineno, text FROM lines WHERE uid = ? AND lineno BETWEEN ? AND ? ORDER BY lineno');
+      for (const r of rows) {
+        let around = [];
+        try { around = ctx.all(r.uid, r.lineno - 1, r.lineno + 1); } catch { around = []; }
+        const before = around.find((x) => x.lineno === r.lineno - 1);
+        const after = around.find((x) => x.lineno === r.lineno + 1);
+        hits.push({
+          uid: r.uid,
+          lineno: r.lineno,
+          line: r.text,
+          before: before ? before.text : null,
+          after: after ? after.text : null,
+          segment: seg.n,
+        });
+      }
+    }
+    return hits.slice(0, limit);
+  }
+
+  function stats() {
+    return {
+      segments: segments.length,
+      items: segments.reduce((s, x) => s + (x.items || 0), 0),
+      bytes: segments.reduce((s, x) => s + (x.bytes || 0), 0),
+      current: current ? current.n : null,
+    };
+  }
+
+  function files() {
+    return existsSync(dir) ? readdirSync(dir) : [];
+  }
+
+  return { load, add, close, search, stats, files, _segments: segments, _dir: dir };
+}

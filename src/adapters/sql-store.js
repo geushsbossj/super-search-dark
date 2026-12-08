@@ -710,13 +710,43 @@ export function createSqlStore(db, options = {}) {
     }
   }
 
+  // ── كوربس النص الكامل ──
+  // corpus_at = 0 معناها إن نص الملف الكامل مش محفوظ في الكوربس (اتقصّ على
+  // مقتطف وقت ما كان النص بيتشال بعد العدّ). اللي بيتستخرج من دلوقتي بيتحفظ.
+  async function markCorpus(uid) {
+    await run('UPDATE items SET corpus_at = ?, updated_at = ? WHERE uid = ?', now(), now(), String(uid));
+    return true;
+  }
+  async function needCorpus(limit = 20) {
+    return all(
+      `SELECT uid FROM items
+        WHERE text_status = 'done' AND COALESCE(lines, 0) > 0 AND COALESCE(corpus_at, 0) = 0
+        ORDER BY added_at ASC LIMIT ?`,
+      limit,
+    );
+  }
+  async function requeueCorpus(uids = []) {
+    let n = 0;
+    for (const uid of uids) {
+      await run(
+        `UPDATE items SET text_status = 'queued', extract_error = NULL, retry_after = 0,
+           attempts = 0, extract_tries = 0, updated_at = ?
+         WHERE uid = ?`,
+        now(),
+        String(uid),
+      );
+      n += 1;
+    }
+    return n;
+  }
+
   return {
     getSetting, setSetting, delSetting, claimOwner, getOwners, addOwner,
     addItem, getItem, saveClassification, deleteByUid, retryByUid,
     claimNext, finishItem,
     searchCandidates, recent, listRecent, listByCategory, listReview,
     takeJobs, ingestText, deferItem,
-    searchChunks, searchEntities, countMatches,
+    searchChunks, searchEntities, countMatches, markCorpus, needCorpus, requeueCorpus,
     stats, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped, listUnsupportedSkipped, listPartSet, markPartsJoined, markJoinedPartsAll, countByFileId, scrubErrorTokens,
   };
 }

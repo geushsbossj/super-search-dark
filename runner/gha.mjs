@@ -21,6 +21,8 @@ import { recoveryMinutes, shouldAnnounceRecovery, recoveryMessage } from '../src
 import { dispatchAndVerify } from '../src/core/chain.js';
 import { freeDiskBytes, redactToken } from '../src/adapters/tg-download.mjs';
 import { keyFromEnv, encryptBuffer, decryptBuffer } from './state-crypto.mjs';
+import { createCorpus } from './corpus.mjs';
+import { githubReleaseStore } from './gha-corpus.mjs';
 
 const STATE_DIR = process.env.STATE_DIR || '/tmp/reven-state';
 const STATE_FILE = 'reven.db';
@@ -260,7 +262,42 @@ async function main() {
   restoreState(dbPath);
 
   const rt = createRuntime();
-  const { app, env, log, extractionPass, pollLoop, requestStop, DB_PATH, store, installCommands, messenger } = rt;
+  const { app, env, log, extractionPass, pollLoop, requestStop, DB_PATH, store, installCommands, messenger, corpusRef } = rt;
+
+  // ── كوربس النص الكامل: القطع المحفوظة بترجع، والجديد بيتضاف عليها ──
+  const relStore = githubReleaseStore({ repo, token, tag: 'corpus', log: (m) => console.log(m) });
+  let manifest = [];
+  try { manifest = JSON.parse((await store.getSetting('corpus_manifest')) || '[]'); } catch { manifest = []; }
+  const corpus = createCorpus({
+    dir: process.env.CORPUS_DIR || '/tmp/reven-corpus',
+    segMaxBytes: Number(process.env.CORPUS_SEG_MAX || 0) || undefined,
+    upload: relStore.upload,
+    download: relStore.download,
+    manifest,
+    onManifest: async (m) => { try { await store.setSetting('corpus_manifest', JSON.stringify(m)); } catch { /* الحفظ الجاي هياخده */ } },
+    log: (m) => console.log(m),
+  });
+  const corpusLoaded = await corpus.load();
+  corpusRef.value = corpus;
+  {
+    const cs = corpus.stats();
+    log(`كوربس: ${cs.segments} قطعة · ${cs.items} ملف · ${(cs.bytes / 1048576).toFixed(1)} ميجا (اتحمل ${corpusLoaded.loaded}، فشل ${corpusLoaded.failed})`);
+  }
+  // الملفات اللي اتستخرجت والنص الكامل بتاعها مش محفوظ: بترجع للطابور شوية
+  // بشوية كل تشغيل، لحد ما الكوربس يبقى فيه نص كل حاجة.
+  try {
+    const need = await store.needCorpus(40);
+    if (need.length) {
+      const n = await store.requeueCorpus(need.map((r) => r.uid));
+      log(`♻️ ${n} ملف نصه الكامل مش محفوظ — رجع للطابور عشان يتقرا تاني`);
+    }
+  } catch (err) { log(`⚠️ مراجعة الكوربس فشلت: ${String(err?.message || err).slice(0, 100)}`); }
+
+  // الحفظ: القطعة الحالية بتتقفل وتترفع الأول، وبعدين الداتابيز
+  async function saveAll() {
+    try { await corpus.close(); } catch (err) { log(`⚠️ قفل القطعة فشل: ${String(err?.message || err).slice(0, 100)}`); }
+    return saveState(snapshotDb(store, DB_PATH));
+  }
 
   // عمر النبضة اللي فاتت بنقراه **قبل** أي كتابة، عشان نعرف نفرّق بين تسليم
   // سلسلة عادي (ثواني) ووقفة حقيقية (دقايق).
@@ -271,7 +308,7 @@ async function main() {
   // الخارجي لازم يعرف إن التشغيل ده حي، مش يفتكره ميت ويبعت واحد تاني.
   try {
     await store.setSetting('heartbeat', String(Math.floor(Date.now() / 1000)));
-    saveState(snapshotDb(store, DB_PATH));
+    await saveAll();
   } catch { /* مش مشكلة، النبضة اللي تحت هتغطي */ }
 
   // منيو الأوامر بتتظبط في كل تشغيل، مش مرة واحدة
@@ -299,7 +336,7 @@ async function main() {
       // مفيش تغيير؟ مش محتاجين كوميت كل دقيقة على الفاضي
       const sig = `${st.total}|${st.done}|${st.failed}|${st.pending}|${st.text.queued}|${st.text.done}|${off}`;
       if (sig === lastSig) return;
-      if (saveState(snapshotDb(store, DB_PATH)) !== false) {
+      if (await saveAll() !== false) {
         lastSig = sig;
         // بعد ما اتحفظ: التيليجرام يقدر يمسح اللي قبله، مش قبل كده
         rt.setDurableOffset(off);
@@ -355,7 +392,19 @@ async function main() {
 
   // سطر تقدّم للمالك: أرقام بس. كل ساعتين ولسه في طابور كبير، ولما الطابور
   // يصغر: كل 12 ساعة. أول واحد بيطلع أول ما الرقم يزيد فعلاً.
+  // رسايل التقدّم التلقائية متوقفة: المالك مش عايز أي رسالة منه غير لما
+  // البحث يرجّع سطر من جوّه ملف. الأرقام بتتسجل في الداتابيز زي ما هي،
+  // فمفيش حاجة بتضيع — بس مفيش رسالة بتتبعت.
+  // (PROGRESS_PINGS=on بيرجّعها لو احتجناها تاني.)
   const progressTick = async () => {
+    if (String(process.env.PROGRESS_PINGS || 'off').toLowerCase() !== 'on') {
+      try {
+        const total = await store.lineTotal();
+        await store.setSetting('progress_lines', String(total.lines));
+        await store.setSetting('progress_at', String(Math.floor(Date.now() / 1000)));
+      } catch { /* الأرقام مش قاتلة */ }
+      return;
+    }
     try {
       const owner = await store.getSetting('owner_id');
       if (!owner) return;
@@ -382,7 +431,7 @@ async function main() {
   const beat = async () => {
     try {
       await store.setSetting('heartbeat', String(Math.floor(Date.now() / 1000)));
-      saveState(snapshotDb(store, DB_PATH));
+      await saveAll();
       await progressTick();
     } catch (err) {
       log(`نبضة فشلت: ${String(err?.message || err).slice(0, 120)}`);
@@ -488,7 +537,7 @@ async function main() {
     store._db.raw.exec('PRAGMA wal_checkpoint(TRUNCATE)');
     store._db.raw.exec('VACUUM');
   } catch { /* مش مهم */ }
-  saveState(snapshotDb(store, DB_PATH));
+  await saveAll();
   rt.setDurableOffset(Number(await store.getSetting('tg_offset')) || 0);
   const chained = await chainNextRun();
   if (!chained.ok) {
