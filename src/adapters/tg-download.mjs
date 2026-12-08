@@ -2,9 +2,29 @@
 //
 // الفرق المهم: السيرفر المحلي بيرجّع مسار مطلق على الديسك في getFile،
 // فمفيش تنزيل تاني ومفيش حد 20 ميجا. الملف بيتقري من الديسك وبعدين بيتشال.
-import { readFileSync, unlinkSync, statfsSync, copyFileSync, createWriteStream, statSync, existsSync } from 'node:fs';
+import { readFileSync, unlinkSync, statfsSync, copyFileSync, createWriteStream, statSync, existsSync, linkSync } from 'node:fs';
+import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+
+/**
+ * السيرفر المحلي شغال في كونتينر، والمسار اللي بيرجّعه في getFile مسار جوّه
+ * الكونتينر (زي /data/documents/file_1.zip) — مش موجود على الجهاز اللي بيشغّل
+ * البوت، فبيفضل يرجّع 404. الدليل مربوط من برّه، فبنلاقي نفس الملف على الجهاز.
+ * @returns {string|null} مسار حقيقي على الديسك، أو null لو مش موجود
+ */
+export function hostPathFor(filePath, env = process.env) {
+  const p = String(filePath || '');
+  if (!p) return null;
+  if (p.startsWith('/') && existsSync(p)) return p;
+  const cdir = String(env.TBA_CONTAINER_DIR || '/data').replace(/\/+$/, '');
+  const hdir = String(env.TBA_HOST_DIR || '');
+  if (hdir && p.startsWith(cdir + '/')) {
+    const cand = join(hdir, p.slice(cdir.length + 1));
+    if (existsSync(cand)) return cand;
+  }
+  return null;
+}
 
 /** المساحة الفاضية بالبايت. لو مش عارفين، بنرجّع ما لا نهاية (ما نمنعش شغل). */
 export function freeDiskBytes(dir = '/tmp') {
@@ -37,9 +57,10 @@ export async function downloadFile({ api, token, fileId, fetchImpl = fetch }) {
   // البوت، فبنقراه من الديسك بس لو موجود فعلًا، وإلا بننزّله بالـ HTTP من
   // السيرفر المحلي نفسه (نفس البورت). ومش بنمسح كاش السيرفر: لو مسحناه
   // بيفضل يرجّع مسار مش موجود لنفس الـ file_id.
-  if (path.startsWith('/') && existsSync(path)) return readFileSync(path);
+  const host = hostPathFor(path);
+  if (host) return readFileSync(host);
   const dl = await fetchImpl(`${base}/file/bot${token}/${path}`);
-  if (!dl.ok) throw new Error(`تحميل الملف رجّع ${dl.status}`);
+  if (!dl.ok) throw new Error(`تحميل الملف رجّع ${dl.status} (${path.slice(0, 60)})`);
   return Buffer.from(await dl.arrayBuffer());
 }
 
@@ -60,12 +81,19 @@ export async function downloadFileToPath({ api, token, fileId, dest, fetchImpl =
   if (!info?.ok) throw new Error(info?.description || 'getFile فشل');
 
   const path = String(info.result?.file_path || '');
-  if (path.startsWith('/') && existsSync(path)) {
-    copyFileSync(path, dest);
+  const host = hostPathFor(path);
+  if (host) {
+    // لينك مش نسخة: الملف الكبير (4 جيجا) مش محتاج يتكرر على الديسك.
+    // السيرفر بيفضل محتفظ بنسخته، فحذف نسختنا مش بيبوّظ الـ file_id.
+    try {
+      linkSync(host, dest);
+    } catch {
+      copyFileSync(host, dest);
+    }
     return statSync(dest).size;
   }
   const dl = await fetchImpl(`${base}/file/bot${token}/${path}`);
-  if (!dl.ok) throw new Error(`تحميل الملف رجّع ${dl.status}`);
+  if (!dl.ok) throw new Error(`تحميل الملف رجّع ${dl.status} (${path.slice(0, 60)})`);
   await pipeline(Readable.fromWeb(dl.body), createWriteStream(dest));
   return statSync(dest).size;
 }

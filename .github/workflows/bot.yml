@@ -69,6 +69,9 @@ jobs:
           done
           if [ "$ok" = "1" ]; then
             echo "TELEGRAM_API_BASE=http://127.0.0.1:8081" >> "$GITHUB_ENV"
+            # المسار اللي السيرفر بيرجّعه جوّه الكونتينر، ومكانه الحقيقي على الجهاز
+            echo "TBA_CONTAINER_DIR=/data" >> "$GITHUB_ENV"
+            echo "TBA_HOST_DIR=$RUNNER_TEMP/tba" >> "$GITHUB_ENV"
             echo "السيرفر المحلي شغال — مفيش حد حجم خالص"
           else
             echo "::warning::السيرفر المحلي ما قامش — هنشتغل على السيرفر الرسمي (حد 20 ميجا)"
