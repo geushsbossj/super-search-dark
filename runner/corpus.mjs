@@ -124,42 +124,74 @@ export function createCorpus({
   }
 
   // ── إضافة نص ملف كامل ──
+  // قفل بسيط بالدور: المعاملة الواحدة بتتقفل، وبين الدفعات البوت بيرجع يرد
+  let writeChain = Promise.resolve();
+  function lockWrite() {
+    let release;
+    const mine = new Promise((r) => { release = r; });
+    const wait = writeChain;
+    writeChain = writeChain.then(() => mine);
+    return wait.then(() => release);
+  }
+
+  // ── إضافة نص ملف كامل ──
   async function add(uid, text, meta = {}) {
     const body = String(text || '');
     if (!body.trim()) return { added: false, lines: 0 };
     if (!current) await startBuild();
+    const seg = current;
+    const ins = seg.db.prepare('INSERT INTO lines(uid, lineno, text) VALUES (?, ?, ?)');
+    const insFile = seg.db.prepare('INSERT OR REPLACE INTO files(uid, title, ext, lines, added_at) VALUES (?, ?, ?, ?, ?)');
     // بنمشي على النص سطر سطر من غير ما نعمل مصفوفة بكل السطور: ملف واحد
     // ممكن يطلع 5 مليون سطر، والمصفوفة دي لوحدها بتاكل الرام كلها
-    const ins = current.db.prepare('INSERT INTO lines(uid, lineno, text) VALUES (?, ?, ?)');
-    const insFile = current.db.prepare('INSERT OR REPLACE INTO files(uid, title, ext, lines, added_at) VALUES (?, ?, ?, ?, ?)');
-    current.db.exec('BEGIN');
+    const total = body.length;
+    const BATCH = 5000; // كام سطر في المعاملة قبل ما نسيب النَفَس للردود على البحث
     let n = 0;
     let lineno = 0;
     let i = 0;
-    const total = body.length;
-    while (i <= total) {
-      let j = body.indexOf('\n', i);
-      if (j < 0) j = total;
-      lineno += 1;
-      const line = body.slice(i, j);
-      if (line.trim()) {
-        ins.run(String(uid), lineno, line.length > MAX_LINE ? `${line.slice(0, MAX_LINE)}…` : line);
-        n += 1;
+    let pending = 0;
+    let release = await lockWrite();
+    try {
+      seg.db.exec('BEGIN');
+      while (i <= total) {
+        let j = body.indexOf('\n', i);
+        if (j < 0) j = total;
+        lineno += 1;
+        const line = body.slice(i, j);
+        if (line.trim()) {
+          ins.run(String(uid), lineno, line.length > MAX_LINE ? `${line.slice(0, MAX_LINE)}…` : line);
+          n += 1;
+          pending += 1;
+        }
+        if (j >= total) break;
+        i = j + 1;
+        if (pending >= BATCH) {
+          pending = 0;
+          seg.db.exec('COMMIT');
+          release();
+          // بنسلّم النَفَس: البوت بيرد على البحث والملفات التانية بتتضاف
+          await new Promise((r) => setImmediate(r));
+          release = await lockWrite();
+          seg.db.exec('BEGIN');
+        }
       }
-      if (j >= total) break;
-      i = j + 1;
+      insFile.run(
+        String(uid),
+        String(meta.title || meta.clean_title || ''),
+        String(meta.ext || ''),
+        Number(meta.lines || lineno) || lineno,
+        Math.floor(Date.now() / 1000),
+      );
+      seg.db.exec('COMMIT');
+    } catch (err) {
+      try { seg.db.exec('ROLLBACK'); } catch { /* مفيش معاملة مفتوحة */ }
+      throw err;
+    } finally {
+      release();
     }
-    insFile.run(
-      String(uid),
-      String(meta.title || meta.clean_title || ''),
-      String(meta.ext || ''),
-      Number(meta.lines || lineno) || lineno,
-      Math.floor(Date.now() / 1000),
-    );
-    current.db.exec('COMMIT');
-    current.items += 1;
-    current.bytes = statSync(current.path).size;
-    if (current.bytes >= segMaxBytes) await close();
+    seg.items += 1;
+    seg.bytes = statSync(seg.path).size;
+    if (current === seg && seg.bytes >= segMaxBytes) await close();
     return { added: true, lines: n };
   }
 
