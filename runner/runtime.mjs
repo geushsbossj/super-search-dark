@@ -50,7 +50,12 @@ export function createRuntime(envIn) {
   mkdirSync(dirname(DB_PATH), { recursive: true });
 
   const store = createSqliteStore(DB_PATH, { searchMode: env.SEARCH_MODE });
-  ensureSchema(store._db, readFileSync(join(ROOT, 'schema.sql'), 'utf8'));
+  // في النسخة الملف الواحد (bundle) الـ schema بيتحط جوه الكود وقت البناء
+  const schemaSql =
+    typeof __REVEN_SCHEMA__ === 'string'
+      ? __REVEN_SCHEMA__
+      : readFileSync(join(ROOT, 'schema.sql'), 'utf8');
+  ensureSchema(store._db, schemaSql);
 
   const config = readConfig(env);
   const messenger = createTelegramMessenger(env);
