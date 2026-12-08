@@ -190,7 +190,7 @@ export function createMemoryStore() {
         .slice(0, limit)
         .map((r) => ({
           uid: r.uid, file_id: r.file_id, title: r.title, clean_title: r.clean_title,
-          mime_type: r.mime_type, size: r.size, ext: r.ext, kind: r.kind,
+          mime_type: r.mime_type, size: r.size, ext: r.ext, kind: r.kind, attempts: r.attempts || 0,
         }));
     },
 

@@ -40,6 +40,12 @@ export function errorTag(msg) {
 }
 
 /** آيدي الشات بيتقصر على آخر 4 أرقام: اللوج عام، مش لازم حد يعرف القناة */
+/** استنى قبل المحاولة الجاية: 15، 30، 60، 120، وبعدها 240 دقيقة كسقف */
+export function backoffMinutes(tries) {
+  const n = Math.max(1, Number(tries) || 1);
+  return Math.min(240, 15 * 2 ** Math.min(4, n - 1));
+}
+
 export function shortChat(chatId) {
   const s = String(chatId || '');
   return s.length > 4 ? `…${s.slice(-4)}` : s;
@@ -348,12 +354,12 @@ export function createRuntime(envIn) {
         // تيليجرام قال الملف مش متاح دلوقتي: ده مؤقت غالبًا، مش عيب في الملف.
         // بعد 4 محاولات بنسجّله فشل بسبب واضح بدل ما يفضل يلف في الطابور.
         if (/wrong file_id|file is temporarily unavailable/i.test(reason)) {
-          const tries = (triesByUid.get(job.uid) || 0) + 1;
+          // العدّاد محفوظ في الداتابيز (attempts) عشان يفضل بين التشغيلات: ملف
+          // ميت ما ياخدش 20 دقيقة من كل ساعة على الفاضي. الاستنى بيكبر: 15، 30، 60، 120…
+          const tries = Number(job.attempts || 0) + 1;
           triesByUid.set(job.uid, tries);
-          const keep = tries < 4;
-          // تأجيل: الملف اللي تيليجرام مش بيبعته دلوقتي ما ياخدش اللفة كلها
-          // كل مرة — بيرجع ورا ويسب فرصة لباقي الطابور.
-          const waitMin = 15 * tries;
+          const keep = tries < 12;
+          const waitMin = backoffMinutes(tries);
           if (keep) {
             await store.deferItem(job.uid, waitMin * 60);
             // المجموعة كلها تتأجل: كل جزء بيلف على نفس المجموعة، فلو سيبنا
@@ -374,7 +380,7 @@ export function createRuntime(envIn) {
             }
           }
           log(`  ⏳ ${label} — تيليجرام: الملف مش متاح دلوقتي (محاولة ${tries}) — ${keep ? `هرجّعه الطابور بعد ${waitMin} دقيقة` : 'هسجّله فشل'}`);
-          await store.ingestText(job.uid, { status: keep ? 'queued' : 'failed', error: reason, extracted_at: now() });
+          await store.ingestText(job.uid, { status: keep ? 'queued' : 'failed', error: reason, attempts: tries, extracted_at: now() });
           return;
         }
         // "file is too big" معناها إن السيرفر المحلي مش مستخدم، فده حد 20 ميجا بتاع الرسمي.
