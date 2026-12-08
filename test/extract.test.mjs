@@ -59,8 +59,10 @@ check('تنضيف الترجمة بيمنع التكرار', cleanSubtitles('1\n
 console.log('\n▸ قرارات الاستخراج');
 check('PDF صغير → في الطابور', planExtraction({ ext: 'pdf', mime_type: 'application/pdf', size: 1000 }).status === 'queued');
 check('صورة → مش قابلة للاستخراج', planExtraction({ ext: 'jpg', mime_type: 'image/jpeg', size: 1000 }).status === 'skipped');
-const big = planExtraction({ ext: 'pdf', mime_type: 'application/pdf', size: MAX_DOWNLOAD_BYTES + 1 });
-check('أكبر من 20 ميجا → مش قابلة (حد تيليجرام)', big.status === 'skipped' && big.reason.includes('20'), big.reason);
+const huge = planExtraction({ ext: 'pdf', mime_type: 'application/pdf', size: 6 * 1024 * 1024 * 1024 });
+check('6 جيجا بيدخل الطابور — مفيش سقف حجم', huge.status === 'queued', huge.reason);
+const capped = planExtraction({ ext: 'pdf', mime_type: 'application/pdf', size: 60 * 1024 * 1024 }, 20 * 1024 * 1024);
+check('لو حددت سقف بنفسك، بيتخطى بسبب السقف', capped.status === 'skipped', capped.reason);
 check('حجم مش معروف → مش قابلة', planExtraction({ ext: 'pdf', size: 0 }).status === 'skipped');
 
 console.log('\n▸ تحويل النص لحقول البحث');
