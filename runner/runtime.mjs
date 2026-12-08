@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/app.js';
-import { downloadFile as downloadFileCore, freeDiskBytes, downloadFileToPath, withRetry } from '../src/adapters/tg-download.mjs';
+import { downloadFile as downloadFileCore, freeDiskBytes, downloadFileToPath, withRetry, redactToken } from '../src/adapters/tg-download.mjs';
 import { concatToFile } from '../src/adapters/disk-join.mjs';
 import { guessPasswords, variants, sourceOf } from '../src/core/password-guess.mjs';
 import { installCommands as coreInstallCommands } from '../src/core/commands.js';
@@ -115,7 +115,11 @@ export function createRuntime(envIn) {
   }
   const passwords = loadPasswords();
 
-  const log = (...a) => console.log(`[${new Date().toISOString()}]`, ...a);
+  // كل سطر لوج بيعدي من هنا، والتوكن بيتشال منه بالبناء مش بالنسيان.
+  const log = (...a) => console.log(
+    `[${new Date().toISOString()}]`,
+    ...a.map((x) => (typeof x === 'string' ? redactToken(x) : x)),
+  );
 
   // منيو الأوامر في تيليجرام — بتتظبط في كل تشغيل
   const installCommands = () => coreInstallCommands(messenger, log);

@@ -19,7 +19,7 @@ import { createRuntime, ROOT } from './runtime.mjs';
 import { replanUnsupported } from '../src/core/replan.js';
 import { recoveryMinutes, shouldAnnounceRecovery, recoveryMessage } from '../src/core/recovery.js';
 import { dispatchAndVerify } from '../src/core/chain.js';
-import { freeDiskBytes } from '../src/adapters/tg-download.mjs';
+import { freeDiskBytes, redactToken } from '../src/adapters/tg-download.mjs';
 import { keyFromEnv, encryptBuffer, decryptBuffer } from './state-crypto.mjs';
 
 const STATE_DIR = process.env.STATE_DIR || '/tmp/reven-state';
@@ -134,7 +134,8 @@ export function snapshotDb(store, dbPath) {
 export function saveLogTail() {
   try {
     const lines = readFileSync(LOG_PATH, 'utf8').split('\n');
-    writeFileSync(join(STATE_DIR, 'log.txt'), lines.slice(-200).join('\n'));
+    // حزام أمان أخير: أي توكن وصل لحد هنا بيتشال قبل ما يتخزن
+    writeFileSync(join(STATE_DIR, 'log.txt'), redactToken(lines.slice(-200).join('\n')));
   } catch { /* أول تشغيل: مفيش لوج لسه */ }
 }
 
