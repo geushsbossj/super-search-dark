@@ -176,8 +176,18 @@ export function createRuntime(envIn) {
       return 0;
     }
     // نطاق الفهرس: ملفات القناة المتثبتة بس (لو فيه نطاق)
-    const scope = String((await store.getSetting('scope_chat')) || '').trim();
-    const jobs = await store.takeJobs(limit, scope || null);
+    let scope = String((await store.getSetting('scope_chat')) || '').trim();
+    if (!scope) {
+      // نفس احتياطي gha: القناة المتثبتة ممكن تكون محفوظة في الريبو
+      try {
+        const fb = JSON.parse(readFileSync(new URL('./scope.json', import.meta.url), 'utf8'));
+        const id = String(fb?.chat_id || '').trim();
+        if (id) { scope = id; await store.setSetting('scope_chat', id); }
+      } catch { /* مفيش */ }
+    }
+    // من غير نطاق مفيش استخراج: ما نلمسش قنوات تانية بالغلط
+    if (!scope) return 0;
+    const jobs = await store.takeJobs(limit, scope);
     if (!jobs.length) return 0;
     const workers = Math.max(1, Math.min(concurrency, jobs.length));
     log(`استخراج: ${jobs.length} ملف · ${workers} في نفس الوقت`);

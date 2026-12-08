@@ -275,7 +275,20 @@ async function main() {
   // النطاق = القناة المتثبتة. لكل نطاق تاج قطع خاص بيه ومفتاح مانيفست خاص
   // بيه، فالقطع القديمة بتاعت القناة التانية ما بتتحملش ولا بتتفتح ولا بتتدوّر:
   // التشغيل بيقوم في ثواني والبحث بيفضل على قد نطاقه.
-  const scope = String((await store.getSetting('scope_chat')) || '').trim();
+  let scope = String((await store.getSetting('scope_chat')) || '').trim();
+  // النطاق ممكن ييجي من ملف في الريبو: لو تحديث الترقية اتاكل قبل كده
+  // (تيليجرام مابيبعتوش تاني)، البوت يثبت القناة لوحده من غير أي خطوة من المستخدم.
+  if (!scope) {
+    try {
+      const fallback = JSON.parse(readFileSync(new URL('./scope.json', import.meta.url), 'utf8'));
+      const id = String(fallback?.chat_id || '').trim();
+      if (id) {
+        scope = id;
+        await store.setSetting('scope_chat', id);
+        log(`النطاق: اتثبت من إعداد الريبو (…${id.slice(-4)})`);
+      }
+    } catch { /* مفيش ملف إعداد، عادي */ }
+  }
   const scopeSlug = scope ? `-${scope.replace(/[^0-9]/g, '')}` : '';
   const corpusTag = scope ? `corpus${scopeSlug}` : 'corpus';
   const manifestKey = scope ? `corpus_manifest${scopeSlug}` : 'corpus_manifest';
@@ -319,15 +332,16 @@ async function main() {
     }
   }
   // اللي كان اترجع للطابور وهو نصه كامل أصلاً: مش محتاج تنزيل، بنرجّعه خلص
-  try {
+  if (scope) try {
     const freed = await store.unqueueSmallForCorpus(scope || null);
     if (freed) log(`⏭️ ${freed} ملف كان هيتنزّل تاني وهو نصه كامل عندنا — رجع خلص`);
   } catch { /* مش قاتل */ }
-  await seedSmall(600);
+  if (scope) await seedSmall(600);
+  else log('⛔ مفيش نطاق متثبت — مش هفهرس أي قناة لحد ما القناة تتثبت');
 
   // الملفات اللي اتستخرجت والنص الكامل بتاعها مش محفوظ: بترجع للطابور شوية
   // بشوية كل تشغيل، لحد ما الكوربس يبقى فيه نص كل حاجة.
-  try {
+  if (scope) try {
     const need = await store.needCorpus(40, scope || null);
     if (need.length) {
       const n = await store.requeueCorpus(need.map((r) => r.uid));
@@ -404,6 +418,11 @@ async function main() {
     if (cycling) return;
     cycling = true;
     try {
+      // مفيش نطاق = مفيش فهرسة خالص. البوت ما بيفهرسش قنوات تانية بالغلط.
+      if (!String((await store.getSetting('scope_chat')) || '').trim()) {
+        cycling = false;
+        return;
+      }
       // التصنيف شغل محلي بحت: بنفضّي الطابور كله في لفة واحدة. السقف القديم
       // (8 ملفات في الدقيقة، جوه الكود نفسه) هو اللي كان بيخلي كل حاجة "مستني دورها".
       const deadline = Date.now() + Number(env.CLASSIFY_BUDGET_SECONDS || 25) * 1000;
