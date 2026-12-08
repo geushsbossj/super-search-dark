@@ -592,8 +592,8 @@ export async function indexNew({ store, messenger }, chatId) {
   // بنرفع طلب للـ runner: يسترجع أي ملف القناة ما وصلش للبوت (اترفع وهو واقف)
   try { await store.setSetting('index_requested', String(Date.now())); } catch { /* مش قاتل */ }
   const msg = need.length
-    ? `🧾 ${need.length} ملف جديد دخل الطابور. الفهرس القديم زي ما هو، والملفات بتظهر واحدة واحدة أول ما تخلص.`
-    : '✅ مفيش جديد — كل اللي في القناة مفهرس خلاص.';
+    ? `🧾 ${need.length} ملف جديد دخل الطابور. الفهرس القديم زي ما هو، وهبعتلك هنا النتيجة (كام ملف وكام سطر وكام ثانية) أول ما يخلصوا.`
+    : '✅ مفيش جديد — كل اللي في القناة مفهرس خلاص. مفيش أي سطر اتكرر.';
   await messenger.sendText(chatId, msg, inline ? channelKeyboard() : dmKeyboard());
   return { queued: need.length };
 }

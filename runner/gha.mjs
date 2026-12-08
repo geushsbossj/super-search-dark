@@ -485,10 +485,12 @@ async function main() {
         return;
       }
       // الزرار بيرفع طلب؛ بنستجيب له في أقرب لفة، والباقي مرة كل 5 دقايق
+      let indexReq = null;
       try {
         const asked = Number((await store.getSetting('index_requested')) || 0);
         const served = Number((await store.getSetting('index_served')) || 0);
         if (asked > served) {
+          indexReq = { at: Date.now(), before: await store.lineTotal(scope).catch(() => null) };
           await recoverNow('زرار الفهرسة');
           await store.setSetting('index_served', String(asked));
         } else if (Date.now() - lastRecover > 5 * 60 * 1000) {
@@ -518,6 +520,20 @@ async function main() {
         if (Date.now() > exDeadline) { log(`استخراج: وقفنا على ${exTotal} — الباقي اللفة الجاية`); break; }
       }
       if (exTotal) log(`استخراج: خلّص ${exTotal} ملف`);
+      // الزرار: بنرد على القناة بالنتيجة نفسها (كام ملف، كام سطر، كام ثانية)
+      if (indexReq) {
+        try {
+          const after = await store.lineTotal(scope).catch(() => null);
+          const secs = ((Date.now() - indexReq.at) / 1000).toFixed(1);
+          const df = after && indexReq.before ? Math.max(0, after.files - indexReq.before.files) : 0;
+          const dl = after && indexReq.before ? Math.max(0, after.lines - indexReq.before.lines) : 0;
+          const text = df || dl
+            ? `✅ فهرست ${df} ملف · ${dl} سطر · في ${secs} ثانية. الفهرس القديم زي ما هو.`
+            : `✅ مفيش جديد يتفهرس · ${secs} ثانية. كل اللي في القناة موجود بالفعل.`;
+          await messenger.sendText(scope, text);
+          log(`زرار: ${text}`);
+        } catch (err) { log(`زرار: الرد فشل — ${String(err?.message || err).slice(0, 100)}`); }
+      }
     } catch (err) {
       log(`دورة الشغل فشلت: ${String(err?.message || err).slice(0, 200)}`);
     } finally {
