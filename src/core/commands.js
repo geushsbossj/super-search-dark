@@ -5,6 +5,7 @@ import * as T from './text.js';
 import { classify } from './classify.js';
 import { applyExtractedText } from './extract.js';
 import { smartSearch, parseQuery } from './search.js';
+import { toMessages, toFileText, flattenGroups } from './render.mjs';
 import { normalizeForSearch } from './normalize.js';
 import { CATEGORY_AR } from './classify.js';
 
@@ -477,36 +478,25 @@ export async function searchAndReply({ store, messenger, chatId }, query, kinds 
     return { total: 0 };
   }
 
-  if (total > 20 && typeof messenger.sendDocument === 'function') {
-    const bytes = new TextEncoder().encode(resultsFile(query, full));
+  // كل المطابقات: نفس الشكل في الرسايل وفي الملف
+  const isEntity = Array.isArray(kinds) && kinds.length > 0;
+  const all = { ...full, items: isEntity ? flattenGroups(full.groups) : [...(full.items || []), ...flattenGroups(full.groups)] };
+  for (const msg of toMessages(all, total)) await messenger.sendText(chatId, msg);
+
+  let fileOk = false;
+  if (typeof messenger.sendDocument === 'function') {
     const sent = await messenger.sendDocument(chatId, {
-      buffer: bytes,
+      buffer: new TextEncoder().encode(toFileText(all, total)),
       filename: `results-${query.replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 30)}.txt`,
-      caption: total > shown
-        ? `${total} نتيجة لـ "${query}" — الملف فيه أول ${shown}`
-        : `${total} نتيجة لـ "${query}" — كلها في الملف`,
+      caption: shown < total ? `${total} مطابقة لـ "${query}" — الملف فيه أول ${shown}` : `${total} مطابقة لـ "${query}" — كلها في الملف`,
     });
-    if (sent.ok) return { total, file: true };
-    // الملف فشل: السبب بيتسجل وبيتبعت، والباقي بيكمل كنص عادي
-    try { await store.log('error', 'results_file_failed', String(sent?.description || 'من غير سبب').slice(0, 300)); } catch { /* اللوج مش قاتل */ }
-    await messenger.sendText(chatId, T.fileFailed(sent?.description));
-  }
-
-  if (full.groups.length) {
-    const lines = [T.entityHeader(full.groups.length)];
-    for (const g of full.groups) {
-      lines.push('', T.groupLabel(g));
-      for (const h of g.hits) lines.push(T.groupHit(h));
+    fileOk = Boolean(sent?.ok);
+    // الملف مش قاتل: النص كله اتبعت خلاص فوق، والسبب بيتسجل
+    if (!fileOk) {
+      try { await store.log('error', 'results_file_failed', String(sent?.description || 'من غير سبب').slice(0, 300)); } catch { /* اللوج مش قاتل */ }
     }
-    await messenger.sendText(chatId, lines.join('\n'));
-    return { total };
   }
-
-  const items = full.items.slice(0, 20);
-  const header = (T.RESULTS_HEADER[full.kind] || T.RESULTS_HEADER.exact)(items.length);
-  const more = total > items.length ? `\n\n(فيه ${total} مطابقة، ببيّن أول ${items.length})` : '';
-  await messenger.sendText(chatId, `${header}\n\n${items.map((x) => T.found(x)).join('\n')}${more}`);
-  return { total };
+  return { total, file: fileOk };
 }
 
 // ملف النتايج: كل اللي طلع، بالاسم والكود والتصنيف والحجم والمقتطف

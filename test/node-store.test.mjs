@@ -76,7 +76,7 @@ check('stats work', st.total === 1, JSON.stringify(st));
 
 sent.length = 0;
 await app.handleUpdate(msg('/s routers'));
-check('/s replies with the item', sent.some((s) => s.kind === 'text' && s.text.includes(uid)), JSON.stringify(sent.map((s) => s.kind)));
+check('/s replies with the file name', sent.some((s) => s.kind === 'text' && s.text.includes('networks 2024')), JSON.stringify(sent.map((s) => s.kind)));
 sent.length = 0;
 await app.handleUpdate(msg('/ip 192.168.1.9'));
 check('/ip replies', sent.length > 0 && !/مفيش/.test(sent.map((x) => x.text).join(' ')), JSON.stringify(sent.map((x) => x.text?.slice(0, 40))));
@@ -99,7 +99,7 @@ check('التحذير بيقول إن البحث جواه مش شغال', /مش 
 sent.length = 0;
 await app.handleUpdate(msg('/s routers'));
 const snippetText = sent.map((x) => String(x.text || x.caption || '')).join('\n');
-check('النتيجة فيها مقتطف من جوه الملف', /جوه الملف/.test(snippetText), snippetText.slice(0, 200));
+check('النتيجة فيها اسم الملف وسياق الكلمة', /networks 2024/.test(snippetText) && /routers|TCP/.test(snippetText), snippetText.slice(0, 200));
 check('المقتطف فيه موضع الكلمة', /عند الحرف/.test(snippetText), snippetText.slice(0, 200));
 check('المقتطف فيه كلام الملف نفسه', /routers|TCP/.test(snippetText), snippetText.slice(0, 200));
 await app.handleUpdate({ update_id: id++, message: { message_id: id, from: { id: OWNER, first_name: 'T' }, chat: { id: OWNER, type: 'private' }, date: 1,
@@ -107,7 +107,7 @@ await app.handleUpdate({ update_id: id++, message: { message_id: id, from: { id:
 sent.length = 0;
 await app.handleUpdate(msg('/s routers'));
 const queuedText = sent.map((x) => String(x.text || x.caption || '')).join('\n');
-check('الملف اللي ما اتفكّش بيقول إنه في الطابور', /طابور الاستخراج/.test(queuedText), queuedText.slice(0, 300));
+check('الملف اللي ما اتفكّش بيقول إنه لسه بيتفكّ', /لسه بيتفكّ/.test(queuedText), queuedText.slice(0, 300));
 
 // ── العدّ الحقيقي: القايمة المقصوصة ما تقولش إنها كاملة ──
 const { searchAndReply } = await import('../src/core/commands.js');
@@ -124,7 +124,7 @@ check('القايمة المقصوصة ما بتقولش "كلها في المل
 sent.length = 0;
 await searchAndReply({ store, messenger, chatId: OWNER }, 'routers', null);
 const fullText = sent.map((x) => String(x.text || '')).join('\n');
-check('لما العدد صغير ما فيش تحذير قص', !/مطابقة/.test(fullText), fullText.slice(0, 120));
+check('لما العدد صغير ما فيش تحذير قص', !/أول |الباقي في الملف/.test(fullText), fullText.slice(0, 120));
 
 // ── أصحاب من الإعدادات: أول رسالة بتشتغل من غير /start ──
 const DB2 = '/tmp/reven-node-test2.db';
