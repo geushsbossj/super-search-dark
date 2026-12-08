@@ -90,10 +90,20 @@ export const errorLine = (why) =>
 export const emptyQuery = () =>
   'محتاج كلمة أدوّر بيها.\nمثال: /s تقرير، أو ابعت الكلمة لوحدها من غير أي أمر.';
 
-export const found = (it) =>
-  `• ${short(it.clean_title || it.title, 70)}\n` +
-  `   ${it.uid} · ${categoryAr(it.category)} · ${fmtSize(it.size)} · ${statusAr(it.status)}` +
-  (it.snippet ? `\n   جوه الملف: ${short(it.snippet, 70)}` : '');
+// نتيجة واحدة: الاسم والكود والحجم، وبعدهم المقطع اللي فيه الكلمة وموضعه.
+// لو الملف لسه ما اتفكّش، بنقول كده صريح بدل ما ندّعي إن دي نتيجة محتوى.
+export const found = (it) => {
+  const head = `• ${short(it.clean_title || it.title, 70)}\n` +
+    `   ${it.uid} · ${categoryAr(it.category)} · ${fmtSize(it.size)} · ${statusAr(it.status)}`;
+  if (it.snippet) {
+    const pos = Number(it.char_start) > 0 ? ` (عند الحرف ${Number(it.char_start).toLocaleString('en-US')})` : '';
+    return `${head}\n   جوه الملف${pos}: ${short(it.snippet, 90)}`;
+  }
+  if (it.text_status && it.text_status !== 'done') {
+    return `${head}\n   المحتوى لسه بيتفكّ (طابور الاستخراج) — النتيجة دي من الاسم بس`;
+  }
+  return `${head}\n   الكلمة في الاسم، مش جوه المحتوى`;
+};
 
 const KIND_EMOJI = {
   url: '🔗', domain: '🌐', email: '✉️', phone: '📞',

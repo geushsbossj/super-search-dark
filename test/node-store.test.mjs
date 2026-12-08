@@ -87,6 +87,20 @@ sent.length = 0;
 await app.handleUpdate(msg('/help'));
 check('/help lists the typed commands', ['/s', '/domain', '/user', '/email', '/phone', '/ip', '/cookie', '/pass'].every((c) => sent[0].text.includes(c)), sent[0]?.text?.slice(0, 80));
 
+// ── المقتطف: لازم يبان الكلام اللي جوه الملف وموضعه ──
+sent.length = 0;
+await app.handleUpdate(msg('/s routers'));
+const snippetText = sent.map((x) => String(x.text || x.caption || '')).join('\n');
+check('النتيجة فيها مقتطف من جوه الملف', /جوه الملف/.test(snippetText), snippetText.slice(0, 200));
+check('المقتطف فيه موضع الكلمة', /عند الحرف/.test(snippetText), snippetText.slice(0, 200));
+check('المقتطف فيه كلام الملف نفسه', /routers|TCP/.test(snippetText), snippetText.slice(0, 200));
+await app.handleUpdate({ update_id: id++, message: { message_id: id, from: { id: OWNER, first_name: 'T' }, chat: { id: OWNER, type: 'private' }, date: 1,
+  document: { file_id: 'FILE2', file_unique_id: 'U2', file_name: 'routers plan 2025.pdf', mime_type: 'application/pdf', file_size: 9000 } } });
+sent.length = 0;
+await app.handleUpdate(msg('/s routers'));
+const queuedText = sent.map((x) => String(x.text || x.caption || '')).join('\n');
+check('الملف اللي ما اتفكّش بيقول إنه في الطابور', /طابور الاستخراج/.test(queuedText), queuedText.slice(0, 300));
+
 // ── العدّ الحقيقي: القايمة المقصوصة ما تقولش إنها كاملة ──
 const { searchAndReply } = await import('../src/core/commands.js');
 const exactCount = await store.countMatches({ tokens: ['routers'] });

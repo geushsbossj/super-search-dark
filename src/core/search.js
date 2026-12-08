@@ -259,6 +259,7 @@ function chunkToItem(c, tokens) {
     ext: c.ext,
     size: c.size,
     status: c.status,
+    text_status: c.text_status,
     added_at: c.added_at,
     snippet: contextAround(raw, start, tokens[0]?.length || 0),
     char_start: Number(c.char_start || 0) + start,
@@ -296,7 +297,12 @@ function build(scored, entityRows, chunkRows, tokens, filters) {
     const item = chunkToItem(c, tokens);
     const existing = items.find((x) => x.uid === item.uid);
     if (existing) {
-      if (!existing.snippet) existing.snippet = item.snippet;
+      // الملف اللي جه من الاسم بس: بنكمّله بالمقطع وموضعه من المحتوى
+      if (!existing.snippet && item.snippet) {
+        existing.snippet = item.snippet;
+        existing.char_start = item.char_start;
+      }
+      if (existing.text_status === undefined) existing.text_status = item.text_status;
     } else {
       items.push(item);
     }

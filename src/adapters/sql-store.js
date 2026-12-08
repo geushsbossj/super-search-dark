@@ -347,7 +347,7 @@ export function createSqlStore(db, options = {}) {
     try {
       return await all(
         `SELECT c.char_start, c.text AS chunk_text, i.uid, i.clean_title, i.title,
-                i.category, i.ext, i.size, i.added_at, i.status
+                i.category, i.ext, i.size, i.added_at, i.status, i.text_status
            FROM chunks_fts
            JOIN chunks c ON c.id = chunks_fts.rowid
            JOIN items i ON i.id = c.item_id
@@ -362,7 +362,7 @@ export function createSqlStore(db, options = {}) {
       const binds = tokens.map((t) => `%${String(t).slice(0, 15)}%`);
       return all(
         `SELECT c.char_start, c.text AS chunk_text, i.uid, i.clean_title, i.title,
-                i.category, i.ext, i.size, i.added_at, i.status
+                i.category, i.ext, i.size, i.added_at, i.status, i.text_status
            FROM chunks c JOIN items i ON i.id = c.item_id
           WHERE ${clauses.join(mode === 'any' ? ' OR ' : ' AND ')} LIMIT ?`,
         ...binds,
