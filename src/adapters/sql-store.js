@@ -506,6 +506,16 @@ export function createSqlStore(db, options = {}) {
   }
 
 
+  /** ملفات اتخطّت لأن نوعها ما كانش مدعوم — بنعيد عليها التخطيط مع كل تشغيل */
+  async function listUnsupportedSkipped(limit = 5000) {
+    return all(
+      `SELECT uid, ext, mime_type, size, extract_error FROM items
+        WHERE text_status = 'skipped' AND extract_error LIKE 'نوع مش مدعوم%'
+        ORDER BY size DESC LIMIT ?`,
+      Math.max(1, Math.min(20000, Number(limit) || 5000)),
+    );
+  }
+
   /** كل أجزاء مجموعة أرشيف واحدة (base مثل "x.zip") */
   async function listPartSet(base) {
     const b = String(base || '');
@@ -600,7 +610,7 @@ export function createSqlStore(db, options = {}) {
     searchCandidates, recent, listRecent, listByCategory, listReview,
     takeJobs, ingestText,
     searchChunks, searchEntities, countMatches,
-    stats, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped, listPartSet,
+    stats, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped, listUnsupportedSkipped, listPartSet,
   };
 }
 

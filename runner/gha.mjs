@@ -16,6 +16,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createRuntime, ROOT } from './runtime.mjs';
+import { replanUnsupported } from '../src/core/replan.js';
 import { keyFromEnv, encryptBuffer, decryptBuffer } from './state-crypto.mjs';
 
 const STATE_DIR = process.env.STATE_DIR || '/tmp/reven-state';
@@ -386,6 +387,17 @@ async function main() {
     if (healed) log(`ملفات رجعت الطابور بعد 429: ${healed}`);
   } catch (err) {
     log(`إرجاع ملفات الـ 429 فشل: ${String(err?.message || err).slice(0, 120)}`);
+  }
+
+  // ملفات اتخطّت زمان لأن نوعها ما كانش مدعوم (زي الأرشيفات): بنعيد السؤال
+  // مع كل تشغيل. اللي بقى ينفع يتستخرج بيرجع الطابور، والباقي بيقول السبب.
+  try {
+    const cands = await store.listUnsupportedSkipped();
+    const plan = replanUnsupported(cands, Infinity);
+    const n = plan.uids.length ? await store.queueExtraction(plan.uids) : 0;
+    if (n) log(`إعادة تخطيط: ${n} ملف كانوا متخطّين بقوا في الطابور (${(plan.bytes / 1e9).toFixed(1)} جيجا)`);
+  } catch (err) {
+    log(`إعادة التخطيط فشلت: ${String(err?.message || err).slice(0, 120)}`);
   }
 
   if (String(env.REQUEUE_TEXT || '') === '1') {
