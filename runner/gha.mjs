@@ -19,6 +19,7 @@ import { createRuntime, ROOT } from './runtime.mjs';
 import { replanUnsupported } from '../src/core/replan.js';
 import { recoveryMinutes, shouldAnnounceRecovery, recoveryMessage } from '../src/core/recovery.js';
 import { dispatchAndVerify } from '../src/core/chain.js';
+import { freeDiskBytes } from '../src/adapters/tg-download.mjs';
 import { keyFromEnv, encryptBuffer, decryptBuffer } from './state-crypto.mjs';
 
 const STATE_DIR = process.env.STATE_DIR || '/tmp/reven-state';
@@ -276,6 +277,11 @@ async function main() {
   const seconds = Math.min(LOOP_SECONDS, HARD_CAP_SECONDS);
   const until = Date.now() + seconds * 1000;
   log(`هشتغل ${(seconds / 3600).toFixed(1)} ساعة، وبعدها أحفظ وأكمّل.`);
+  {
+    const gb = (b) => (b / 1073741824).toFixed(1);
+    const cacheDir = process.env.TBA_HOST_DIR || '/tmp';
+    log(`مساحة الديسك: فاضي ${gb(freeDiskBytes('/tmp'))} جيجا (كاش السيرفر على ${cacheDir})`);
+  }
 
   // حفظ دوري: الـ job ممكن يتقتل في أي لحظة، وأسوأ حاجة نخسرها 15 دقيقة مش 6 ساعات.
   let saving = false;

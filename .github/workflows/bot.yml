@@ -46,6 +46,18 @@ jobs:
           sudo apt-get install -y -qq p7zip-full || true
           sudo apt-get install -y -qq p7zip-rar || true
           command -v 7z || command -v 7zz || echo "7z مش متاح" 
+      # ── مساحة: الـ runner بييجي بأدوات مش محتاجينها (أندرويد، دوت نت، سويفت،
+      # كاشات) وبنشيلها قبل أي حاجة عشان الملفات الكبيرة تلاقي مكان.
+      - name: مساحة على الديسك
+        run: |
+          echo "قبل:"
+          df -h / /tmp | tail -3
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/boost /usr/local/.ghcup /opt/swift /usr/share/swift 2>/dev/null || true
+          sudo apt-get clean
+          docker image prune -af 2>/dev/null || true
+          echo "بعد:"
+          df -h / /tmp | tail -3
       # ── سيرفر تيليجرام المحلي: بيشيل حد الـ 20 ميجا ──
       # من غير المفتاحين دول البوت بيكمل عادي على السيرفر الرسمي (حد 20 ميجا)،
       # فلو السيرفر ما قامش مفيش حاجة بتقع.
