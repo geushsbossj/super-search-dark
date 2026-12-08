@@ -9,6 +9,29 @@
 
 export const TG_LIMIT = 3900;
 
+/**
+ * سطر فيه كذا بيانات دخول ورا بعضه؟ بنقسّمه على بدايات الإدخالات.
+ * بداية الإدخال: (http(s):// اختياري) + هوست زي label.label + مسار اختياري + ":" وراه.
+ * وشرط إنها تيجي بعد مسافة أو أول السطر — عشان ميل.com جوه إيميل ميتقسمش.
+ * كل إدخال بيتاخد زي ما هو بالحرف.
+ */
+export function splitEntries(line) {
+  const s = String(line || '');
+  if (!s) return [];
+  const re = /(?:^|\s)((?:https?:\/\/)?[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?:\/[^\s:]*)*:)/g;
+  const starts = [];
+  let m;
+  while ((m = re.exec(s))) starts.push(m.index + m[0].indexOf(m[1]));
+  if (starts.length < 2) return [s];
+  const out = [];
+  for (let i = 0; i < starts.length; i++) {
+    const from = starts[i];
+    const to = i + 1 < starts.length ? starts[i + 1] : s.length;
+    out.push(s.slice(from, to).replace(/\s+$/, ''));
+  }
+  return out.filter(Boolean);
+}
+
 const nameOf = (it) => String(it.title || it.clean_title || it.uid || '').trim();
 const lineOf = (it) => String(it.line || it.snippet || '').trim();
 
@@ -46,11 +69,12 @@ export function buildBlocks(res = {}, total = 0) {
   for (const line of lines) {
     const name = fileOf.get(line);
     if (!byFile.has(name)) { byFile.set(name, []); order.push(name); }
-    byFile.get(name).push(line);
+    // السطر اللي فيه كذا إدخال ورا بعضه بيتفتح إدخال في كل سطر
+    for (const entry of splitEntries(line)) byFile.get(name).push(entry);
   }
   const blocks = order.map((name) => `${name}\n${byFile.get(name).join('\n')}`);
-  // العدد اللي بيتكتب فوق = عدد المطابقات اللي بتتعرض فعلاً بعد الدمج، مش عدد خام
-  return { header: `لقيت ${lines.length} مطابقة`, blocks, pending };
+  // العنوان بيعِدّ البلوكات اللي بتتعرض فعلاً
+  return { header: `لقيت ${blocks.length} مطابقة`, blocks, pending };
 }
 
 export function renderFooter(pending) {

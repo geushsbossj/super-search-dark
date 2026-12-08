@@ -1,7 +1,8 @@
-import { toMessages, toFileText, buildBlocks } from '../src/core/render.mjs';
+import { toMessages, toFileText, buildBlocks, splitEntries } from '../src/core/render.mjs';
 let pass = 0, fail = 0; const bad = [];
 const check = (n, ok, x = '') => { if (ok) { pass++; console.log(`  PASS  ${n}`); } else { fail++; bad.push(n); console.log(`  FAIL  ${n}  ->  ${x}`); } };
-const PW = 'https://3alamecom.com:ali:Mu1987ha 3alamecom.com/signup/:hichamyounous@gmail.com:Mu1987ha';
+// إدخال واحد بس — عشان اختبارات القص والدمج متتشوش بتقسيم الإدخالات
+const PW = '3alamecom.com/signup/:hichamyounous@gmail.com:Mu1987ha';
 const LONG = 'x'.repeat(500) + ' password=Zz99!@# ' + 'y'.repeat(200);
 const res = { items: [
   { uid: 'a', title: '3alamecom.com-6-999.txt', line: PW, text_status: 'done' },
@@ -32,5 +33,32 @@ const huge = { items: [{ uid: 'z', title: 'huge.txt', line: 'A'.repeat(9000), te
 const hm = toMessages(huge, 1);
 check('سطر أطول من الحد بيتقسم', hm.length >= 3, String(hm.length));
 check('مفيش حرف ضاع', hm.join('').replace(/[^A]/g, '').length === 9000, String(hm.join('').replace(/[^A]/g, '').length));
+
+// ── سطر فيه كذا إدخال ورا بعضه: لازم يتفتح إدخال في كل سطر، بالحرف ──
+const REAL = 'https://3alamecom.com:ali:Mu1987ha 3alamecom.com/signup/:hichamyounous@gmail.com:)uXi!^mx4bk*dGh 3alamecom.com/product/seamless-transitions-4/:mohamed awwad:Mohamed@196077# https://3alamecom.com:abomshari1989gmailcom:At102030 https://3alamecom.com/signup/:abomshari1989gmailcom:At102030 3alamecom.com/account:abdelalmahoud9@gmail.com:Zamalek14';
+const EXPECT = [
+  'https://3alamecom.com:ali:Mu1987ha',
+  '3alamecom.com/signup/:hichamyounous@gmail.com:)uXi!^mx4bk*dGh',
+  '3alamecom.com/product/seamless-transitions-4/:mohamed awwad:Mohamed@196077#',
+  'https://3alamecom.com:abomshari1989gmailcom:At102030',
+  'https://3alamecom.com/signup/:abomshari1989gmailcom:At102030',
+  '3alamecom.com/account:abdelalmahoud9@gmail.com:Zamalek14',
+];
+const got = splitEntries(REAL);
+check('السطر الحقيقي بيتقسم 6 إدخالات', got.length === 6, JSON.stringify(got));
+check('كل إدخال بالحرف زي ما هو', JSON.stringify(got) === JSON.stringify(EXPECT), JSON.stringify(got));
+check('الإدخال اللي فيه :)uXi سليم', got[1].includes(':)uXi!^mx4bk*dGh'), got[1]);
+check('الإدخال اللي فيه # سليم', got[2].endsWith('Mohamed@196077#'), got[2]);
+check('الإيميل جوه الإدخال مقطّعش', got[1].includes('hichamyounous@gmail.com'), got[1]);
+const AR = 'الف مبروك يا صاحبي، الملف ده فيه كل حاجة عن السيرفر والداتابيز بتاعتنا';
+check('جملة عربي عادية مبتتقسمش', JSON.stringify(splitEntries(AR)) === JSON.stringify([AR]), JSON.stringify(splitEntries(AR)));
+const ONE = 'شوف 3alamecom.com:ali:Mu1987ha بس';
+check('إدخال واحد بس = السطر كامل زي ما هو', JSON.stringify(splitEntries(ONE)) === JSON.stringify([ONE]), JSON.stringify(splitEntries(ONE)));
+const blk = buildBlocks({ items: [{ uid: 'z', title: 'log.txt', line: REAL, text_status: 'done' }] }, 1);
+check('البلوك فيه اسم الملف وبعده 6 سطور', blk.blocks.length === 1 && blk.blocks[0].split('\n').length === 7, JSON.stringify(blk.blocks));
+check('العنوان بيعدّ البلوك', blk.header === 'لقيت 1 مطابقة', blk.header);
+const msg = toMessages({ items: [{ uid: 'z', title: 'log.txt', line: REAL, text_status: 'done' }] }, 1).join('\n');
+check('الرسالة فيها الستة إدخالات كاملة', EXPECT.every((e) => msg.includes(e)), msg.slice(0, 80));
+
 console.log(`\nالنتيجة: ${pass} نجح، ${fail} فشل`);
 if (fail) { console.log('اللي فشل:'); bad.forEach((n) => console.log('  - ' + n)); process.exit(1); }
