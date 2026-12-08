@@ -1,0 +1,145 @@
+// ═══════════════════════════════════════════════════════════════════════
+//  حارس خارجي على Cloudflare Workers — مجاني، وبيصحى كل دقيقة.
+//
+//  ليه؟ لأن cron بتاع GitHub مش مضمون: بيقع أحيانًا أو بيتأخر نص ساعة.
+//  الحارس ده مش بيعتمد عليه خالص.
+//
+//  إزاي بيعرف إن البوت ميت؟ البوت بيكتب ملف صغير على فرع state فيه رقم
+//  واحد: وقت آخر نبضة (heartbeat.txt). مفيش أي بيانات من ملفاته فيه.
+//  لو الرقم قديم، وفيه مفيش تشغيل شغال، بيبعت تشغيل واحد وبيتأكد إنه اتخلق.
+//
+//  الأسرار المطلوبة: GH_TOKEN (توكن fine-grained: Actions = Read and write).
+//  اختياري: TELEGRAM_BOT_TOKEN + OWNER_ID عشان يقولك لو مش قادر يشغّله.
+// ═══════════════════════════════════════════════════════════════════════
+
+const API = 'https://api.github.com';
+const DEFAULT_REPO = 'geushsbossj/super-search-dark';
+const WORKFLOW = 'bot.yml';
+const REF = 'main';
+
+const nowSec = () => Math.floor(Date.now() / 1000);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function headers(env) {
+  return {
+    authorization: `Bearer ${env.GH_TOKEN}`,
+    accept: 'application/vnd.github+json',
+    'content-type': 'application/json',
+    'user-agent': 'reven-watchdog-worker',
+  };
+}
+
+async function gh(env, path, init = {}, fetchImpl = fetch) {
+  const res = await fetchImpl(`${API}${path}`, {
+    method: init.method || 'GET',
+    headers: headers(env),
+    body: init.body ? JSON.stringify(init.body) : undefined,
+  });
+  let json = null;
+  try { json = await res.json(); } catch { /* 204 مفيش جسم */ }
+  return { ok: res.ok, status: Number(res.status) || 0, json };
+}
+
+/** عمر النبضة بالثواني، أو null لو مفيش ملف */
+export async function heartbeatAge(repo, fetchImpl = fetch) {
+  try {
+    const res = await fetchImpl(`https://raw.githubusercontent.com/${repo}/state/heartbeat.txt`, {
+      headers: { 'cache-control': 'no-cache' },
+    });
+    if (!res.ok) return null;
+    const ts = Number(String(await res.text()).trim());
+    return Number.isFinite(ts) && ts > 0 ? nowSec() - ts : null;
+  } catch {
+    return null;
+  }
+}
+
+async function listRuns(env, repo, fetchImpl) {
+  const r = await gh(env, `/repos/${repo}/actions/workflows/${WORKFLOW}/runs?per_page=10`, {}, fetchImpl);
+  return r.ok && Array.isArray(r.json?.workflow_runs) ? r.json.workflow_runs : [];
+}
+
+async function alert(env, text, fetchImpl = fetch) {
+  if (!env.TELEGRAM_BOT_TOKEN || !env.OWNER_ID) return false;
+  try {
+    const res = await fetchImpl(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ chat_id: env.OWNER_ID, text }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * الفحص الكامل. بيرجّع تقرير JSON عشان تقدر تشوفه في المتصفح أو في اللوج.
+ */
+export async function check(env = {}, {
+  fetchImpl = fetch,
+  sleepImpl = sleep,
+  repo = env.GH_REPO || DEFAULT_REPO,
+  dryRun = false,
+  verifyTries = 6,
+  verifyDelayMs = 5000,
+} = {}) {
+  const stale = Number(env.STALE_SECONDS || 300);
+  const out = { at: new Date().toISOString(), repo, stale_seconds: stale };
+
+  const age = await heartbeatAge(repo, fetchImpl);
+  out.heartbeat_age = age;
+  if (age !== null && age < stale) {
+    out.action = 'alive';
+    return out;
+  }
+
+  const runs = await listRuns(env, repo, fetchImpl);
+  const busy = runs.find((r) => r.status === 'in_progress' || r.status === 'queued');
+  out.runs_checked = runs.length;
+  if (busy) {
+    out.action = 'busy';
+    out.run_id = busy.id;
+    return out;
+  }
+  if (dryRun) {
+    out.action = 'would_dispatch';
+    return out;
+  }
+
+  const newest = Number(runs[0]?.id) || 0;
+  const d = await gh(env, `/repos/${repo}/actions/workflows/${WORKFLOW}/dispatches`, { method: 'POST', body: { ref: REF } }, fetchImpl);
+  out.dispatch_status = d.status;
+  if (!d.ok) {
+    out.action = 'dispatch_failed';
+    await alert(env, 'الحارس الخارجي مش قادر يشغّل البوت. محتاج تشغّله بنفسك مرة واحدة من صفحة Actions.', fetchImpl);
+    return out;
+  }
+  for (let i = 0; i < verifyTries; i++) {
+    await sleepImpl(verifyDelayMs);
+    const after = await listRuns(env, repo, fetchImpl);
+    const created = after.find((r) => Number(r.id) > newest);
+    if (created) {
+      out.action = 'dispatched';
+      out.run_id = created.id;
+      out.url = created.html_url || '';
+      return out;
+    }
+  }
+  out.action = 'dispatched_unverified';
+  await alert(env, 'الحارس الخارجي بعت تشغيل بس مش شايفه في القائمة. اتأكد إن البوت رجع.', fetchImpl);
+  return out;
+}
+
+export default {
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(check(env).then((r) => console.log(JSON.stringify(r))));
+  },
+  // فتح رابط الـ Worker في المتصفح = فحص بدون تشغيل (dry run)
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const dryRun = url.searchParams.get('run') !== '1';
+    const r = await check(env, { dryRun });
+    return new Response(JSON.stringify(r, null, 2), { headers: { 'content-type': 'application/json; charset=utf-8' } });
+  },
+};

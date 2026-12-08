@@ -18,6 +18,7 @@ import { dirname, join } from 'node:path';
 import { createRuntime, ROOT } from './runtime.mjs';
 import { replanUnsupported } from '../src/core/replan.js';
 import { recoveryMinutes, shouldAnnounceRecovery, recoveryMessage } from '../src/core/recovery.js';
+import { dispatchAndVerify } from '../src/core/chain.js';
 import { keyFromEnv, encryptBuffer, decryptBuffer } from './state-crypto.mjs';
 
 const STATE_DIR = process.env.STATE_DIR || '/tmp/reven-state';
@@ -154,6 +155,11 @@ export function saveState(dbPath) {
       console.log(`⚠️ الداتابيز ${mb.toFixed(1)} ميجا — GitHub بيرفض أي ملف فوق 100 ميجا.`);
     }
     saveLogTail();
+    // نبضة صريحة على الفرع: ملف فيه رقم واحد (وقت آخر نبضة) عشان الحارس
+    // الخارجي (Cloudflare) يقراه من غير مفتاح ومن غير ما يفك تشفير.
+    try {
+      writeFileSync(join(STATE_DIR, 'heartbeat.txt'), String(Math.floor(Date.now() / 1000)));
+    } catch { /* مش مشكلة */ }
     const key = keyFromEnv(process.env);
     if (key) {
       // المشفّر بس هو اللي بيتكتب في الريبو
@@ -169,7 +175,7 @@ export function saveState(dbPath) {
     git(['config', 'user.name', 'reven archive bot'], STATE_DIR);
     // بنشيل أي نسخة قديمة من الفهرس، عشان ما يفضلش نص صريح في الشجرة
     try { git(['rm', '-q', '--cached', '--ignore-unmatch', STATE_FILE, 'log.txt'], STATE_DIR); } catch { /* مش موجودة */ }
-    if (key) git(['add', '-f', STATE_ENC, LOG_ENC], STATE_DIR);
+    if (key) git(['add', '-f', STATE_ENC, LOG_ENC, 'heartbeat.txt'], STATE_DIR);
     else git(['add', '-f', STATE_FILE, 'log.txt'], STATE_DIR);
     try {
       git(['commit', '-q', '--amend', '--no-edit'], STATE_DIR);
@@ -197,8 +203,8 @@ export function workflowFile(env = process.env) {
   return 'bot.yml';
 }
 
-async function chainNextRun() {
-  if (!repo || !token) return false;
+export async function chainNextRun() {
+  if (!repo || !token) return { ok: false, reason: 'مفيش repo أو token' };
   const workflow = workflowFile();
   const ref = process.env.GITHUB_REF_NAME || 'main';
   // لو التشغيل الحالي ماشي بلفة مخصصة، بنورّثها للتشغيل اللي بعده (للاختبار)
@@ -206,31 +212,15 @@ async function chainNextRun() {
   const body = { ref };
   if (loop && loop !== '20700') body.inputs = { loop_seconds: loop };
 
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    try {
-      const res = await fetch(`https://api.github.com/repos/${repo}/actions/workflows/${workflow}/dispatches`, {
-        method: 'POST',
-        headers: {
-          authorization: `Bearer ${token}`,
-          accept: 'application/vnd.github+json',
-          'content-type': 'application/json',
-          'user-agent': 'reven-archive-bot',
-        },
-        body: JSON.stringify(body),
-      });
-      if (res.ok) {
-        console.log('التشغيل اللي بعده اتبعت.');
-        return true;
-      }
-      console.log(`مش قادر أبعته (${res.status}) — محاولة ${attempt} من 3.`);
-    } catch (err) {
-      console.log(`مش قادر أبعته: ${err.message} — محاولة ${attempt} من 3.`);
-    }
-    if (attempt < 3) await new Promise((r) => setTimeout(r, 5000 * attempt));
+  const r = await dispatchAndVerify({ repo, token, workflow, body });
+  if (r.ok) {
+    console.log(r.alreadyRunning
+      ? `التشغيل اللي بعده موجود خلاص: ${r.runId}`
+      : `التشغيل اللي بعده اتخلق واتأكدنا منه: ${r.runId} (محاولة ${r.attempts})`);
+  } else {
+    console.log(`السلسلة اتقطعت بعد ${r.attempts} محاولة — ${r.reason}`);
   }
-  // فشل الإرسال: بنسجّل الوقت عشان التشغيل اللي بعده (من الـ cron) يعرف إن فيه وقفة
-  console.log('السلسلة اتقطعت — الـ cron هو اللي هيرجّعه.');
-  return false;
+  return r;
 }
 
 
@@ -439,8 +429,15 @@ async function main() {
   saveState(snapshotDb(store, DB_PATH));
   rt.setDurableOffset(Number(await store.getSetting('tg_offset')) || 0);
   const chained = await chainNextRun();
-  if (!chained) {
+  if (!chained.ok) {
     try { await store.setSetting('chain_broken_at', String(Math.floor(Date.now() / 1000))); } catch { /* مش مهم */ }
+    // فشل الإرسال مش بيعدي في صمت: المالك لازم يعرف إن البوت ممكن يقف
+    try {
+      const owner = await store.getSetting('owner_id');
+      if (owner) {
+        await messenger.sendText(owner, 'مش عارف أشغّل نفسي من جديد دلوقتي. لو لقيتني واقف، شغّلني من صفحة Actions في الريبو مرة واحدة.');
+      }
+    } catch { /* لو حتى الرسالة فشلت، اللوج فيه السبب */ }
   }
   process.exit(0);
 }

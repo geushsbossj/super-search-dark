@@ -1,0 +1,19 @@
+# ═══════════════════════════════════════════════════════════════
+#  حارس البوت على Cloudflare Workers — مجاني، بيصحى كل دقيقة
+#  الخطوات كاملة في deploy/CLOUDFLARE.md
+# ═══════════════════════════════════════════════════════════════
+name = "reven-watchdog"
+main = "watchdog.mjs"
+compatibility_date = "2026-11-01"
+
+[triggers]
+crons = ["* * * * *"]
+
+[vars]
+GH_REPO = "geushsbossj/super-search-dark"
+STALE_SECONDS = "300"
+
+# الأسرار (مش هنا — بأمر wrangler secret put):
+#   GH_TOKEN               توكن fine-grained فيه Actions: Read and write على الريبو
+#   TELEGRAM_BOT_TOKEN     اختياري: عشان يقدر يقولك لو مش قادر يشغّل البوت
+#   OWNER_ID               اختياري: نفس الرقم اللي البوت بيبعت له
