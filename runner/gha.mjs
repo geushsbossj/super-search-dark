@@ -13,6 +13,7 @@
 // ═══════════════════════════════════════════════════════════════════════
 
 import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { recoverChannelFiles } from './recover.mjs';
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -271,6 +272,20 @@ async function main() {
     await store.setSetting('heartbeat', String(Math.floor(Date.now() / 1000)));
     saveState(snapshotDb(store, DB_PATH));
   } catch { /* الحفظ اللي تحت هيغطي */ }
+
+  // ── قياس الفهرس الكبير (مرة واحدة بس، لما ملف العلم يكون في الريبو) ──
+  if (existsSync(new URL('./bench.flag', import.meta.url)) && !(await store.getSetting('bench_done'))) {
+    log('📊 بدء قياس الفهرس الكبير');
+    try {
+      const out = execFileSync(process.execPath, [fileURLToPath(new URL('./bench-big.mjs', import.meta.url))], {
+        encoding: 'utf8', timeout: 1200000, env: { ...process.env, BENCH_GB: '1.2' },
+      });
+      for (const line of String(out).trim().split('\n').slice(-3)) log(line);
+    } catch (err) {
+      log(`📊 القياس فشل: ${String(err?.message || err).slice(0, 200)}`);
+    }
+    await store.setSetting('bench_done', '1');
+  }
 
   // ── كوربس النص الكامل: القطع المحفوظة بترجع، والجديد بيتضاف عليها ──
   // النطاق = القناة المتثبتة. لكل نطاق تاج قطع خاص بيه ومفتاح مانيفست خاص
