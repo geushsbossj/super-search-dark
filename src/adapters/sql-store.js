@@ -291,7 +291,8 @@ export function createSqlStore(db, options = {}) {
     return all(
       `SELECT uid, file_id, title, clean_title, mime_type, size, ext, kind, tags, attempts
          FROM items WHERE text_status = 'queued' AND COALESCE(retry_after, 0) <= ?
-        ORDER BY id ASC LIMIT ?`,
+        ORDER BY (CASE WHEN COALESCE(lines, 0) > 0 AND COALESCE(corpus_at, 0) = 0 THEN 0 ELSE 1 END), id ASC
+        LIMIT ?`,
       now(), limit,
     );
   }
