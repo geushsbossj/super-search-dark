@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/app.js';
-import { downloadFile as downloadFileCore, freeDiskBytes, downloadFileToPath } from '../src/adapters/tg-download.mjs';
+import { downloadFile as downloadFileCore, freeDiskBytes, downloadFileToPath, withRetry } from '../src/adapters/tg-download.mjs';
 import { concatToFile } from '../src/adapters/disk-join.mjs';
 import { guessPasswords, variants, sourceOf } from '../src/core/password-guess.mjs';
 import { installCommands as coreInstallCommands } from '../src/core/commands.js';
@@ -123,7 +123,7 @@ export function createRuntime(envIn) {
   // مع السيرفر المحلي (--local) الملف بيبقى على الديسك ومفيش حد 20 ميجا.
   const apiBase = String(env.TELEGRAM_API_BASE || 'https://api.telegram.org').replace(/\/+$/, '');
   const downloadFile = (fileId) =>
-    downloadFileCore({ api: apiBase, token: env.TELEGRAM_BOT_TOKEN, fileId });
+    withRetry(() => downloadFileCore({ api: apiBase, token: env.TELEGRAM_BOT_TOKEN, fileId }));
 
   // ── استخراج النص: في نفس العملية، مفيش حد 10 مللي ثانية ──
   // استخراج بمجموعة عمّال: كذا ملف في نفس الوقت، والطابور بيتفضّى باستمرار.
@@ -185,9 +185,9 @@ export function createRuntime(envIn) {
             const paths = [];
             for (const p of st.parts) {
               const f = join(joinDir, `p${String(p.index).padStart(3, '0')}`);
-              const got = await downloadFileToPath({
+              const got = await withRetry(() => downloadFileToPath({
                 api: apiBase, token: env.TELEGRAM_BOT_TOKEN, fileId: p.file_id, dest: f,
-              });
+              }));
               log(`  ⬇️ ${label} — الجزء ${p.index}: ${(got / 1e6).toFixed(1)} ميجا`);
               paths.push(f);
             }

@@ -70,3 +70,22 @@ export async function downloadFileToPath({ api, token, fileId, dest, fetchImpl =
   await pipeline(Readable.fromWeb(dl.body), createWriteStream(dest));
   return statSync(dest).size;
 }
+
+/**
+ * محاولات على أي تنزيل: ملفين ليهم نفس file_id بيتشاركوا كاش السيرفر المحلي،
+ * وأول واحد بيشيل الملف بعد القراية، فالتاني بياخد ENOENT. ده مش خطأ في الملف.
+ */
+export async function withRetry(fn, { attempts = 3, delayMs = 400 } = {}) {
+  let lastErr = null;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      const code = String(err?.code || '');
+      if (code !== 'ENOENT') throw err;
+      await new Promise((r) => setTimeout(r, delayMs * attempt));
+    }
+  }
+  throw lastErr;
+}

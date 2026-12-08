@@ -19,6 +19,7 @@ add('A', 'failed', 'Bad Request: file is too big', 1.3e9);
 add('B', 'failed', 'pdftotext فشل: حاجة غريبة');
 add('C', 'skipped', 'نوع مش مدعوم (zip)');
 add('D', 'failed', 'Too Many Requests: retry after 30');
+add('E', 'failed', "ENOENT: no such file or directory, open '/var/lib/telegram-bot-api/x'");
 
 const n = await store.requeueFloodSkipped();
 const after = Object.fromEntries(
@@ -28,7 +29,8 @@ check('الملف الكبير بيرجع الطابور (file is too big)', aft
 check('خطأ حقيقي بيفضل فاشل', after.B === 'failed', after.B);
 check('خطأ 429 بيرجع الطابور', after.D === 'queued', after.D);
 check('المتخطّي بسبب النوع مش بيتلمس هنا', after.C === 'skipped', after.C);
-check('العدد اللي اترجّع = 2', n === 2, String(n));
+check('خطأ ENOENT (ملف الكاش اتشال) بيرجع الطابور', after.E === 'queued', after.E);
+check('العدد اللي اترجّع = 3', n === 3, String(n));
 
 rmSync(DB, { force: true });
 console.log(`\nالنتيجة: ${pass} نجح، ${fail} فشل`);
