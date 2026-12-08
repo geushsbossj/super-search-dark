@@ -32,3 +32,11 @@ test('حفظ اللوج على فرع الحالة بينضّف كمان', () =>
   const body = fn.slice(0, fn.indexOf('\n}\n'));
   assert.match(body, /redactToken/, 'حفظ اللوج مش بينضّف');
 });
+
+test('سطر التقدّم مربوط بنبضة الحياة', () => {
+  const gha = readFileSync(new URL('../runner/gha.mjs', import.meta.url), 'utf8');
+  assert.match(gha, /const progressTick = async/, 'مفيش دالة تقدّم');
+  const beat = gha.slice(gha.indexOf('const beat = async'));
+  assert.match(beat.slice(0, 400), /progressTick\(\)/, 'مش متنادى من النبضة');
+  assert.match(gha, /queued > 50 \? 2 \* 3600 : 12 \* 3600/, 'الفترة مش 2 ساعة/12 ساعة');
+});

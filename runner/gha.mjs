@@ -350,12 +350,37 @@ async function main() {
     }
   }
 
+  // سطر تقدّم للمالك: أرقام بس. كل ساعتين ولسه في طابور كبير، ولما الطابور
+  // يصغر: كل 12 ساعة. أول واحد بيطلع أول ما الرقم يزيد فعلاً.
+  const progressTick = async () => {
+    try {
+      const owner = await store.getSetting('owner_id');
+      if (!owner) return;
+      const nowS = Math.floor(Date.now() / 1000);
+      const lastAt = Number(await store.getSetting('progress_at')) || 0;
+      const lastLines = Number(await store.getSetting('progress_lines')) || 0;
+      const st = await store.stats();
+      const queued = Number(st?.text?.queued || 0);
+      const every = queued > 50 ? 2 * 3600 : 12 * 3600;
+      if (nowS - lastAt < every) return;
+      const total = await store.lineTotal();
+      if (!(Number(total.lines) > lastLines)) return;
+      await messenger.sendText(owner, `📊 ${total.lines} سطر من ${total.files} ملف · ${queued} في الطابور`);
+      await store.setSetting('progress_at', String(nowS));
+      await store.setSetting('progress_lines', String(total.lines));
+      log(`تقدّم: اتبعت للمالك (${total.lines} سطر · ${queued} في الطابور)`);
+    } catch (err) {
+      log(`سطر التقدّم فشل: ${String(err?.message || err).slice(0, 120)}`);
+    }
+  };
+
   // نبضة حياة: بتتكتب كل دقيقتين وبتتحفظ، عشان الـ watchdog يعرف البوت حي
   // من غير ما يعتمد على إن فيه شغل بيحصل.
   const beat = async () => {
     try {
       await store.setSetting('heartbeat', String(Math.floor(Date.now() / 1000)));
       saveState(snapshotDb(store, DB_PATH));
+      await progressTick();
     } catch (err) {
       log(`نبضة فشلت: ${String(err?.message || err).slice(0, 120)}`);
     }
