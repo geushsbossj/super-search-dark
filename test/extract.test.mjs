@@ -72,8 +72,8 @@ check('النص اتخزن', applied.status === 'done' && applied.text_excerpt.i
 check('المقاطع فيها كلمة من جوه الملف', applied.chunks.some((c) => c.text.includes('البروتوكولات')), JSON.stringify(applied.chunks?.[0]));
 check('نص البحث فيه الاسم كمان', applied.search_text.includes('شبكات'), applied.search_text);
 
-const capped = applyExtractedText(item, 'ا'.repeat(5000), 100);
-check('النص بيتقصّر عند السقف', capped.text_excerpt.length === 100, capped.text_excerpt.length);
+const trimmed = applyExtractedText(item, 'ا'.repeat(5000), 100);
+check('النص بيتقصّر عند السقف', trimmed.text_excerpt.length === 100, trimmed.text_excerpt.length);
 
 const empty = applyExtractedText(item, '   ', 1200);
 check('نص فاضي → skipped', empty.status === 'skipped', empty);

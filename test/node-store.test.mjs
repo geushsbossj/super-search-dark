@@ -69,7 +69,9 @@ sent.length = 0;
 await app.handleUpdate(msg('/pass Hunter2x'));
 check('/pass replies with the password kind', sent.length > 0 && !/مفيش/.test(sent.map((x) => x.text).join(' ')), JSON.stringify(sent.map((x) => x.text?.slice(0, 40))));
 check('كل بحث بيبدأ برد فوري', sent.length >= 2 && /بفتّش/.test(String(sent[0].text)), JSON.stringify(sent[0]?.text?.slice(0, 40)));
-check('/pass never prints the password in clear', sent.every((x) => !String(x.text || '').includes('Hunter2x')), JSON.stringify(sent.map((x) => String(x.text || '')).filter((t) => t.includes('Hunter2x'))));
+// العقد: السطر كامل زي ما هو في الملف، والباسورد جزء منه — مفيش تعمية في نتيجة البحث
+const passText = sent.map((x) => String(x.text || '')).join('\n');
+check('/pass بيجيب السطر كامل بالباسورد زي ما هو في الملف', passText.includes('mona|Hunter2x'), JSON.stringify(passText.slice(0, 120)));
 
 const st = await store.stats();
 check('stats work', st.total === 1, JSON.stringify(st));

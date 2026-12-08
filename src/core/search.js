@@ -315,12 +315,21 @@ function build(scored, entityRows, chunkRows, tokens, filters) {
         existing.snippet = item.snippet;
         existing.char_start = item.char_start;
       }
+      if (!existing.line && item.line) existing.line = item.line;
       if (existing.text_status === undefined) existing.text_status = item.text_status;
     } else {
       items.push(item);
     }
   }
   const groups = groupEntities(entityRows);
+  // السطر الكامل لكل مطابقة كيان: بنجيبه من الملف نفسه مش من السياق المختصر
+  const lineByUid = new Map(items.filter((i) => i.line).map((i) => [i.uid, i.line]));
+  for (const g of groups) {
+    for (const h of g.hits) {
+      const line = lineByUid.get(h.uid);
+      if (line) h.line = line;
+    }
+  }
   let kind = 'none';
   if (groups.length) kind = 'entity';
   else if (items.length) kind = chunkRows.length && !scored.length ? 'content' : matchLabel(items[0], tokens);

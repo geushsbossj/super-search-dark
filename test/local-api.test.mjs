@@ -43,7 +43,7 @@ check('التنزيل العادي من السيرفر الرسمي لسه شغ�
 
 const item = { ext: 'pdf', mime_type: 'application/pdf', size: 60 * 1024 * 1024 };
 const cloudPlan = planExtraction(item);
-check('افتراضي: 60 ميجا بيتخطى بسبب حد 20 ميجا', cloudPlan.status === 'skipped' && /20 ميجا/.test(cloudPlan.reason), JSON.stringify(cloudPlan));
+check('افتراضي: مفيش سقف حجم خالص، 60 ميجا بيدخل الطابور', cloudPlan.status === 'queued', JSON.stringify(cloudPlan));
 const localPlan = planExtraction(item, 2000 * 1024 * 1024);
 check('سيرفر محلي: 60 ميجا بيدخل الطابور', localPlan.status === 'queued', JSON.stringify(localPlan));
 
