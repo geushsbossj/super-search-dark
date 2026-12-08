@@ -120,15 +120,25 @@ export function createCorpus({
     const body = String(text || '');
     if (!body.trim()) return { added: false, lines: 0 };
     if (!current) await startBuild();
-    const rows = body.split('\n');
+    // بنمشي على النص سطر سطر من غير ما نعمل مصفوفة بكل السطور: ملف واحد
+    // ممكن يطلع 5 مليون سطر، والمصفوفة دي لوحدها بتاكل الرام كلها
     const ins = current.db.prepare('INSERT INTO lines(uid, lineno, text) VALUES (?, ?, ?)');
     current.db.exec('BEGIN');
     let n = 0;
-    for (let i = 0; i < rows.length; i += 1) {
-      const line = rows[i];
-      if (!line.trim()) continue;
-      ins.run(String(uid), i + 1, line.length > MAX_LINE ? `${line.slice(0, MAX_LINE)}…` : line);
-      n += 1;
+    let lineno = 0;
+    let i = 0;
+    const total = body.length;
+    while (i <= total) {
+      let j = body.indexOf('\n', i);
+      if (j < 0) j = total;
+      lineno += 1;
+      const line = body.slice(i, j);
+      if (line.trim()) {
+        ins.run(String(uid), lineno, line.length > MAX_LINE ? `${line.slice(0, MAX_LINE)}…` : line);
+        n += 1;
+      }
+      if (j >= total) break;
+      i = j + 1;
     }
     current.db.exec('COMMIT');
     current.items += 1;
