@@ -20,7 +20,7 @@ import { normalizeForSearch } from './normalize.js';
 import { splitChunks, extractEntities, extractNumbers } from './entities.js';
 
 // حد تيليجرام نفسه لتحميل أي ملف عن طريق البوت
-export const MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024;
+export const MAX_DOWNLOAD_BYTES = Infinity; // مفيش سقف حجم: الملفات الكبيرة بتتنزّل على الديسك وتتفكّ من هناك
 
 // الأنواع اللي الـ extractor بيعرف يطلع منها نص
 export const EXTRACTABLE_EXT = [

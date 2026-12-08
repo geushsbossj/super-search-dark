@@ -1,0 +1,15 @@
+name: disk
+on: workflow_dispatch:
+jobs:
+  disk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: مساحة الديسك والذاكرة
+        run: |
+          echo "== df =="; df -h / /tmp /mnt 2>/dev/null || true
+          echo "== free =="; free -g || true
+          echo "== write test: 8 جيجا =="
+          dd if=/dev/zero of=/tmp/fill.bin bs=1M count=8192 status=none && echo "8 جيجا اتكتبوا" || echo "8 جيجا فشلوا"
+          df -h /tmp | tail -1
+          rm -f /tmp/fill.bin

@@ -101,7 +101,7 @@ export function readConfig(env = {}) {
     // (كل ملف ≈ 5 استعلامات، والحد 50 استعلام في اللفة).
     batchSize: Math.max(1, num(env.BATCH_SIZE, 500)),
     // حد التحميل: 20 ميجا مع السيرفر الرسمي، وبيتفتح للسيرفر المحلي
-    maxDownloadBytes: Math.max(1, num(env.MAX_DOWNLOAD_MB, 20)) * 1024 * 1024,
+    maxDownloadBytes: num(env.MAX_DOWNLOAD_MB, 0) > 0 ? num(env.MAX_DOWNLOAD_MB, 0) * 1024 * 1024 : Infinity,
     // سقف النص المحفوظ من كل ملف. ده اللي بيحدد مساحة الداتابيز:
     // 1200 حرف ≈ 2.5 كيلو بايت للصف، يعني ≈ 200 ألف ملف في 500 ميجا.
     extractMaxChars: Math.min(num(env.EXTRACT_MAX_CHARS, 1200), 4000),
