@@ -33,9 +33,6 @@ check('خطأ ENOENT (ملف الكاش اتشال) بيرجع الطابور', 
 check('العدد اللي اترجّع = 3', n === 3, String(n));
 
 rmSync(DB, { force: true });
-console.log(`\nالنتيجة: ${pass} نجح، ${fail} فشل`);
-process.exit(fail ? 1 : 0);
-
 // الأجزاء اللي اتقال عليها "نوع مش دعم للاستخراج" بترجع الطابور، والأنواع
 // اللي مش مدعومة بجد (exe) ما بترجعش — عشان ما نلفّش على الفاضي.
 {
@@ -43,7 +40,12 @@ process.exit(fail ? 1 : 0);
   const src = readFileSync(new URL('../src/adapters/sql-store.js', import.meta.url), 'utf8');
   const fn = src.slice(src.indexOf('async function requeueFloodSkipped'));
   const body = fn.slice(0, fn.indexOf('return Number'));
-  ok('الجزء 0xx بيرجع الطابور', body.includes("نوع مش دعم للاستخراج: 0%"));
-  ok('fetch failed بيرجع الطابور', body.includes('fetch failed'));
-  ok('نوع مش مدعوم (exe) مش بيرجع', !body.includes('نوع مش مدعوم (%'));
+  check('الجزء 0xx بيرجع الطابور', body.includes("نوع مش دعم للاستخراج: 0%"));
+  check('fetch failed بيرجع الطابور', body.includes('fetch failed'));
+  check('نوع مش مدعوم (exe) مش بيرجع', !body.includes('نوع مش مدعوم (%'));
+  check('404 القديم بيرجع الطابور', body.includes('تحميل الملف رجّع 404%'));
+  check('فشل listfile بيرجع الطابور', body.includes('%listfile%'));
 }
+
+console.log(`\nالنتيجة: ${pass} نجح، ${fail} فشل`);
+process.exit(fail ? 1 : 0);

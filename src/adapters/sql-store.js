@@ -525,7 +525,11 @@ export function createSqlStore(db, options = {}) {
                OR extract_error LIKE '%fetch failed%'
                -- جزء أرشيف اتقال عليه "نوع مش دعم للاستخراج" قبل ما ضم الأجزاء يتصلح:
                -- الأجزاء (.001 .002 …) مدعومة دلوقتي، فبيرجع الطابور لوحده
-               OR extract_error LIKE 'نوع مش دعم للاستخراج: 0%')`,
+               OR extract_error LIKE 'نوع مش دعم للاستخراج: 0%'
+               -- تنزيل فشل بمسار السيرفر المحلي القديم (اتصلح: مسار الجهاز و docker cp)
+               OR extract_error LIKE 'تحميل الملف رجّع 404%'
+               -- فشل 7-Zip على اسم بيبدأ بـ @ (كان بيتقرا listfile) — اتصلح بـ -i!
+               OR extract_error LIKE '%listfile%' OR extract_error LIKE '%errno=2%')`,
       now(),
     );
     return Number(res?.meta?.changes ?? res?.changes ?? 0);
