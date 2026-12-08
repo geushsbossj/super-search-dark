@@ -98,9 +98,9 @@ check('التحذير بيقول إن البحث جواه مش شغال', /مش 
 // ── المقتطف: لازم يبان الكلام اللي جوه الملف وموضعه ──
 sent.length = 0;
 await app.handleUpdate(msg('/s routers'));
-const snippetText = sent.map((x) => String(x.text || x.caption || '')).join('\n');
+const snippetText = sent.map((x) => String(x.text || x.caption || '')).filter((t) => !t.startsWith('بفتّش')).join('\n');
 check('النتيجة فيها اسم الملف وسياق الكلمة', /networks 2024/.test(snippetText) && /routers|TCP/.test(snippetText), snippetText.slice(0, 200));
-check('المقتطف فيه موضع الكلمة', /عند الحرف/.test(snippetText), snippetText.slice(0, 200));
+check('السطر كامل من غير موضع ولا قص', !/عند الحرف|…/.test(snippetText), snippetText.slice(0, 200));
 check('المقتطف فيه كلام الملف نفسه', /routers|TCP/.test(snippetText), snippetText.slice(0, 200));
 await app.handleUpdate({ update_id: id++, message: { message_id: id, from: { id: OWNER, first_name: 'T' }, chat: { id: OWNER, type: 'private' }, date: 1,
   document: { file_id: 'FILE2', file_unique_id: 'U2', file_name: 'routers plan 2025.pdf', mime_type: 'application/pdf', file_size: 9000 } } });

@@ -1,38 +1,55 @@
 // ═══════════════════════════════════════════════════════════════════════
-//  شكل الرد: سطر عنوان واحد، وبعده لكل ملف اسمه لوحده، وتحته كل مكان
-//  ظهرت فيه الكلمة: النص حوالين الكلمة وموضعها. مفيش حشو.
-//  نفس الشكل بالظبط بيتكتب في ملف .txt.
+//  عقد الشكل: بلوك لكل مطابقة، ومفيش حاجة تانية.
+//    سطر 1: اسم الملف لوحده
+//    سطر 2: السطر الكامل اللي فيه الكلمة، زي ما هو في الملف، من غير أي قص
+//    سطر فاضي
+//  عنوان مرة واحدة فوق، وملاحظة الاستخراج مرة واحدة في الآخر لو صحّت.
+//  نفس البلوكات بنفس الترتيب في ملف .txt.
 // ═══════════════════════════════════════════════════════════════════════
 
-export const TG_LIMIT = 3900; // أقل من حد تيليجرام (4096) عشان الأمان
+export const TG_LIMIT = 3900;
 
-const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim();
-const nameOf = (it) => clean(it.title || it.clean_title) || clean(it.uid);
+const nameOf = (it) => String(it.title || it.clean_title || it.uid || '').trim();
+const lineOf = (it) => String(it.line || it.snippet || '').trim();
 
-/** الأجزاء اللي بتتكرر: ملف → سطور المواضع اللي جواه */
-export function groupByFile(items = []) {
-  const order = [];
-  const map = new Map();
+/** بيدمج السطور المكررة واللي واحدة بادئة للتانية، ويرجّع بلوكات جاهزة */
+export function buildBlocks(res = {}, total = 0) {
+  const items = res.items || [];
+  const lines = [];      // السطور الفريدة بالترتيب
+  const fileOf = new Map(); // السطر → اسم الملف
+  let pending = 0;
+  const pendingFiles = new Set();
+
   for (const it of items) {
-    const key = it.uid || nameOf(it);
-    if (!map.has(key)) { map.set(key, { name: nameOf(it), item: it, hits: [] }); order.push(key); }
-    const g = map.get(key);
-    if (it.snippet) g.hits.push({ snippet: clean(it.snippet), pos: Number(it.char_start) || 0 });
+    const name = nameOf(it);
+    const line = lineOf(it);
+    if (!line) {
+      if (it.text_status && it.text_status !== 'done' && !pendingFiles.has(name)) {
+        pendingFiles.add(name);
+        pending += 1;
+      }
+      continue;
+    }
+    // مكرر بالظبط، أو واحد بادئة للتاني؟
+    const idx = lines.findIndex((l) => l === line || l.startsWith(line) || line.startsWith(l));
+    if (idx !== -1) {
+      if (line.length > lines[idx].length) { lines[idx] = line; fileOf.set(line, name); }
+      continue;
+    }
+    lines.push(line);
+    fileOf.set(line, name);
   }
-  return order.map((k) => map.get(k));
-}
 
-/** حالة الملف لو مفيش مقتطف: تاج قصير بدل سطر كامل */
-export function fileTag(item) {
-  if (!item) return '';
-  if (item.text_status === 'skipped') return ' · مش مقروء';
-  if (item.text_status && item.text_status !== 'done') return ' · لسه بيتفكّ';
-  return ' · في الاسم';
-}
-
-export function renderHeader(total, files) {
-  const f = Number(files) || 0;
-  return f > 1 ? `لقيت ${total} مطابقة في ${f} ملف` : `لقيت ${total} مطابقة`;
+  // بلوك لكل ملف، والسطور اللي جواه بترتيب ظهورها
+  const order = [];
+  const byFile = new Map();
+  for (const line of lines) {
+    const name = fileOf.get(line);
+    if (!byFile.has(name)) { byFile.set(name, []); order.push(name); }
+    byFile.get(name).push(line);
+  }
+  const blocks = order.map((name) => `${name}\n${byFile.get(name).join('\n')}`);
+  return { header: `لقيت ${Number(total) || lines.length} مطابقة`, blocks, pending };
 }
 
 export function renderFooter(pending) {
@@ -41,66 +58,50 @@ export function renderFooter(pending) {
   return n === 1 ? '(ملف واحد لسه بيتفكّ — دوّر تاني بعد شوية)' : `(${n} ملفات لسه بيتفكّوا — دوّر تاني بعد شوية)`;
 }
 
-/** كل الرد كأجزاء، وبعدين بيتقسم على رسائل */
-export function buildBlocks(res = {}, total = 0) {
-  const items = res.items || [];
-  const groups = groupByFile(items);
-  const blocks = [renderHeader(total || items.length, groups.length)];
-  let pending = 0;
-  for (const g of groups) {
-    if (!g.hits.length) {
-      const tag = fileTag(g.item);
-      if (tag.includes('لسه بيتفكّ')) pending += 1;
-      blocks.push(`${g.name}${tag}`);
+/** بيقسّم عند سطر فاضي بس. السطر الطويل بيتقسم على رسايل ورا بعضه، مفيش قص. */
+export function toMessages(res, total, limit = TG_LIMIT) {
+  const { header, blocks, pending } = buildBlocks(res, total);
+  const out = [];
+  let cur = header;
+  const flush = () => { if (cur) { out.push(cur); cur = ''; } };
+  for (const b of blocks) {
+    if (b.length > limit) {
+      flush();
+      for (let i = 0; i < b.length; i += limit) out.push(b.slice(i, i + limit));
       continue;
     }
-    const lines = [g.name];
-    const seen = new Set();
-    for (const h of g.hits) {
-      const key = `${h.snippet}|${h.pos}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const pos = h.pos > 0 ? ` · عند الحرف ${h.pos.toLocaleString('en-US')}` : '';
-      lines.push(`${h.snippet}${pos}`);
-    }
-    blocks.push(lines.join('\n'));
-  }
-  const footer = renderFooter(pending);
-  return { blocks, footer, files: groups.length, pending };
-}
-
-/** نفس النص، لكن مقسوم على رسائل تحت حد تيليجرام */
-export function toMessages(res, total, limit = TG_LIMIT) {
-  const { blocks, footer } = buildBlocks(res, total);
-  const out = [];
-  let cur = blocks[0];
-  for (const b of blocks.slice(1)) {
-    if ((cur + '\n\n' + b).length > limit) { out.push(cur); cur = b; continue; }
+    if ((cur + '\n\n' + b).length > limit) { flush(); cur = b; continue; }
     cur += '\n\n' + b;
   }
+  const footer = renderFooter(pending);
   if (footer) {
-    if ((cur + '\n\n' + footer).length > limit) { out.push(cur); cur = footer; }
+    if ((cur + '\n\n' + footer).length > limit) { flush(); cur = footer; }
     else cur += '\n\n' + footer;
   }
-  out.push(cur);
+  flush();
   return out;
 }
 
-/** نفس الشكل في ملف واحد */
 export function toFileText(res, total) {
-  const { blocks, footer } = buildBlocks(res, total);
-  const parts = [blocks[0]];
-  for (const b of blocks.slice(1)) parts.push('', b);
-  if (footer) parts.push('', footer);
-  return parts.join('\n');
+  const { header, blocks, pending } = buildBlocks(res, total);
+  const footer = renderFooter(pending);
+  return [header, '', ...blocks.flatMap((b) => [b, '']), ...(footer ? [footer] : [])].join('\n').replace(/\n+$/, '\n');
 }
 
-/** الكيانات (دومين/إيميل/تليفون) بتتحول لنفس الشكل: ملف + موضع + سياق */
+/** الكيانات (دومين/إيميل/تليفون) بتتحول لنفس الشكل: ملف + سطر كامل */
 export function flattenGroups(groups = []) {
   const out = [];
   for (const g of groups) {
     for (const h of g.hits || []) {
-      out.push({ uid: h.uid, title: h.title, clean_title: h.title, snippet: h.snippet, char_start: h.char_start, text_status: h.text_status || 'done' });
+      out.push({
+        uid: h.uid,
+        title: h.title,
+        clean_title: h.title,
+        snippet: h.snippet,
+        line: h.line || h.snippet,
+        char_start: h.char_start,
+        text_status: h.text_status || 'done',
+      });
     }
   }
   return out;

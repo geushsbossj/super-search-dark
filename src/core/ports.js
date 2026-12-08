@@ -104,7 +104,7 @@ export function readConfig(env = {}) {
     maxDownloadBytes: num(env.MAX_DOWNLOAD_MB, 0) > 0 ? num(env.MAX_DOWNLOAD_MB, 0) * 1024 * 1024 : Infinity,
     // سقف النص المحفوظ من كل ملف. ده اللي بيحدد مساحة الداتابيز:
     // 1200 حرف ≈ 2.5 كيلو بايت للصف، يعني ≈ 200 ألف ملف في 500 ميجا.
-    extractMaxChars: Math.min(num(env.EXTRACT_MAX_CHARS, 1200), 4000),
+    extractMaxChars: Math.min(num(env.EXTRACT_MAX_CHARS, 20000), 20000),
     extractToken: String(env.EXTRACT_TOKEN || ''),
     // باسوردات الأرشيف: من البيئة أو من ملف محلي (مش في الريبو).
     // بتتقري مرة واحدة وقت التشغيل، وما بتتطبعش ولا تتسجل أبداً.

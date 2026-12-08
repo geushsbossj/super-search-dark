@@ -262,8 +262,21 @@ function chunkToItem(c, tokens) {
     text_status: c.text_status,
     added_at: c.added_at,
     snippet: contextAround(raw, start, tokens[0]?.length || 0),
+    line: fullLineAt(raw, start),
     char_start: Number(c.char_start || 0) + start,
   };
+}
+
+
+// السطر الكامل اللي فيه الكلمة، زي ما هو في الملف — من غير أي قص
+function fullLineAt(text, start) {
+  const s = String(text || '');
+  if (!s) return '';
+  const i = Math.max(0, Math.min(Number(start) || 0, s.length - 1));
+  const from = s.lastIndexOf('\n', i - 1) + 1;
+  let to = s.indexOf('\n', i);
+  if (to === -1) to = s.length;
+  return s.slice(from, to).trim();
 }
 
 function groupEntities(rows) {

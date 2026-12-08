@@ -1,37 +1,36 @@
 import { toMessages, toFileText, buildBlocks } from '../src/core/render.mjs';
 let pass = 0, fail = 0; const bad = [];
 const check = (n, ok, x = '') => { if (ok) { pass++; console.log(`  PASS  ${n}`); } else { fail++; bad.push(n); console.log(`  FAIL  ${n}  ->  ${x}`); } };
-const full = {
-  items: [
-    { uid: 'a1', title: 'khalilfiqh-logs-20261207.txt', snippet: 'https://new.khalilfiqh.com/auth/sign-in:minato81536111@hotmail.com:81536111', char_start: 23, text_status: 'done' },
-    { uid: 'a1', title: 'khalilfiqh-logs-20261207.txt', snippet: 'second place minato81536111@hotmail.com', char_start: 512, text_status: 'done' },
-    { uid: 'b2', title: 'excelmasters-io-7-658.txt', snippet: 'excelmasters.io ahmed@example.com 01012345678', char_start: 512, text_status: 'done' },
-    { uid: 'c3', title: 'big corpus.rar', snippet: null, char_start: 0, text_status: 'queued' },
-  ],
-  groups: [],
-};
-const { blocks, footer, files, pending } = buildBlocks(full, 4);
-check('العنوان سطر واحد', blocks[0] === 'لقيت 4 مطابقة في 3 ملف', blocks[0]);
-check('اسم الملف لوحده', blocks[1].split('\n')[0] === 'khalilfiqh-logs-20261207.txt', blocks[1]);
-check('كل المواضع تحت الاسم مرة واحدة', blocks[1].split('\n').length === 3, blocks[1]);
-check('السياق والموضع في سطر', blocks[1].includes('عند الحرف 23') && blocks[1].includes('عند الحرف 512'), blocks[1]);
-check('مفيش كود ولا حجم', !/a1|b2|c3|بايت/.test(blocks.join('\n')), '');
-check('ملف مش متفكك: تاج قصير', blocks[3] === 'big corpus.rar · لسه بيتفكّ', blocks[3]);
-check('الملاحظة في الآخر', footer === '(ملف واحد لسه بيتفكّ — دوّر تاني بعد شوية)', footer);
-check('عدد الملفات', files === 3, String(files));
-check('عدد المعلق', pending === 1, String(pending));
-const one = toMessages(full, 4);
-check('رسالة واحدة', one.length === 1, String(one.length));
-check('الملاحظة آخر الرسالة', one[0].trim().endsWith('دوّر تاني بعد شوية)'), one[0].slice(-40));
-const many = { items: Array.from({ length: 60 }, (_, i) => ({ uid: `u${i}`, title: `file-${i}.txt`, snippet: `سياق رقم ${i} فيه كلمة مفتاحية`, char_start: i * 10, text_status: 'done' })), groups: [] };
-const msgs = toMessages(many, 60);
-check('كل الرسايل تحت الحد', msgs.every((m) => m.length <= 3900), msgs.map((m) => m.length).join(','));
-check('مفيش ضياع', msgs.join('\n').includes('سياق رقم 59'), '');
-check('العنوان مرة واحدة', msgs.filter((m) => m.includes('لقيت 60 مطابقة')).length === 1, '');
-check('مفيش سطر باقي في الملف', !msgs.join('\n').includes('الباقي في الملف'), '');
-const txt = toFileText(full, 4);
-check('الملف بنفس الشكل', txt.startsWith('لقيت 4 مطابقة في 3 ملف\n\nkhalilfiqh'), txt.slice(0, 50));
-check('الملف فيه كل المواضع', txt.includes('عند الحرف 512'), '');
-check('الملف فيه الملاحظة', txt.trim().endsWith('دوّر تاني بعد شوية)'), '');
+const PW = 'https://3alamecom.com:ali:Mu1987ha 3alamecom.com/signup/:hichamyounous@gmail.com:Mu1987ha';
+const LONG = 'x'.repeat(500) + ' password=Zz99!@# ' + 'y'.repeat(200);
+const res = { items: [
+  { uid: 'a', title: '3alamecom.com-6-999.txt', line: PW, text_status: 'done' },
+  { uid: 'a', title: '3alamecom.com-6-999.txt', line: PW.slice(0, 40), text_status: 'done' },
+  { uid: 'a', title: '3alamecom.com-6-999.txt', line: PW, text_status: 'done' },
+  { uid: 'b', title: 'big.txt', line: LONG, text_status: 'done' },
+  { uid: 'c', title: 'queued.rar', line: '', text_status: 'queued' },
+], groups: [] };
+const { header, blocks, pending } = buildBlocks(res, 2);
+check('العنوان فيه العدد', header === 'لقيت 2 مطابقة', header);
+check('بلوك لكل ملف', blocks.length === 2, String(blocks.length));
+check('السطر الأول اسم الملف', blocks[0].split('\n')[0] === '3alamecom.com-6-999.txt', blocks[0]);
+check('السطر الكامل زي ما هو بايت ببايت', blocks[0].split('\n')[1] === PW, blocks[0]);
+check('مفيش نقط ولا قص', !/…|\.\.\./.test(blocks[0]), '');
+check('الباسورد والإيميل كاملين', blocks[0].includes('Mu1987ha') && blocks[0].includes('hichamyounous@gmail.com'), '');
+check('المكرر والبادئة اتدمجوا', blocks[0].split('\n').length === 2, blocks[0]);
+check('السطر الطويل من غير قص', blocks[1].split('\n')[1] === LONG, String(blocks[1].length));
+check('عدد المعلقين', pending === 1, String(pending));
+const msgs = toMessages(res, 2, 400);
+check('مفيش بلوك اتقطع في نصه', msgs.join('\n\n').includes(blocks[0]), '');
+check('السطر الطويل اتقسم على رسايل', msgs.join('').includes(LONG.slice(0, 100)), msgs.map((m) => m.length).join(','));
+check('العنوان مرة واحدة', msgs.filter((m) => m.includes('لقيت 2 مطابقة')).length === 1, '');
+const txt = toFileText(res, 2);
+check('الملف فيه نفس البلوكات بنفس الترتيب', txt.indexOf(blocks[0]) < txt.indexOf(blocks[1]), '');
+check('الملف فيه السطر كامل', txt.includes(PW), '');
+check('الملف فيه ملاحظة الاستخراج مرة واحدة', (txt.match(/لسه بيتفكّ/g) || []).length === 1, '');
+const huge = { items: [{ uid: 'z', title: 'huge.txt', line: 'A'.repeat(9000), text_status: 'done' }], groups: [] };
+const hm = toMessages(huge, 1);
+check('سطر أطول من الحد بيتقسم', hm.length >= 3, String(hm.length));
+check('مفيش حرف ضاع', hm.join('').replace(/[^A]/g, '').length === 9000, String(hm.join('').replace(/[^A]/g, '').length));
 console.log(`\nالنتيجة: ${pass} نجح، ${fail} فشل`);
 if (fail) { console.log('اللي فشل:'); bad.forEach((n) => console.log('  - ' + n)); process.exit(1); }
