@@ -203,6 +203,16 @@ export function createCorpus({
     return hits.slice(0, limit);
   }
 
+  // قفل القطعة الحالية لو كبرت عن حد معيّن (عشان النص يتثبت على الريسورس
+  // بدل ما يستنى آخر التشغيل — تشغيل 5.7 ساعة معناه نص كتير معلّق).
+  async function flush(minBytes = 0) {
+    if (!current) return null;
+    let size = 0;
+    try { size = statSync(current.path).size; } catch { size = 0; }
+    if (size < minBytes) return null;
+    return close();
+  }
+
   function stats() {
     return {
       segments: segments.length,
@@ -216,5 +226,5 @@ export function createCorpus({
     return existsSync(dir) ? readdirSync(dir) : [];
   }
 
-  return { load, add, close, search, stats, files, _segments: segments, _dir: dir };
+  return { load, add, close, flush, search, stats, files, _segments: segments, _dir: dir };
 }
