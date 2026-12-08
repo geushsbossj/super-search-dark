@@ -37,12 +37,18 @@ export function createTelegramMessenger(env) {
   }
 
   return {
-    sendText(chatId, text) {
+    sendText(chatId, text, extra = {}) {
       return call('sendMessage', {
         chat_id: chatId,
         text,
         disable_web_page_preview: true,
+        ...extra,
       });
+    },
+
+    // زرار inline: لازم نرد على الضغطة نفسها وإلا تيليجرام يفضل يدوّر
+    answerCallbackQuery(id, text = '') {
+      return call('answerCallbackQuery', { callback_query_id: id, text: String(text || '').slice(0, 190) });
     },
 
     // بيبعت الملف نفسه من غير تحميل: تيليجرام بيبعت بالـ file_id
@@ -78,7 +84,7 @@ export function createTelegramMessenger(env) {
       return call('setWebhook', {
         url,
         secret_token: secretToken,
-        allowed_updates: ['message', 'channel_post', 'my_chat_member'],
+        allowed_updates: ['message', 'channel_post', 'my_chat_member', 'callback_query'],
         drop_pending_updates: false,
         max_connections: 1,
       });
@@ -107,7 +113,7 @@ export function createTelegramMessenger(env) {
       return call('getUpdates', {
         offset,
         timeout: timeoutSec,
-        allowed_updates: ['message', 'channel_post', 'my_chat_member'],
+        allowed_updates: ['message', 'channel_post', 'my_chat_member', 'callback_query'],
       });
     },
 

@@ -40,6 +40,7 @@ export const BOT_COMMANDS = [
   { command: 'ip', description: 'بحث بـ IP' },
   { command: 'cookie', description: 'بحث بكوكيز' },
   { command: 'pass', description: 'بحث بباسورد أو user:pass' },
+  { command: 'index', description: 'فهرس الملفات الجديدة في القناة' },
   { command: 'lines', description: 'إجمالي سطور القناة' },
   { command: 'big', description: 'أكبر ملفات القناة' },
   { command: 'help', description: 'كل الأوامر والشرح' },
@@ -91,6 +92,14 @@ async function handleUpdateInner({ store, messenger, config, origin }, update) {
   // البوت اتضاف/اتشال من قناة: أول قناة بيتعمل فيها أدمن بتبقى نطاق الفهرس
   if (update?.my_chat_member) {
     await handleMyChatMember({ store, config }, update.my_chat_member);
+    return;
+  }
+  // زرار الفهرسة (inline): الضغطة بتيجي هنا
+  if (update?.callback_query) {
+    const cq = update.callback_query;
+    const chatId = cq.message?.chat?.id;
+    await messenger.answerCallbackQuery(cq.id, 'تمام، شغال');
+    if (chatId) await indexNew({ store, messenger }, chatId);
     return;
   }
   // قناة: كل بوست جديد بيتفهرس لوحده، من غير أي أمر ومن غير رد
@@ -159,6 +168,12 @@ async function handleUpdateInner({ store, messenger, config, origin }, update) {
     return;
   }
 
+  // زرار "افهرس الجديد" في الدردشة بيبعت نصه كرسالة عادية
+  if (text === INDEX_LABEL || text.startsWith('🔄')) {
+    await indexNew({ store, messenger }, chatId);
+    return;
+  }
+
   // أي كلام من غير أمر = بحث في كل حاجة
   if (!text.startsWith('/')) {
     await searchAndReply({ store, messenger, chatId }, text, null);
@@ -175,7 +190,14 @@ async function handleUpdateInner({ store, messenger, config, origin }, update) {
       if (cmd === '/start') {
         await messenger.sendText(chatId, T.WELCOME(msg.from?.first_name || 'يا صاحبي'));
       }
-      await messenger.sendText(chatId, T.HELP);
+      // الزرار بيتبعت مع المساعدة عشان يبقى قدامه على طول
+      await messenger.sendText(chatId, T.HELP, dmKeyboard());
+      return;
+    }
+
+    case '/index':
+    case '/فهرس': {
+      await indexNew({ store, messenger }, chatId);
       return;
     }
 
@@ -539,6 +561,41 @@ export function corpusFileText(hits = []) {
   return `\n${'─'.repeat(60)}\nجوّه الملفات (السطر المطابق):\n${rows.join('\n\n')}\n`;
 }
 
+// ── زرار الفهرسة ──
+// بيدخّل اللي لسه مش في الفهرس بس. الملف اللي ات indexed مرة مابيتلمسش تاني،
+// فضغط الزرار مرتين مش بيكرر سطور ولا بيعيد فهرسة حاجة.
+export const INDEX_LABEL = '🔄 افهرس الجديد';
+const INDEX_CALLBACK = 'index_new';
+
+function dmKeyboard() {
+  return { reply_markup: { keyboard: [[{ text: INDEX_LABEL }]], resize_keyboard: true, is_persistent: true } };
+}
+
+function channelKeyboard() {
+  return { reply_markup: { inline_keyboard: [[{ text: INDEX_LABEL, callback_data: INDEX_CALLBACK }]] } };
+}
+
+export async function indexNew({ store, messenger }, chatId) {
+  const scope = String((await store.getSetting('scope_chat')) || '').trim();
+  const inline = String(chatId).startsWith('-100');
+  if (!scope) {
+    await messenger.sendText(chatId, 'مفيش قناة متثبتة لسه — مش هفهرس حاجة.', inline ? channelKeyboard() : dmKeyboard());
+    return { queued: 0 };
+  }
+  let need = [];
+  try {
+    need = await store.needCorpus(500, scope);
+  } catch { need = []; }
+  if (need.length) {
+    try { await store.requeueCorpus(need.map((r) => r.uid)); } catch { /* الطابور هيمشي لوحده */ }
+  }
+  const msg = need.length
+    ? `🧾 ${need.length} ملف جديد دخل الطابور. الفهرس القديم زي ما هو، والملفات بتظهر واحدة واحدة أول ما تخلص.`
+    : '✅ مفيش جديد — كل اللي في القناة مفهرس خلاص.';
+  await messenger.sendText(chatId, msg, inline ? channelKeyboard() : dmKeyboard());
+  return { queued: need.length };
+}
+
 export async function searchAndReply({ store, messenger, chatId }, query, kinds = null) {
   const FULL = 1000;
   // رد فوري قبل أي حاجة: مفيش رسالة من غير جواب
@@ -698,6 +755,17 @@ async function handleChannelPost({ store, config }, post) {
       ...base,
     });
     await store.log('info', res.duplicate ? 'channel_dup' : 'channel_add', res.uid);
+    return;
+  }
+
+  // أمر في القناة: /index بيدي زرار الفهرسة
+  const cmdText = String(post.text || '').trim().toLowerCase();
+  if (cmdText === '/index' || cmdText === '/فهرس' || cmdText.startsWith('/index@')) {
+    const need = await store.needCorpus(500, chatId).catch(() => []);
+    const msg = need.length
+      ? `🧾 ${need.length} ملف جديد مستني الفهرسة. اضغط الزرار.`
+      : '✅ مفيش جديد — كل اللي في القناة مفهرس خلاص.';
+    await messenger.sendText(chatId, msg, channelKeyboard());
     return;
   }
 
