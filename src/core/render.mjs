@@ -49,7 +49,8 @@ export function buildBlocks(res = {}, total = 0) {
     byFile.get(name).push(line);
   }
   const blocks = order.map((name) => `${name}\n${byFile.get(name).join('\n')}`);
-  return { header: `لقيت ${Number(total) || lines.length} مطابقة`, blocks, pending };
+  // العدد اللي بيتكتب فوق = عدد المطابقات اللي بتتعرض فعلاً بعد الدمج، مش عدد خام
+  return { header: `لقيت ${lines.length} مطابقة`, blocks, pending };
 }
 
 export function renderFooter(pending) {
