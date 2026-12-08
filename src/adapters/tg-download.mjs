@@ -2,7 +2,9 @@
 //
 // الفرق المهم: السيرفر المحلي بيرجّع مسار مطلق على الديسك في getFile،
 // فمفيش تنزيل تاني ومفيش حد 20 ميجا. الملف بيتقري من الديسك وبعدين بيتشال.
-import { readFileSync, unlinkSync, statfsSync } from 'node:fs';
+import { readFileSync, unlinkSync, statfsSync, copyFileSync, createWriteStream, statSync } from 'node:fs';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 
 /** المساحة الفاضية بالبايت. لو مش عارفين، بنرجّع ما لا نهاية (ما نمنعش شغل). */
 export function freeDiskBytes(dir = '/tmp') {
@@ -39,4 +41,32 @@ export async function downloadFile({ api, token, fileId, fetchImpl = fetch }) {
   const dl = await fetchImpl(`${base}/file/bot${token}/${path}`);
   if (!dl.ok) throw new Error(`تحميل الملف رجّع ${dl.status}`);
   return Buffer.from(await dl.arrayBuffer());
+}
+
+/**
+ * نفس التنزيل، بس على الديسك: مفيش بافر في الذاكرة.
+ * مع السيرفر المحلي الملف على الديسك أصلاً، فبننسخه بدل ما نقراه كله.
+ * @returns {Promise<number>} حجم الملف الناتج بالبايت
+ */
+export async function downloadFileToPath({ api, token, fileId, dest, fetchImpl = fetch }) {
+  const base = String(api || 'https://api.telegram.org').replace(/\/+$/, '');
+  const info = await (
+    await fetchImpl(`${base}/bot${token}/getFile`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ file_id: fileId }),
+    })
+  ).json();
+  if (!info?.ok) throw new Error(info?.description || 'getFile فشل');
+
+  const path = String(info.result?.file_path || '');
+  if (path.startsWith('/')) {
+    copyFileSync(path, dest);
+    try { unlinkSync(path); } catch { /* الكاش بيتنضف لوحده */ }
+    return statSync(dest).size;
+  }
+  const dl = await fetchImpl(`${base}/file/bot${token}/${path}`);
+  if (!dl.ok) throw new Error(`تحميل الملف رجّع ${dl.status}`);
+  await pipeline(Readable.fromWeb(dl.body), createWriteStream(dest));
+  return statSync(dest).size;
 }

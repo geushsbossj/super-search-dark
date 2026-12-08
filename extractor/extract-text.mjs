@@ -12,9 +12,9 @@
 // ═══════════════════════════════════════════════════════════════════════
 
 import { inflateRawSync } from 'node:zlib';
-import { extractArchive, ARCHIVE_EXT } from './archive.mjs';
+import { extractArchive, extractArchiveAtPath, ARCHIVE_EXT } from './archive.mjs';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -49,6 +49,20 @@ export function extractText({ buffer, ext, mime = '', passwords = [] }) {
     return { text: videoSubtitles(buffer, e), method: 'ffmpeg' };
   }
   throw new Error(`نوع مش مدعوم للاستخراج: ${e || m || 'غير معروف'}`);
+}
+
+/**
+ * نفس الاستخراج، بس من ملف على الديسك: للأرشيفات الكبيرة اللي بتتضم هناك.
+ * الأرشيف بيتفتح من المسار على طول (مفيش بافر)، وغير الأرشيف بيتقري عادي.
+ */
+export function extractTextFromPath({ path, ext, mime = '', passwords = [], selective = false }) {
+  const e = String(ext || '').toLowerCase();
+  if (ARCHIVE_EXT.includes(e)) {
+    const arc = extractArchiveAtPath({ path, ext: e, passwords, selective });
+    if (!arc.text) throw new Error(arc.reason || 'الأرشيف فاضي');
+    return { text: arc.text, method: arc.method, files: arc.files, passwordUsed: arc.passwordUsed };
+  }
+  return extractText({ buffer: readFileSync(path), ext: e, mime, passwords });
 }
 
 export function decodeText(buffer) {

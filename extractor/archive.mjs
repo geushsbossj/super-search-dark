@@ -20,6 +20,17 @@ import { extractText } from './extract-text.mjs';
 export const ARCHIVE_EXT = ['zip', 'rar', '7z', 'tar', 'gz', 'tgz', 'bz2', 'xz', 'cbz', 'cbr'];
 
 const MAX_DEPTH = 2; // أرشيف جوه أرشيف جوه أرشيف: لأ
+
+// ── القراية الانتقائية (للمجموعات الضخمة) ──
+// مجموعة 40 جيجا لو فكّيناها كلها بنحتاج 40 جيجا زيادة على الديسك.
+// فبنسأل 7z عن قايمة الملفات الأول، وبنفكّ بس الملفات النصية الصغيرة.
+const TEXTY_ENTRY_EXT = [
+  'txt', 'md', 'csv', 'tsv', 'json', 'xml', 'log', 'ini', 'conf', 'sql', 'srt', 'vtt',
+  'eml', 'html', 'htm', 'rtf', 'yml', 'yaml', 'pdf', 'docx', 'xlsx', 'pptx', 'odt', 'epub',
+];
+const MAX_ENTRY_BYTES = 8 * 1024 * 1024; // أقصى حجم لملف واحد نقراه
+const MAX_SELECT_BYTES = 200 * 1024 * 1024; // أقصى مجموع نقراه من أرشيف واحد
+const MAX_SELECT_FILES = 60;
 const MAX_FILES = 40; // أقصى عدد ملفات نستخرجها من أرشيف واحد
 const MAX_TOTAL_BYTES = 80 * 1024 * 1024;
 const TIMEOUT_MS = 45_000; // سقف الأرشيف الواحد
@@ -75,6 +86,85 @@ function tryExtract(file, outDir, password) {
   }
 }
 
+/**
+ * قايمة اللي جوه الأرشيف من غير ما نفكّه (7z l -slt).
+ * @returns {{name:string, size:number, folder:boolean}[]}
+ */
+function listEntries(file, password = '') {
+  const args = ['l', '-slt', '-y', password ? `-p${password}` : '-p', file];
+  const out = execFileSync(has7z() ? '7z' : '7z', args, {
+    timeout: TIMEOUT_MS,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    maxBuffer: 64 * 1024 * 1024,
+  }).toString('utf8');
+  const items = [];
+  let cur = {};
+  for (const line of out.split(/\r?\n/)) {
+    if (!line.trim()) {
+      if (cur.Path) items.push(cur);
+      cur = {};
+      continue;
+    }
+    const i = line.indexOf(' = ');
+    if (i > 0) cur[line.slice(0, i)] = line.slice(i + 3);
+  }
+  if (cur.Path) items.push(cur);
+  return items
+    .filter((it) => it.Path)
+    .map((it) => ({
+      name: it.Path,
+      size: Number(it.Size || 0) || 0,
+      folder: it.Folder === '+',
+    }));
+}
+
+/** بيختار الملفات النصية الصغيرة اللي تستاهل القراية */
+export function pickEntries(items = []) {
+  const picked = [];
+  let total = 0;
+  for (const it of items) {
+    if (it.folder) continue;
+    const ext = extname(it.name).replace('.', '').toLowerCase();
+    if (!TEXTY_ENTRY_EXT.includes(ext)) continue;
+    if (it.size > MAX_ENTRY_BYTES) continue;
+    if (total + it.size > MAX_SELECT_BYTES) continue;
+    if (picked.length >= MAX_SELECT_FILES) break;
+    picked.push(it.name);
+    total += it.size;
+  }
+  return { names: picked, total, count: picked.length, of: items.filter((x) => !x.folder).length };
+}
+
+/** بيفكّ ملفات محددة بس من الأرشيف */
+function tryExtractSome(file, outDir, password, names) {
+  try {
+    const args = ['x', '-y', `-o${outDir}`];
+    args.push(password ? `-p${password}` : '-p');
+    args.push(file);
+    for (const n of names) args.push(n);
+    const out = execFileSync(has7z() ? '7z' : '7z', args, {
+      timeout: TIMEOUT_MS * 4,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      maxBuffer: 8 * 1024 * 1024,
+    });
+    return { ok: true, out: String(out).slice(-2000) };
+  } catch (err) {
+    const msg = `${String(err?.stdout || '')}\n${String(err?.stderr || '')}`.trim() || String(err?.message || err);
+    const wrongPassword = /Wrong password|Can not open encrypted|Data Error in encrypted/i.test(msg);
+    const timeout = err?.signal === 'SIGTERM' || /ETIMEDOUT/i.test(String(err?.code || ''));
+    return {
+      ok: false,
+      reason: timeout
+        ? 'الأرشيف خد وقت أطول من الحد'
+        : wrongPassword
+          ? 'باسورد غلط'
+          : `فشل الفتح: ${msg.split('\n').filter(Boolean).slice(-2).join(' / ').slice(0, 160)}`,
+      wrongPassword,
+      timeout,
+    };
+  }
+}
+
 function walk(dir, base = '') {
   const out = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -97,14 +187,47 @@ function walk(dir, base = '') {
  * @returns {{text:string, method:string, files:object[], passwordUsed:(string|null), reason?:string}}
  */
 export function extractArchive({ buffer, ext, passwords = [], depth = 0 }) {
-  const files = [];
+  // الطريق القديم: بافر → ملف مؤقت → نفس الفتح. الملف المؤقت بيتشال في الآخر.
   const work = mkdtempSync(join(tmpdir(), 'reven-arc-'));
   const zipPath = join(work, `input.${ext || 'bin'}`);
-  const outDir = join(work, 'out');
   try {
     writeFileSync(zipPath, Buffer.from(buffer));
+    return extractArchiveAtPath({ path: zipPath, ext, passwords, depth });
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
+/**
+ * نفس الفتح، بس من ملف على الديسك (المجموعات الكبيرة بتتضم هناك).
+ * الملف اللي جاي من برّه ما بيتشالش هنا — صاحبه هو اللي بينضفه.
+ */
+export function extractArchiveAtPath({ path: zipPath, ext, passwords = [], depth = 0, selective = false }) {
+  const files = [];
+  const work = mkdtempSync(join(tmpdir(), 'reven-arc-'));
+  const outDir = join(work, 'out');
+  try {
     if (!has7z()) {
       return { text: '', method: 'archive', files, passwordUsed: null, reason: 'مفيش أداة 7z على الجهاز' };
+    }
+
+    // قراية انتقائية: نعرف اللي جوه الأول، ونفكّ النصي الصغير بس
+    let pick = null;
+    if (selective) {
+      try {
+        pick = pickEntries(listEntries(zipPath));
+      } catch {
+        pick = null; // مش قادرين نقرا القايمة (باسورد مثلاً) → نرجع للفتح الكامل
+      }
+      if (pick && pick.count === 0) {
+        return {
+          text: '',
+          method: `archive(${ext})`,
+          files,
+          passwordUsed: null,
+          reason: `الأرشيف فيه ${pick.of} ملف، ومفيش فيهم ملف نصي تحت ${Math.round(MAX_ENTRY_BYTES / 1048576)} ميجا`,
+        };
+      }
     }
 
     // 1) جرّب الفاضي، وبعدين كل باسورد في القائمة
@@ -115,7 +238,9 @@ export function extractArchive({ buffer, ext, passwords = [], depth = 0 }) {
     for (const pw of tries) {
       attempts += 1;
       rmSync(outDir, { recursive: true, force: true });
-      const r = tryExtract(zipPath, outDir, pw);
+      const r = pick && pick.count
+        ? tryExtractSome(zipPath, outDir, pw, pick.names)
+        : tryExtract(zipPath, outDir, pw);
       if (r.ok) {
         opened = pw;
         break;
@@ -175,7 +300,7 @@ export function extractArchive({ buffer, ext, passwords = [], depth = 0 }) {
 
     return {
       text: parts.join('\n\n'),
-      method: `archive(${ext})`,
+      method: pick && pick.count ? `archive(${ext} · ${pick.count}/${pick.of} ملف)` : `archive(${ext})`,
       files,
       passwordUsed: opened || null,
       attempts,
