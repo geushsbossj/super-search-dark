@@ -204,8 +204,19 @@ async function main() {
     if (cycling) return;
     cycling = true;
     try {
-      const tick = await app.handleTick();
-      if (tick && tick.processed) log(`تصنيف: ${tick.processed} ملف (${tick.state})`);
+      // التصنيف شغل محلي بحت: بنفضّي الطابور كله في لفة واحدة. السقف القديم
+      // (8 ملفات في الدقيقة، جوه الكود نفسه) هو اللي كان بيخلي كل حاجة "مستني دورها".
+      const deadline = Date.now() + Number(env.CLASSIFY_BUDGET_SECONDS || 25) * 1000;
+      let total = 0;
+      for (;;) {
+        const tick = await app.handleTick();
+        const n = (tick && tick.processed) || 0;
+        total += n;
+        if (!n) break;
+        if (tick.state === 'error') { log('تصنيف: وقف على خطأ'); break; }
+        if (Date.now() > deadline) { log(`تصنيف: وقفنا على ${total} — الباقي اللفة الجاية`); break; }
+      }
+      if (total) log(`تصنيف: خلّص ${total} ملف`);
       const done = await extractionPass(extractLimit, extractConcurrency);
       if (done) log(`استخراج: خلّص ${done} ملف`);
     } catch (err) {

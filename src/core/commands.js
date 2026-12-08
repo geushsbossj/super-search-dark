@@ -484,6 +484,9 @@ export async function searchAndReply({ store, messenger, chatId }, query, kinds 
         : `${total} نتيجة لـ "${query}" — كلها في الملف`,
     });
     if (sent.ok) return { total, file: true };
+    // الملف فشل: السبب بيتسجل وبيتبعت، والباقي بيكمل كنص عادي
+    try { await store.log('error', 'results_file_failed', String(sent?.description || 'من غير سبب').slice(0, 300)); } catch { /* اللوج مش قاتل */ }
+    await messenger.sendText(chatId, T.fileFailed(sent?.description));
   }
 
   if (full.groups.length) {

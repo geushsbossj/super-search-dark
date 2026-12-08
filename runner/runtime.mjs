@@ -74,12 +74,12 @@ export function createRuntime(envIn) {
     },
     async sendDocument(chatId, doc) {
       const r = await rawMessenger.sendDocument(chatId, doc);
-      log(`ملف → ${chatId}: ${doc?.filename || ''} ${r?.ok ? 'تم' : 'فشل'}`);
+      log(`ملف → ${chatId}: ${doc?.filename || ''} ${r?.ok ? 'تم' : `فشل — ${r?.description || 'من غير سبب'}`}`);
       return r;
     },
     async sendItem(chatId, item) {
       const r = await rawMessenger.sendItem(chatId, item);
-      log(`ملف الفهرسة → ${chatId}: ${item?.uid || ''} ${r?.ok ? 'تم' : 'فشل'}`);
+      log(`ملف الفهرسة → ${chatId}: ${item?.uid || ''} ${r?.ok ? 'تم' : `فشل — ${r?.description || 'من غير سبب'}`}`);
       return r;
     },
   };

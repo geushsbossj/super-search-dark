@@ -99,7 +99,7 @@ export function readConfig(env = {}) {
     leaseSeconds: num(env.LEASE_SECONDS, 300),
     // كام ملف يتصنّف في اللفة الواحدة. 5 آمن مع حدود البلان المجاني
     // (كل ملف ≈ 5 استعلامات، والحد 50 استعلام في اللفة).
-    batchSize: Math.min(num(env.BATCH_SIZE, 5), 8),
+    batchSize: Math.max(1, num(env.BATCH_SIZE, 500)),
     // سقف النص المحفوظ من كل ملف. ده اللي بيحدد مساحة الداتابيز:
     // 1200 حرف ≈ 2.5 كيلو بايت للصف، يعني ≈ 200 ألف ملف في 500 ميجا.
     extractMaxChars: Math.min(num(env.EXTRACT_MAX_CHARS, 1200), 4000),
