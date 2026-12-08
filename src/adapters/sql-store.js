@@ -721,7 +721,7 @@ export function createSqlStore(db, options = {}) {
     return all(
       `SELECT uid FROM items
         WHERE text_status = 'done' AND COALESCE(lines, 0) > 0 AND COALESCE(corpus_at, 0) = 0
-        ORDER BY added_at ASC LIMIT ?`,
+        ORDER BY COALESCE(lines, 0) DESC LIMIT ?`,
       limit,
     );
   }
