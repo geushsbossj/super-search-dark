@@ -4,6 +4,7 @@
 // فمفيش تنزيل تاني ومفيش حد 20 ميجا. الملف بيتقري من الديسك وبعدين بيتشال.
 import { readFileSync, unlinkSync, statfsSync, copyFileSync, createWriteStream, statSync, existsSync, linkSync } from 'node:fs';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -92,8 +93,20 @@ export async function downloadFile({ api, token, fileId, fetchImpl = fetch }) {
   // بيفضل يرجّع مسار مش موجود لنفس الـ file_id.
   const host = hostPathFor(path);
   if (host) return readFileSync(host);
-  const dl = await fetchImpl(`${base}/file/bot${token}/${path}`);
-  if (!dl.ok) throw new Error(`تحميل الملف رجّع ${dl.status} (${redactToken(path).slice(0, 70)})`);
+  let dl = await fetchImpl(`${base}/file/bot${token}/${path}`);
+  const tail = relTail(path);
+  if (!dl.ok && tail) dl = await fetchImpl(`${base}/file/bot${token}/${tail}`);
+  if (!dl.ok) {
+    const tmp = join(tmpdir(), `tg-dl-${process.pid}-${Date.now()}.bin`);
+    try {
+      copyFromContainer(process.env.TBA_CONTAINER || 'tba', path, tmp);
+      const buf = readFileSync(tmp);
+      unlinkSync(tmp);
+      return buf;
+    } catch (err) {
+      throw new Error(`تحميل الملف فشل ${dl.status} · ${redactToken(String(err?.message || err)).slice(0, 60)}`);
+    }
+  }
   return Buffer.from(await dl.arrayBuffer());
 }
 
@@ -147,7 +160,10 @@ export async function downloadFileToPath({ api, token, fileId, dest, fetchImpl =
  * محاولات على أي تنزيل: ملفين ليهم نفس file_id بيتشاركوا كاش السيرفر المحلي،
  * وأول واحد بيشيل الملف بعد القراية، فالتاني بياخد ENOENT. ده مش خطأ في الملف.
  */
-const TRANSIENT = /ENOENT|temporarily unavailable|wrong file_id|ETIMEDOUT|ECONNRESET|socket hang up/i;
+// "fetch failed" هو اللي undici بيرميه لما الاتصال بيتقطع في نص التنزيل.
+// الملف الكبير بياخد دقايق، والقطعة اللي بتفشل في الآخر بتخلي السيرفر
+// محتفظ بالملف، فالمحاولة اللي بعدها بتيجي من الكاش على طول.
+const TRANSIENT = /ENOENT|temporarily unavailable|wrong file_id|ETIMEDOUT|ECONNRESET|socket hang up|fetch failed|UND_ERR|other side closed|aborted/i;
 
 export async function withRetry(fn, { attempts = 10, delayMs = 3000, fixedDelay = false } = {}) {
   let lastErr = null;
@@ -156,7 +172,7 @@ export async function withRetry(fn, { attempts = 10, delayMs = 3000, fixedDelay 
       return await fn();
     } catch (err) {
       lastErr = err;
-      const msg = `${String(err?.code || '')} ${String(err?.message || err)}`;
+      const msg = `${String(err?.code || '')} ${String(err?.message || err)} ${String(err?.cause?.code || '')} ${String(err?.cause?.message || '')}`;
       if (!TRANSIENT.test(msg)) throw err;
       const wait = fixedDelay ? delayMs : delayMs * attempt;
       await new Promise((r) => setTimeout(r, wait));
