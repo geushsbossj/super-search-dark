@@ -23,7 +23,7 @@
     "deploy:secrets": "node deploy/set-secrets.mjs"
   },
   "devDependencies": {
-    "wrangler": "4.171.1",
-    "libsodium-wrappers": "^0.7.15"
+    "libsodium-wrappers": "^0.7.16",
+    "wrangler": "4.171.1"
   }
 }

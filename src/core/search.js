@@ -7,7 +7,7 @@
 
 import { searchTokens, normalizeForSearch } from './normalize.js';
 import { CATEGORY_AR } from './classify.js';
-import { contextAround, maskValue } from './entities.js';
+import { contextAround, maskValue, maskContext } from './entities.js';
 
 // مفاتيح الفلترة اللي المستخدم بيكتبها
 const FILTER_KEYS = {
@@ -282,7 +282,7 @@ function groupEntities(rows) {
         uid: e.uid,
         title: e.clean_title || e.title,
         category: e.category,
-        snippet: e.context,
+        snippet: maskContext(e.kind, e.context, e.value),
         char_start: e.char_start,
       });
     }

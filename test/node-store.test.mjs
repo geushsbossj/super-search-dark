@@ -43,7 +43,7 @@ const items = await store.listRecent(10);
 check('file stored in sqlite', items.length === 1, JSON.stringify(items.map((i) => i.uid)));
 const uid = items[0].uid;
 
-const applied = applyExtractedText(items[0], 'chapter one about routers and TCP, contact ahmed@example.com or 01012345678, server 192.168.1.9 and cookie session=abc123; theme=dark', 1200);
+const applied = applyExtractedText(items[0], 'chapter one about routers and TCP, contact ahmed@example.com or 01012345678, server 192.168.1.9 and cookie session=abc123; theme=dark. leaked dump: mona|Hunter2x and ali;Qwerty77', 1200);
 await store.ingestText(uid, { ...applied, extracted_at: 1 });
 const after = await store.getItem(uid);
 check('text stored', after.text_status === 'done' && after.text_chars > 20, JSON.stringify({ s: after.text_status, c: after.text_chars }));
@@ -58,6 +58,17 @@ const r4 = await smartSearch(store, 'routrs', { limit: 10 });
 check('typo search still returns something', r4.items.length >= 1, JSON.stringify(r4.kind));
 const r5 = await smartSearch(store, 'session=abc123', { limit: 10, kinds: ['cookie'] });
 check('cookie search returns a hit', r5.groups.length + r5.items.length >= 1, JSON.stringify(r5.kind));
+
+const r6 = await smartSearch(store, 'Hunter2x', { limit: 10, kinds: ['password'] });
+check('password exact search returns a hit', r6.groups.length + r6.items.length >= 1, JSON.stringify(r6.kind));
+const r7 = await smartSearch(store, 'Hunter2', { limit: 10, kinds: ['password'] });
+check('password prefix search returns a hit', r7.groups.length + r7.items.length >= 1, JSON.stringify(r7.kind));
+const r8 = await smartSearch(store, 'mona|Hunter2x', { limit: 10, kinds: ['password'] });
+check('user:pass pair search returns a hit', r8.groups.length + r8.items.length >= 1, JSON.stringify(r8.kind));
+sent.length = 0;
+await app.handleUpdate(msg('/pass Hunter2x'));
+check('/pass replies with the password kind', sent.length > 0 && !/مفيش/.test(sent[0].text), JSON.stringify(sent[0]?.text?.slice(0, 80)));
+check('/pass never prints the password in clear', sent.every((x) => !String(x.text || '').includes('Hunter2x')), JSON.stringify(sent.map((x) => String(x.text || '')).filter((t) => t.includes('Hunter2x'))));
 
 const st = await store.stats();
 check('stats work', st.total === 1, JSON.stringify(st));

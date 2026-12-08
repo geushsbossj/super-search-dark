@@ -24,6 +24,7 @@ export const HELP =
   '/phone كلمة — رقم تليفون\n' +
   '/ip كلمة — IP\n' +
   '/cookie كلمة — كوكيز\n' +
+  '/pass كلمة — باسورد أو user:pass\n' +
   '/find كلمة — نفس /s (الاسم القديم)\n' +
   '/find cat:كتاب تصميم — بحث جوه تصنيف\n\n' +
   'الفهرس:\n\n' +
@@ -78,7 +79,7 @@ export const found = (it) =>
 const KIND_EMOJI = {
   url: '🔗', domain: '🌐', email: '✉️', phone: '📞',
   handle: '👤', money: '💰', number: '#️⃣', credential: '🔑',
-  ip: '🌐', cookie: '🍪',
+  ip: '🌐', cookie: '🍪', password: '🔑',
 };
 
 export const enrolled = (id, n) =>

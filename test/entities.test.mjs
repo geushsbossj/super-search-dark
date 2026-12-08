@@ -26,6 +26,23 @@ check('كوكي واحد باسم معروف بيتلقط', kinds('token=abcdef1
 check('كلام عادي مش كوكي', !kinds('الملف ده بيتكلم عن الكورسات').includes('cookie'), JSON.stringify(kinds('الملف ده بيتكلم عن الكورسات')));
 check('الكوكي متخفي في العرض', !/abc123def456/.test(maskValue('cookie', ck?.value || '')), maskValue('cookie', ck?.value || ''));
 check('الأنواع كلها ليها اسم عربي', ['ip', 'cookie', 'domain', 'handle', 'phone'].every((k) => ENTITY_KINDS_AR[k]), JSON.stringify(ENTITY_KINDS_AR));
+// ── باسوردات قوايم التسريب ──
+const leak = 'tariq@mail.com:Passw0rd!99\nali;P@ss123\nmona|Hunter2x\nsam\tQwerty77';
+const pw = extractEntities(leak, 40).filter((e) => e.kind === 'password');
+check('زوج user:pass اتلقط', pw.some((e) => e.value === 'tariq@mail.com:Passw0rd!99'), JSON.stringify(pw.map((e) => e.value)));
+check('فاصل ; اتلقط', pw.some((e) => e.value === 'ali;P@ss123'), JSON.stringify(pw.map((e) => e.value)));
+check('فاصل | اتلقط', pw.some((e) => e.value === 'mona|Hunter2x'), JSON.stringify(pw.map((e) => e.value)));
+check('فاصل tab اتلقط', pw.some((e) => e.value === 'sam\tQwerty77'), JSON.stringify(pw.map((e) => e.value)));
+check('الباسورد لوحده كيان منفصل', pw.some((e) => e.norm === 'passw0rd 99') && pw.some((e) => e.norm === 'hunter2x'), JSON.stringify(pw.map((e) => e.norm)));
+check('الزوج بيتطبع بفاصل موحّد عشان البحث', pw.some((e) => e.norm === 'mona hunter2x'), JSON.stringify(pw.map((e) => e.norm)));
+check('اللينك مش باسورد', !extractEntities('https://example.com/path').some((e) => e.kind === 'password'));
+check('IPv6 مش باسورد', !extractEntities('2001:0db8:85a3:0000:0000:8a2e:0370:7334').some((e) => e.kind === 'password'));
+check('البورت مش باسورد', !extractEntities('السيرفر 10.0.0.7:8080').some((e) => e.kind === 'password'));
+check('password= بيفضل بيانات دخول', extractEntities('password:secret123').some((e) => e.kind === 'credential'));
+check('الباسورد متخفي في العرض', !/P@ss123/.test(maskValue('password', 'ali;P@ss123')), maskValue('password', 'ali;P@ss123'));
+check('الباسورد لوحده متخفي', !/Hunter2x/.test(maskValue('password', 'Hunter2x')), maskValue('password', 'Hunter2x'));
+check('نوع الباسورد ليه اسم عربي', Boolean(ENTITY_KINDS_AR.password), JSON.stringify(ENTITY_KINDS_AR.password));
+
 check('الأرقام الطويلة بتتسجل', extractNumbers('كود 1234567890').some((e) => e.value.includes('1234567890')), JSON.stringify(extractNumbers('كود 1234567890')));
 
 console.log(`\nRESULT: ${pass} passed, ${fail} failed`);

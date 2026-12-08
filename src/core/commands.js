@@ -93,12 +93,13 @@ export async function handleUpdate({ store, messenger, config, origin }, update)
     case '/user':
     case '/phone':
     case '/ip':
-    case '/cookie': {
+    case '/cookie':
+    case '/pass': {
       if (!arg) {
         await messenger.sendText(chatId, T.needArg(`${cmd} مثال`));
         return;
       }
-      const kinds = { '/domain': ['domain'], '/user': ['handle'], '/phone': ['phone'], '/ip': ['ip'], '/cookie': ['cookie'] };
+      const kinds = { '/domain': ['domain'], '/user': ['handle'], '/phone': ['phone'], '/ip': ['ip'], '/cookie': ['cookie'], '/pass': ['password'] };
       await searchAndReply({ store, messenger, chatId }, arg, kinds[cmd] || null);
       return;
     }

@@ -18,6 +18,7 @@ export const ENTITY_KINDS_AR = {
   money: 'مبلغ',
   number: 'رقم',
   credential: 'بيانات دخول',
+  password: 'باسورد',
   ip: 'IP',
   cookie: 'كوكيز',
 };
@@ -83,6 +84,46 @@ export function contextAround(text, start, length, radius = 60) {
   return `${from > 0 ? '…' : ''}${cut}${to < s.length ? '…' : ''}`;
 }
 
+// ── باسوردات قوايم التسريب ──
+// القوائم بتكتب user:pass أو user;pass أو user|pass أو user\tpass.
+// بنلقط الزوج كله + الباسورد لوحده، فالبحث بيلاقي بأي جزء منهم،
+// تام أو بالبداية (البحث في الكيانات بيدعم الاتنين).
+const PASSWORD_SEPARATORS = ':;|\t';
+const NOT_A_USER = new Set([
+  'http', 'https', 'ftp', 'ftps', 'file', 'mailto', 'ssh', 'telnet',
+  'password', 'passwd', 'pass', 'pwd', 'user', 'username', 'login',
+  'باسورد', 'كلمه', 'كلمة',
+]);
+
+function looksLikeIpv6(text, at) {
+  return text[at] === ':';
+}
+
+/**
+ * بيطلع أزواج user:pass من نص. بيرجّع {pair, user, pass, index}.
+ * الفلترة ضد الضجة: سكيمات اللينكات، IPv6، بورتات وأوقات رقمية قصيرة،
+ * وكلمات زي password= اللي بيتولّاها كيان "بيانات دخول".
+ */
+export function extractPasswordPairs(text, max = 6) {
+  const s = String(text || '');
+  const out = [];
+  const re = /([^\s:;|,]{2,80})([:;|\t])([^\s:;|,]{3,80})/g;
+  for (const m of s.matchAll(re)) {
+    if (out.length >= max) break;
+    const user = m[1];
+    const sep = m[2];
+    const pass = m[3];
+    const at = m.index ?? 0;
+    if (NOT_A_USER.has(user.toLowerCase())) continue;
+    if (pass.startsWith('//') || s.startsWith('//', at + m[0].length)) continue; // https://
+    if (/^\d+$/.test(user) && /^[0-9a-f]{1,4}$/i.test(pass) && looksLikeIpv6(s, at + m[0].length)) continue;
+    if (/^\d+$/.test(pass) && pass.length < 5) continue; // بورت أو وقت
+    if (pass.length < 3) continue;
+    out.push({ pair: `${user}${sep}${pass}`, user, pass, sep, index: at });
+  }
+  return out;
+}
+
 /**
  * استخراج الكيانات من نص. بيرجّع أول MAX_ENTITIES كيان،
  * وبيشيل التكرار (نفس القيمة مرة واحدة في الملف).
@@ -123,6 +164,29 @@ export function extractEntities(text, max = MAX_ENTITIES) {
     }
   }
 
+  // الباسوردات: الزوج كامل + الباسورد لوحده، عشان البحث يلاقي بأي جزء
+  for (const p of extractPasswordPairs(s)) {
+    if (found.length >= max) break;
+    const entries = [
+      { kind: 'password', value: p.pair, norm: normalizeForSearch(p.pair.replace(/[;|\t]/g, ':')) },
+      { kind: 'password', value: p.pass, norm: normalizeForSearch(p.pass) },
+    ];
+    for (const e of entries) {
+      if (found.length >= max) break;
+      if (!e.norm) continue;
+      const key = `${e.kind}:${e.norm}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      found.push({
+        kind: e.kind,
+        value: e.value.slice(0, 120),
+        norm: e.norm,
+        char_start: p.index,
+        context: contextAround(s, p.index, p.pair.length),
+      });
+    }
+  }
+
   return found.slice(0, max);
 }
 
@@ -147,6 +211,19 @@ export function extractNumbers(text, max = 6) {
   return out;
 }
 
+/**
+ * بنداري الباسورد جوه المقتطف كمان، مش في العنوان بس.
+ * البحث بيرجّع الملف والمكان، والباسورد نفسه ما بيتطبعش في الشات.
+ */
+export function maskContext(kind, context, value) {
+  const text = String(context || '');
+  if (kind !== 'password') return text;
+  const m = /^[^:;|\t]{1,80}[:;|\t](.+)$/.exec(String(value || ''));
+  const secret = m ? m[1] : String(value || '');
+  if (secret.length < 3) return text;
+  return text.split(secret).join('•'.repeat(Math.min(8, secret.length)));
+}
+
 // بيداري قيمة كلمة السر قبل ما تظهر في الشات
 export function maskValue(kind, value) {
   // الكوكيز سر: بنعرض الاسم بس والباقي متخفي
@@ -159,6 +236,11 @@ export function maskValue(kind, value) {
       })
       .filter(Boolean)
       .join('; ');
+  }
+  if (kind === 'password') {
+    const m = /^([^:;|\t]{1,80})[:;|\t](.+)$/.exec(String(value));
+    if (!m) return `••••${'•'.repeat(Math.max(3, Math.min(6, String(value).length - 4)))}`;
+    return `${m[1]}: ${'•'.repeat(Math.max(3, Math.min(8, m[2].length)))}`;
   }
   if (kind !== 'credential') return value;
   const m = /[:=]\s*(\S+)/.exec(value);
