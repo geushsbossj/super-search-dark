@@ -264,6 +264,13 @@ async function main() {
   const rt = createRuntime();
   const { app, env, log, extractionPass, pollLoop, requestStop, DB_PATH, store, installCommands, messenger, corpusRef } = rt;
 
+  // نبضة قبل ما نحمّل القطع: تنزيل القطع بياخد دقايق، والحارس الخارجي ما
+  // لازمش يفتكر البوت ميّت في الفترة دي ويبعت تشغيل تاني.
+  try {
+    await store.setSetting('heartbeat', String(Math.floor(Date.now() / 1000)));
+    saveState(snapshotDb(store, DB_PATH));
+  } catch { /* الحفظ اللي تحت هيغطي */ }
+
   // ── كوربس النص الكامل: القطع المحفوظة بترجع، والجديد بيتضاف عليها ──
   const relStore = githubReleaseStore({ repo, token, tag: 'corpus', log: (m) => console.log(m) });
   let manifest = [];
