@@ -246,7 +246,7 @@ async function handleUpdateInner({ store, messenger, config, origin }, update) {
         await messenger.sendText(chatId, `حطيت أكبر ${queued} ملف في طابور المعالجة. هتلاقيهم في البحث بعد شوية.`);
         return;
       }
-      const body = rows.map((r, i) => `${i + 1}. ${r.clean_title || r.title} — ${(Number(r.size || 0) / 1e9).toFixed(2)} GB`).join('\n');
+      const body = rows.map((r, i) => `${i + 1}. ${r.title} — ${(Number(r.size || 0) / 1e9).toFixed(2)} GB`).join('\n');
       await messenger.sendText(chatId, `أكبر ${rows.length} ملف في القناة:\n\n${body}\n\nعايز تعالجهم؟ اكتب /big تشغيل ${rows.length}`);
       return;
     }
