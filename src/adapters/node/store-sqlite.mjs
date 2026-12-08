@@ -56,6 +56,7 @@ export function ensureSchema(db, schemaSql) {
   for (const sql of [
     'ALTER TABLE items ADD COLUMN lines INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE items ADD COLUMN extract_tries INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE items ADD COLUMN retry_after INTEGER NOT NULL DEFAULT 0',
   ]) {
     try { db.exec(sql); } catch { /* العمود موجود خلاص */ }
   }

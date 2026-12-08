@@ -290,9 +290,25 @@ export function createSqlStore(db, options = {}) {
   async function takeJobs(limit = 20) {
     return all(
       `SELECT uid, file_id, title, clean_title, mime_type, size, ext, kind, tags
-         FROM items WHERE text_status = 'queued' ORDER BY id ASC LIMIT ?`,
-      limit,
+         FROM items WHERE text_status = 'queued' AND COALESCE(retry_after, 0) <= ?
+        ORDER BY id ASC LIMIT ?`,
+      now(), limit,
     );
+  }
+
+  /**
+   * ملف اتأجل: مش بيترجع للطابور غير بعد كام ثانية. الملف اللي تيليجرام مش
+   * بيبعته دلوقتي كان بياخد اللفة كلها كل مرة ويقعد يجرب نفسه من غير ما
+   * الملفات التانية تاخد فرصة. التأجيل بيرجّعه ورا وحده.
+   */
+  async function deferItem(uid, seconds) {
+    const secs = Math.max(0, Number(seconds) || 0);
+    const t = now();
+    const res = await run(
+      'UPDATE items SET retry_after = ?, updated_at = ? WHERE uid = ?',
+      t + secs, t, String(uid || ''),
+    );
+    return Number(res?.meta?.changes ?? res?.changes ?? 0);
   }
 
   // بيكتب نتيجة الاستخراج. لو النص اتخزن، search_text بيتحدث
@@ -468,7 +484,7 @@ export function createSqlStore(db, options = {}) {
     if (!list.length) return 0;
     const marks = list.map(() => '?').join(', ');
     const res = await run(
-      `UPDATE items SET text_status = 'queued', extract_error = NULL, updated_at = ?
+      `UPDATE items SET text_status = 'queued', extract_error = NULL, retry_after = 0, updated_at = ?
        WHERE uid IN (${marks})`,
       now(), ...list,
     );
@@ -518,7 +534,7 @@ export function createSqlStore(db, options = {}) {
     // (1) أعطال مؤقتة (429، الشبكة، الملف الكبير، مسار مش موجود): بترجع الطابور
     // من غير حد أقصى، لأنها بتنجح لما الظرف يتحسّن.
     const transient = await run(
-      `UPDATE items SET text_status = 'queued', extract_error = NULL, updated_at = ?
+      `UPDATE items SET text_status = 'queued', extract_error = NULL, retry_after = 0, updated_at = ?
         WHERE text_status IN ('skipped','failed')
           AND (extract_error LIKE '%retry after%' OR extract_error LIKE '%Too Many Requests%'
                OR extract_error LIKE '%أكبر من 20 ميجا%' OR extract_error LIKE '%file is too big%'
@@ -534,7 +550,7 @@ export function createSqlStore(db, options = {}) {
     // المحاولة 3 مرات بس. لو رجعت تاني بنفس السبب يبقى الملف نفسه هو المشكلة،
     // وما نلفّش على الفاضي كل تشغيل.
     const codeFixed = await run(
-      `UPDATE items SET text_status = 'queued', extract_error = NULL, updated_at = ?,
+      `UPDATE items SET text_status = 'queued', extract_error = NULL, retry_after = 0, updated_at = ?,
               extract_tries = COALESCE(extract_tries, 0) + 1
         WHERE text_status IN ('skipped','failed')
           AND COALESCE(extract_tries, 0) < 3
@@ -620,7 +636,7 @@ export function createSqlStore(db, options = {}) {
   /** إعادة استخراج كل الملفات اللي عندها نص (بعد تغيير شكل النص) */
   async function queueAllDone() {
     const res = await run(
-      "UPDATE items SET text_status = 'queued', lines = 0, extract_error = NULL, updated_at = ? WHERE text_status = 'done'",
+      "UPDATE items SET text_status = 'queued', lines = 0, extract_error = NULL, retry_after = 0, updated_at = ? WHERE text_status = 'done'",
       now(),
     );
     return Number(res?.meta?.changes ?? res?.changes ?? 0);
@@ -699,7 +715,7 @@ export function createSqlStore(db, options = {}) {
     addItem, getItem, saveClassification, deleteByUid, retryByUid,
     claimNext, finishItem,
     searchCandidates, recent, listRecent, listByCategory, listReview,
-    takeJobs, ingestText,
+    takeJobs, ingestText, deferItem,
     searchChunks, searchEntities, countMatches,
     stats, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped, listUnsupportedSkipped, listPartSet, markPartsJoined, markJoinedPartsAll, countByFileId, scrubErrorTokens,
   };

@@ -184,13 +184,21 @@ export function createMemoryStore() {
     },
 
     async takeJobs(limit = 20) {
+      const t = Math.floor(Date.now() / 1000);
       return rows
-        .filter((r) => r.text_status === 'queued')
+        .filter((r) => r.text_status === 'queued' && !(Number(r.retry_after || 0) > t))
         .slice(0, limit)
         .map((r) => ({
           uid: r.uid, file_id: r.file_id, title: r.title, clean_title: r.clean_title,
           mime_type: r.mime_type, size: r.size, ext: r.ext, kind: r.kind,
         }));
+    },
+
+    async deferItem(uid, seconds) {
+      const row = rows.find((r) => r.uid === uid);
+      if (!row) return 0;
+      row.retry_after = Math.floor(Date.now() / 1000) + Math.max(0, Number(seconds) || 0);
+      return 1;
     },
 
     async ingestText(uid, patch) {

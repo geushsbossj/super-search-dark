@@ -181,6 +181,7 @@ export function createRuntime(envIn) {
       // لازم برّه الـ try كمان: الـ finally بيقراهم.
       const cachePaths = [];
       let okDone = false;
+      let partInfo = null;
       const notePath = (p) => { if (p) cachePaths.push(p); };
       try {
         // ملف كبير على سيرفر محلي: لازم نتأكد إن فيه مساحة قبل ما ننزّله
@@ -195,6 +196,7 @@ export function createRuntime(envIn) {
         // بيتشال منه الامتداد، فكان كل جزء بيتعامل كملف لوحده ويتقال عليه
         // "نوع مش مدعوم للاستخراج" بدل ما يتضم مع باقي المجموعة.
         const part = partOf(job.title) || partOf(job.clean_title);
+        if (part) partInfo = part;
         if (part) {
           const st = setStatus(await store.listPartSet(part.base));
           if (!st || !st.complete) {
@@ -325,7 +327,23 @@ export function createRuntime(envIn) {
           const tries = (triesByUid.get(job.uid) || 0) + 1;
           triesByUid.set(job.uid, tries);
           const keep = tries < 4;
-          log(`  ⏳ ${label} — تيليجرام: الملف مش متاح دلوقتي (محاولة ${tries}) — ${keep ? 'هرجّعه الطابور' : 'هسجّله فشل'}`);
+          // تأجيل: الملف اللي تيليجرام مش بيبعته دلوقتي ما ياخدش اللفة كلها
+          // كل مرة — بيرجع ورا ويسب فرصة لباقي الطابور.
+          const waitMin = 15 * tries;
+          if (keep) {
+            await store.deferItem(job.uid, waitMin * 60);
+            // المجموعة كلها تتأجل: كل جزء بيلف على نفس المجموعة، فلو سيبنا
+            // الأجزاء التانية هتحاول هي كمان وتاخد اللفة كلها على الفاضي.
+            if (partInfo && partInfo.base) {
+              try {
+                const sibs = await store.listPartSet(partInfo.base);
+                for (const sp of sibs) {
+                  if (sp.uid !== job.uid) await store.deferItem(sp.uid, waitMin * 60);
+                }
+              } catch { /* التأجيل مش أساسي */ }
+            }
+          }
+          log(`  ⏳ ${label} — تيليجرام: الملف مش متاح دلوقتي (محاولة ${tries}) — ${keep ? `هرجّعه الطابور بعد ${waitMin} دقيقة` : 'هسجّله فشل'}`);
           await store.ingestText(job.uid, { status: keep ? 'queued' : 'failed', error: reason, extracted_at: now() });
           return;
         }
@@ -342,6 +360,7 @@ export function createRuntime(envIn) {
           const secs = Number((reason.match(/retry after (\d+)/i) || [])[1] || 60);
           const until = Math.floor(Date.now() / 1000) + Math.max(30, secs);
           await store.setSetting('flood_until', String(until));
+          await store.deferItem(job.uid, Math.max(30, secs));
           await store.ingestText(job.uid, { status: 'queued', error: reason, extracted_at: now() });
           return;
         }
