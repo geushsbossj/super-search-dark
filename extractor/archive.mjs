@@ -38,7 +38,9 @@ const MAX_FILES = 200; // أقصى عدد ملفات نستخرجها من أر�
 // واللي بيتقرا فعلاً رقم تاني — وده بيخلّي الأرشيف يبان مقروء وهو مش مقروء
 const MAX_SELECT_FILES = MAX_FILES;
 const MAX_TOTAL_BYTES = 300 * 1024 * 1024;
-const TIMEOUT_MS = 45_000; // سقف الأرشيف الواحد
+// سقف الأرشيف الواحد. كان 45 ثانية، ولما رفعنا عدد الملفات المقروءة من 40
+// لـ 200 بقى أرشيف 3 جيجا بيعدّي الـ 45 ثانية ويتحسب فشل — فبقى 4 دقايق.
+const TIMEOUT_MS = 240_000;
 
 export function isArchive(ext) {
   return ARCHIVE_EXT.includes(String(ext || '').toLowerCase());
