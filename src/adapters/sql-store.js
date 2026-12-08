@@ -505,6 +505,17 @@ export function createSqlStore(db, options = {}) {
     return Number(res?.meta?.changes ?? res?.changes ?? 0);
   }
 
+
+  /** كل أجزاء مجموعة أرشيف واحدة (base مثل "x.zip") */
+  async function listPartSet(base) {
+    const b = String(base || '');
+    if (!b) return [];
+    return all(
+      `SELECT uid, title, size, file_id FROM items WHERE title GLOB ? ORDER BY title`,
+      `${b}.[0-9][0-9][0-9]`,
+    );
+  }
+
   /** إعادة استخراج كل الملفات اللي عندها نص (بعد تغيير شكل النص) */
   async function queueAllDone() {
     const res = await run(
@@ -589,7 +600,7 @@ export function createSqlStore(db, options = {}) {
     searchCandidates, recent, listRecent, listByCategory, listReview,
     takeJobs, ingestText,
     searchChunks, searchEntities, countMatches,
-    stats, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped,
+    stats, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped, listPartSet,
   };
 }
 

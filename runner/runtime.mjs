@@ -18,6 +18,7 @@ import { createSqliteStore, ensureSchema } from '../src/adapters/node/store-sqli
 import { createTelegramMessenger } from '../src/adapters/telegram-api.js';
 import { extractInWorker } from './extract-pool.mjs';
 import { extractText } from '../extractor/extract-text.mjs';
+import { partOf, setStatus, setReason } from '../src/core/partsets.js';
 import { applyExtractedText } from '../src/core/extract.js';
 
 // فوق الحجم ده بنفكّ في worker لوحده (القياس في bench/extract-throughput.mjs)
@@ -142,6 +143,22 @@ export function createRuntime(envIn) {
         if (Number.isFinite(freeB) && freeB < needBytes) {
           log(`  ⏭ ${label} — مفيش مساحة: محتاج ${Math.ceil(needBytes / 1048576)} ميجا وفاضي ${Math.floor(freeB / 1048576)}`);
           await store.ingestText(job.uid, { status: 'skipped', error: 'مفيش مساحة كفاية على الديسك', extracted_at: now() });
+          return;
+        }
+        // جزء أرشيف؟ لازم نتأكد إن المجموعة كاملة قبل أي تنزيل
+        const part = partOf(job.clean_title || job.title);
+        if (part) {
+          const st = setStatus(await store.listPartSet(part.base));
+          if (!st || !st.complete) {
+            const reason = setReason(st);
+            log(`  ⏭ ${label} — ${reason}`);
+            await store.ingestText(job.uid, { status: 'skipped', error: reason, extracted_at: now() });
+            return;
+          }
+          const gb = (st.bytes / 1e9).toFixed(1);
+          const reason = `مجموعة كاملة (${st.parts.length} جزء، ${gb} جيجا) — محتاجة ضم الأجزاء قبل الفتح`;
+          log(`  ⏭ ${label} — ${reason}`);
+          await store.ingestText(job.uid, { status: 'skipped', error: reason, extracted_at: now() });
           return;
         }
         const buffer = await downloadFile(job.file_id);
