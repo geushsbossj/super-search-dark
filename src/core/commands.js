@@ -11,6 +11,22 @@ import { CATEGORY_AR } from './classify.js';
 
 const WEBHOOK_PATH = '/tg';
 
+// ── نطاق الفهرس: قناة واحدة ──
+// الفهرس كله (الملفات، البحث، الكوربس) بيتقفل على قناة واحدة. أول قناة
+// البوت بيتعمل فيها أدمن هي اللي بتاخده، وبتتحفظ في الإعدادات فتفضل هي
+// النطاق بعد كل تشغيل. القنوات التانية بتتسجل في اللوج ومش بتتفهرس.
+export const SCOPE_KEY = 'scope_chat';
+
+export async function getScopeChat(store) {
+  try {
+    const v = await store.getSetting(SCOPE_KEY);
+    const s = String(v || '').trim();
+    return s || null;
+  } catch {
+    return null;
+  }
+}
+
 export { WEBHOOK_PATH };
 
 // أوامر المنيو اللي بتظهر في تيليجرام. الأسماء إنجليزي (تيليجرام بيفرض كده)
@@ -72,6 +88,11 @@ export async function handleUpdate(ctx, update) {
 }
 
 async function handleUpdateInner({ store, messenger, config, origin }, update) {
+  // البوت اتضاف/اتشال من قناة: أول قناة بيتعمل فيها أدمن بتبقى نطاق الفهرس
+  if (update?.my_chat_member) {
+    await handleMyChatMember({ store, config }, update.my_chat_member);
+    return;
+  }
   // قناة: كل بوست جديد بيتفهرس لوحده، من غير أي أمر ومن غير رد
   if (update?.channel_post) {
     await handleChannelPost({ store, config }, update.channel_post);
@@ -222,7 +243,7 @@ async function handleUpdateInner({ store, messenger, config, origin }, update) {
     }
 
     case '/lines': {
-      const t = await store.lineTotal();
+      const t = await store.lineTotal(await getScopeChat(store));
       const fmt = (x) => Number(x || 0).toLocaleString('en-US');
       let msg = `إجمالي السطور: ${fmt(t.lines)}\nمن ${fmt(t.files)} ملف متقاس بالظبط.`;
       if (t.unknown) {
@@ -484,7 +505,7 @@ async function indexFile({ store, messenger }, msg, file) {
 // البحث والرد. قاعدة التسليم: نص عادي لحد 20 نتيجة، وأكتر من كده ملف .txt.
 // kinds: لو الأمر محدد نوع (دومين/يوزر/تليفون/IP/كوكي) بنقصر الكيانات عليه.
 // السطر المطابق مع اللي حواليه — ده اللي بيتشال من نص الملف الكامل
-export function corpusMessages(hits = [], maxLen = 3800) {
+export function corpusMessages(hits = [], maxLen = 3800, total = 0) {
   if (!hits.length) return [];
   const clip = (t, n = 220) => {
     const x = String(t || '').replace(/\s+/g, ' ').trim();
@@ -495,10 +516,12 @@ export function corpusMessages(hits = [], maxLen = 3800) {
     if (h.before) rows.push(`  ${clip(h.before)}`);
     rows.push(`▶ ${clip(h.line, 400)}`);
     if (h.after) rows.push(`  ${clip(h.after)}`);
-    return `📄 ${h.uid} · سطر ${h.lineno}\n${rows.join('\n')}`;
+    return `📄 ${h.title || h.uid} · سطر ${h.lineno}\n${rows.join('\n')}`;
   });
   const out = [];
-  let buf = 'جوّه الملفات — السطر اللي فيه الكلمة:\n';
+  let buf = total
+    ? `جوّه الملفات — ${total} مطابقة · السطر اللي فيه الكلمة:\n`
+    : 'جوّه الملفات — السطر اللي فيه الكلمة:\n';
   for (const b of blocks) {
     if ((buf + b).length > maxLen) { out.push(buf); buf = ''; }
     buf += `${b}\n\n`;
@@ -511,7 +534,7 @@ export function corpusFileText(hits = []) {
   if (!hits.length) return '';
   const rows = hits.map((h) => {
     const around = [h.before ? `  ${h.before}` : null, `▶ ${h.line}`, h.after ? `  ${h.after}` : null].filter(Boolean).join('\n');
-    return `📄 ${h.uid} · سطر ${h.lineno}\n${around}`;
+    return `📄 ${h.title || h.uid} · سطر ${h.lineno}\n${around}`;
   });
   return `\n${'─'.repeat(60)}\nجوّه الملفات (السطر المطابق):\n${rows.join('\n\n')}\n`;
 }
@@ -526,7 +549,11 @@ export async function searchAndReply({ store, messenger, chatId }, query, kinds 
   }
   const quiet = Array.isArray(kinds) && kinds.includes('password');
   await messenger.sendText(chatId, quiet ? T.searchingQuiet() : T.searching(q));
-  const full = await smartSearch(store, query, { limit: FULL, kinds });
+  const t0 = Date.now();
+  // نطاق البحث = نطاق الفهرس. لو فيه قناة متثبتة، مفيش حاجة من براها بتظهر.
+  const scope = await getScopeChat(store);
+  const scopeFilters = scope ? { chat_id: scope } : {};
+  const full = await smartSearch(store, query, { limit: FULL, kinds, filters: scopeFilters });
   // ── كوربس النص الكامل ──
   // البحث هنا بيدور جوّه كل سطر من كل ملف، مش في أول صفحة منه بس، وكل
   // نتيجة بترجع السطر اللي فيه الكلمة والسطر اللي قبله واللي بعده.
@@ -542,10 +569,14 @@ export async function searchAndReply({ store, messenger, chatId }, query, kinds 
   let exact = shown;
   try {
     if (typeof store.countMatches === 'function' && full.tokens && full.tokens.length) {
-      exact = Math.max(shown, await store.countMatches({ tokens: full.tokens, kinds }));
+      exact = Math.max(shown, await store.countMatches({ tokens: full.tokens, kinds, chat_id: scope }));
     }
   } catch { /* العدّ مش أساسي، بنكمل باللي معانا */ }
   const total = Math.max(shown, exact);
+  // قياس حقيقي لزمن البحث: بيتسجل في لوج التشغيل (من غير نص الكويري)
+  try {
+    messenger.log?.(`بحث · ${Date.now() - t0} مللي · ${total} مطابقة · ${lineHits.length} سطر من الملفات`);
+  } catch { /* القياس مش قاتل */ }
 
   if (!total) {
     await messenger.sendText(chatId, T.findNone(query));
@@ -555,13 +586,18 @@ export async function searchAndReply({ store, messenger, chatId }, query, kinds 
   // كل المطابقات: نفس الشكل في الرسايل وفي الملف
   const isEntity = Array.isArray(kinds) && kinds.length > 0;
   const all = { ...full, items: isEntity ? flattenGroups(full.groups) : [...(full.items || []), ...flattenGroups(full.groups)] };
-  for (const msg of toMessages(all, total)) await messenger.sendText(chatId, msg);
-  for (const msg of corpusMessages(lineHits)) await messenger.sendText(chatId, msg);
+  // لما فيه سطور مطابقة جوه الملفات، دي الرد نفسه: اسم الملف + السطر.
+  // قايمة الأسماء اللي فوقها كانت بتزوّد ضجيج من غير فايدة (وموجودة في ملف النتايج).
+  if (lineHits.length) {
+    for (const msg of corpusMessages(lineHits, 3800, total)) await messenger.sendText(chatId, msg);
+  } else {
+    for (const msg of toMessages(all, total)) await messenger.sendText(chatId, msg);
+  }
 
   let fileOk = false;
   if (typeof messenger.sendDocument === 'function') {
     const sent = await messenger.sendDocument(chatId, {
-      buffer: new TextEncoder().encode(`${toFileText(all, total)}${corpusFileText(lineHits)}`),
+      buffer: new TextEncoder().encode(`${corpusFileText(lineHits)}${toFileText(all, total)}`),
       filename: `results-${query.replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 30)}.txt`,
       caption: shown < total ? `${total} مطابقة لـ "${query}" — الملف فيه أول ${shown}` : `${total} مطابقة لـ "${query}" — كلها في الملف`,
     });
@@ -605,10 +641,44 @@ export function isAllowedChannel(config, chatId) {
   return list.includes(String(chatId));
 }
 
+// ── تثبيت النطاق ──
+// البوت لما بيتعمل أدمن في قناة، تيليجرام بيبعت my_chat_member. أول قناة
+// بتحصل على النطاق لو لسه فاضي؛ أي قناة تانية بتتسجل ومش بتتفهرس.
+async function handleMyChatMember({ store }, m) {
+  const chat = m?.chat;
+  if (!chat || chat.type !== 'channel') return;
+  const status = String(m?.new_chat_member?.status || '');
+  if (status !== 'administrator' && status !== 'creator') return;
+  const current = await getScopeChat(store);
+  if (current) {
+    if (String(current) !== String(chat.id)) await store.log('info', 'scope_ignored', String(chat.id));
+    return;
+  }
+  await store.setSetting(SCOPE_KEY, String(chat.id));
+  await store.log('info', 'scope_bound', String(chat.id));
+}
+
+// القناة دي داخل النطاق؟ لو النطاق لسه ما اتثبتش، أول قناة مش من القوايم
+// القديمة بتاخده (عشان لو تحديث الأدمن اتأخر أو ضاع، البوت ما يقفش).
+const SCOPE_TITLE = 'ميكو';
+
+async function channelInScope(store, config, chat) {
+  const chatId = chat?.id;
+  const scope = await getScopeChat(store);
+  if (scope) return String(scope) === String(chatId);
+  // ما بناخدش أي قناة وخلاص: لازم تكون القناة المطلوبة بالاسم، عشان
+  // البوست الجاي من قناة تانية ما يخطفش النطاق.
+  const title = String(chat?.title || '').trim();
+  if (!title.includes(SCOPE_TITLE)) return false;
+  await store.setSetting(SCOPE_KEY, String(chatId));
+  await store.log('info', 'scope_bound', String(chatId));
+  return true;
+}
+
 async function handleChannelPost({ store, config }, post) {
   const chatId = post?.chat?.id;
   if (!chatId) return;
-  if (!isAllowedChannel(config, chatId)) {
+  if (!(await channelInScope(store, config, post?.chat))) {
     await store.log('warn', 'blocked_channel', String(chatId));
     return;
   }

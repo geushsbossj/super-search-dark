@@ -111,6 +111,8 @@ export function createRuntime(envIn) {
   // بنسجّل كل رد بيتبعت، عشان اللوج يثبت مين اتكلم وإمتى
   const messenger = {
     ...rawMessenger,
+    // اللوج متاح للمنطق اللي جوه core من غير ما يعرف حاجة عن الكونسول
+    log: (...a) => log(...a),
     async sendText(chatId, text) {
       const r = await rawMessenger.sendText(chatId, text);
       log(`رد → ${shortChat(chatId)} (${String(text || '').length} حرف)`);
@@ -173,7 +175,9 @@ export function createRuntime(envIn) {
       log(`استخراج: واقف لحد ${new Date(floodUntil * 1000).toISOString()} (تيليجرام طلب استنى)`);
       return 0;
     }
-    const jobs = await store.takeJobs(limit);
+    // نطاق الفهرس: ملفات القناة المتثبتة بس (لو فيه نطاق)
+    const scope = String((await store.getSetting('scope_chat')) || '').trim();
+    const jobs = await store.takeJobs(limit, scope || null);
     if (!jobs.length) return 0;
     const workers = Math.max(1, Math.min(concurrency, jobs.length));
     log(`استخراج: ${jobs.length} ملف · ${workers} في نفس الوقت`);
@@ -356,7 +360,9 @@ export function createRuntime(envIn) {
         const corp = corpusRef.value;
         if (corp && applied.status === 'done' && text) {
           try {
-            const saved = await corp.add(job.uid, text);
+            const saved = await corp.add(job.uid, text, {
+            title: job.clean_title || job.title, ext: job.ext, lines: applied.lines,
+          });
             if (saved.added) await store.markCorpus(job.uid);
           } catch (err) {
             log(`  ⚠️ الكوربس: ${errorTag(err)}`);

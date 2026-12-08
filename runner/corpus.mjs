@@ -32,6 +32,14 @@ export function openSegment(path) {
     lineno INTEGER NOT NULL,
     text TEXT NOT NULL
   );`);
+  // ملفات القطعة: عشان كل سطر يطلع معاه اسم ملفه من غير ما نسأل الداتابيز
+  db.exec(`CREATE TABLE IF NOT EXISTS files(
+    uid TEXT PRIMARY KEY,
+    title TEXT NOT NULL DEFAULT '',
+    ext TEXT NOT NULL DEFAULT '',
+    lines INTEGER NOT NULL DEFAULT 0,
+    added_at INTEGER NOT NULL DEFAULT 0
+  );`);
   db.exec('CREATE INDEX IF NOT EXISTS idx_lines_uid ON lines(uid, lineno);');
   db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS lines_fts USING fts5(
     text, content='lines', content_rowid='id', tokenize='unicode61 remove_diacritics 2'
@@ -116,13 +124,14 @@ export function createCorpus({
   }
 
   // ── إضافة نص ملف كامل ──
-  async function add(uid, text) {
+  async function add(uid, text, meta = {}) {
     const body = String(text || '');
     if (!body.trim()) return { added: false, lines: 0 };
     if (!current) await startBuild();
     // بنمشي على النص سطر سطر من غير ما نعمل مصفوفة بكل السطور: ملف واحد
     // ممكن يطلع 5 مليون سطر، والمصفوفة دي لوحدها بتاكل الرام كلها
     const ins = current.db.prepare('INSERT INTO lines(uid, lineno, text) VALUES (?, ?, ?)');
+    const insFile = current.db.prepare('INSERT OR REPLACE INTO files(uid, title, ext, lines, added_at) VALUES (?, ?, ?, ?, ?)');
     current.db.exec('BEGIN');
     let n = 0;
     let lineno = 0;
@@ -140,6 +149,13 @@ export function createCorpus({
       if (j >= total) break;
       i = j + 1;
     }
+    insFile.run(
+      String(uid),
+      String(meta.title || meta.clean_title || ''),
+      String(meta.ext || ''),
+      Number(meta.lines || lineno) || lineno,
+      Math.floor(Date.now() / 1000),
+    );
     current.db.exec('COMMIT');
     current.items += 1;
     current.bytes = statSync(current.path).size;
@@ -189,8 +205,11 @@ export function createCorpus({
       let rows = [];
       try {
         rows = seg.db
-          .prepare(`SELECT l.uid, l.lineno, l.text FROM lines_fts f JOIN lines l ON l.id = f.rowid
-                    WHERE lines_fts MATCH ? ORDER BY rank LIMIT ?`)
+          .prepare(`SELECT l.uid, l.lineno, l.text, COALESCE(fi.title, '') AS title, COALESCE(fi.ext, '') AS ext
+                      FROM lines_fts
+                      JOIN lines l ON l.id = lines_fts.rowid
+                 LEFT JOIN files fi ON fi.uid = l.uid
+                     WHERE lines_fts MATCH ? ORDER BY rank LIMIT ?`)
           .all(expr, perSegment);
       } catch { continue; }
       if (!rows.length) continue;
@@ -202,6 +221,8 @@ export function createCorpus({
         const after = around.find((x) => x.lineno === r.lineno + 1);
         hits.push({
           uid: r.uid,
+          title: r.title || '',
+          ext: r.ext || '',
           lineno: r.lineno,
           line: r.text,
           before: before ? before.text : null,

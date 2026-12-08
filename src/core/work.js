@@ -58,6 +58,22 @@ export async function workUnit(item, ctx) {
 
   await ctx.store.saveClassification(item.id, { ...c, classified_at: ctx.now });
 
+  // نطاق الفهرس: القناة المتثبتة بس. أي ملف من قناة تانية بيتصنّف وبيتسجل
+  // إنه خارج النطاق، وما بيتحطش في طابور الاستخراج (ما بيتحمّلش أصلاً).
+  const scope = String((await ctx.store.getSetting('scope_chat')) || '').trim();
+  if (scope && String(item.chat_id) !== scope) {
+    await ctx.store.ingestText(item.uid, {
+      status: 'skipped',
+      error: 'خارج نطاق الفهرس — القناة دي مش متثبتة',
+      text_excerpt: '',
+      text_chars: 0,
+    });
+    return {
+      done: true,
+      result: { category: c.category, text: 'skipped', text_reason: 'out_of_scope' },
+    };
+  }
+
   // بعد التصنيف: هل الملف ده محتاج نص من جواه؟
   // لو أيوه بنحطه في طابور الـ extractor، ولو لأ بنسجل السبب.
   const plan = planExtraction({ ...item, ...c }, ctx.config?.maxDownloadBytes);

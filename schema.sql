@@ -64,6 +64,8 @@ CREATE INDEX IF NOT EXISTS idx_items_queue ON items(status, id);
 CREATE INDEX IF NOT EXISTS idx_items_added ON items(added_at DESC);
 CREATE INDEX IF NOT EXISTS idx_items_category ON items(category, added_at DESC);
 CREATE INDEX IF NOT EXISTS idx_items_review ON items(needs_review) WHERE needs_review = 1;
+-- نطاق الفهرس (قناة واحدة): كل بحث وعدّ بيتقفل على القناة دي
+CREATE INDEX IF NOT EXISTS idx_items_chat ON items(chat_id, added_at DESC);
 CREATE INDEX IF NOT EXISTS idx_items_text ON items(text_status, id);
 
 -- ── بحث النص الكامل (FTS5) ─────────────────────────────────────

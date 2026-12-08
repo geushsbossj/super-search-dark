@@ -58,6 +58,8 @@ export function ensureSchema(db, schemaSql) {
     'ALTER TABLE items ADD COLUMN extract_tries INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE items ADD COLUMN retry_after INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE items ADD COLUMN corpus_at INTEGER NOT NULL DEFAULT 0',
+    // نطاق الفهرس: قناة واحدة. الفهرس ده اللي بيخلي فلترة البحث بالقناة سريعة
+    'CREATE INDEX IF NOT EXISTS idx_items_chat ON items(chat_id, added_at DESC)',
   ]) {
     try { db.exec(sql); } catch { /* العمود موجود خلاص */ }
   }

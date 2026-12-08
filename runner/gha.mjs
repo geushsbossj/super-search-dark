@@ -272,16 +272,25 @@ async function main() {
   } catch { /* الحفظ اللي تحت هيغطي */ }
 
   // ── كوربس النص الكامل: القطع المحفوظة بترجع، والجديد بيتضاف عليها ──
-  const relStore = githubReleaseStore({ repo, token, tag: 'corpus', log: (m) => console.log(m) });
+  // النطاق = القناة المتثبتة. لكل نطاق تاج قطع خاص بيه ومفتاح مانيفست خاص
+  // بيه، فالقطع القديمة بتاعت القناة التانية ما بتتحملش ولا بتتفتح ولا بتتدوّر:
+  // التشغيل بيقوم في ثواني والبحث بيفضل على قد نطاقه.
+  const scope = String((await store.getSetting('scope_chat')) || '').trim();
+  const scopeSlug = scope ? `-${scope.replace(/[^0-9]/g, '')}` : '';
+  const corpusTag = scope ? `corpus${scopeSlug}` : 'corpus';
+  const manifestKey = scope ? `corpus_manifest${scopeSlug}` : 'corpus_manifest';
+  if (scope) log(`النطاق: قناة واحدة (…${scope.slice(-4)}) · كوربس ${corpusTag}`);
+  else log('⚠️ مفيش نطاق متثبت لسه — الفهرس مفتوح على كل القنوات المسموحة');
+  const relStore = githubReleaseStore({ repo, token, tag: corpusTag, log: (m) => console.log(m) });
   let manifest = [];
-  try { manifest = JSON.parse((await store.getSetting('corpus_manifest')) || '[]'); } catch { manifest = []; }
+  try { manifest = JSON.parse((await store.getSetting(manifestKey)) || '[]'); } catch { manifest = []; }
   const corpus = createCorpus({
     dir: process.env.CORPUS_DIR || '/tmp/reven-corpus',
     segMaxBytes: Number(process.env.CORPUS_SEG_MAX || 0) || undefined,
     upload: relStore.upload,
     download: relStore.download,
     manifest,
-    onManifest: async (m) => { try { await store.setSetting('corpus_manifest', JSON.stringify(m)); } catch { /* الحفظ الجاي هياخده */ } },
+    onManifest: async (m) => { try { await store.setSetting(manifestKey, JSON.stringify(m)); } catch { /* الحفظ الجاي هياخده */ } },
     log: (m) => console.log(m),
   });
   const corpusLoaded = await corpus.load();
@@ -294,10 +303,12 @@ async function main() {
   // أصلاً، فبندخّلها الكوربس من غير تنزيل. ده بيوفّر جيجابايتات من إعادة القراية.
   async function seedSmall(limit = 400) {
     try {
-      const rows = await store.smallCorpusItems(limit);
+      const rows = await store.smallCorpusItems(limit, scope || null);
       let n = 0;
       for (const r of rows) {
-        const saved = await corpus.add(r.uid, r.text_excerpt);
+        const saved = await corpus.add(r.uid, r.text_excerpt, {
+          title: r.clean_title || r.title, ext: r.ext, lines: r.lines,
+        });
         if (saved.added) { await store.markCorpus(r.uid); n += 1; }
       }
       if (n) log(`📥 ${n} ملف صغير دخل الكوربس من غير تنزيل`);
@@ -309,7 +320,7 @@ async function main() {
   }
   // اللي كان اترجع للطابور وهو نصه كامل أصلاً: مش محتاج تنزيل، بنرجّعه خلص
   try {
-    const freed = await store.unqueueSmallForCorpus();
+    const freed = await store.unqueueSmallForCorpus(scope || null);
     if (freed) log(`⏭️ ${freed} ملف كان هيتنزّل تاني وهو نصه كامل عندنا — رجع خلص`);
   } catch { /* مش قاتل */ }
   await seedSmall(600);
@@ -317,7 +328,7 @@ async function main() {
   // الملفات اللي اتستخرجت والنص الكامل بتاعها مش محفوظ: بترجع للطابور شوية
   // بشوية كل تشغيل، لحد ما الكوربس يبقى فيه نص كل حاجة.
   try {
-    const need = await store.needCorpus(40);
+    const need = await store.needCorpus(40, scope || null);
     if (need.length) {
       const n = await store.requeueCorpus(need.map((r) => r.uid));
       log(`♻️ ${n} ملف نصه الكامل مش محفوظ — رجع للطابور عشان يتقرا تاني`);
@@ -383,7 +394,9 @@ async function main() {
   // قبل كده كان التصنيف كل دقيقة والاستخراج كل 90 ثانية، ولو حصل خطأ
   // كان بيتاكل في صمت والبوت يفضل ساكت والملفات "مستني دورها".
   const extractLimit = Number(env.EXTRACT_LIMIT || 50);
-  const extractConcurrency = Number(env.EXTRACT_CONCURRENCY || 8);
+  // 6 ملفات في نفس الوقت على الأقل: الكتب صغيرة (PDF/EPUB/ DOCX) وكل ملف
+  // بياخد ثواني، والتزامن المنخفض كان بيخلي الطابور يمشي بملفين في المرة.
+  const extractConcurrency = Math.max(6, Number(env.EXTRACT_CONCURRENCY || 8));
   const cycleEvery = Number(env.WORK_CYCLE_SECONDS || 30) * 1000;
   let cycling = false;
 
@@ -430,7 +443,7 @@ async function main() {
   const progressTick = async () => {
     if (String(process.env.PROGRESS_PINGS || 'off').toLowerCase() !== 'on') {
       try {
-        const total = await store.lineTotal();
+        const total = await store.lineTotal(scope || null);
         await store.setSetting('progress_lines', String(total.lines));
         await store.setSetting('progress_at', String(Math.floor(Date.now() / 1000)));
       } catch { /* الأرقام مش قاتلة */ }
@@ -446,7 +459,7 @@ async function main() {
       const queued = Number(st?.text?.queued || 0);
       const every = queued > 50 ? 2 * 3600 : 12 * 3600;
       if (nowS - lastAt < every) return;
-      const total = await store.lineTotal();
+      const total = await store.lineTotal(scope || null);
       if (!(Number(total.lines) > lastLines)) return;
       await messenger.sendText(owner, `📊 ${total.lines} سطر من ${total.files} ملف · ${queued} في الطابور`);
       await store.setSetting('progress_at', String(nowS));
@@ -466,7 +479,7 @@ async function main() {
     if (nowS - lastCorpusQueue < 900) return;
     lastCorpusQueue = nowS;
     try {
-      const need = await store.needCorpus(60);
+      const need = await store.needCorpus(60, scope || null);
       const missing = [];
       for (const r of need) {
         // لو النص موجود في الكوربس فعلاً، العلامة بس اللي ضاعت — بنكتبها
@@ -507,6 +520,13 @@ async function main() {
     try {
       const st = await store.stats();
       log(`نبضة: ${st.total} ملف · مستني ${st.pending} · شغال ${st.working} · نص في الطابور ${st.text.queued}`);
+      // أرقام النطاق بس (مفيش أسماء ملفات: اللوج بيقراه أي حد)
+      if (scope) {
+        const t = await store.lineTotal(scope);
+        const ex = await store.extBreakdown(scope, 8);
+        const kinds = ex.map((r) => `${r.ext} ${r.n}`).join(' · ');
+        log(`نطاق: ${t.files} ملف بنص · ${t.lines} سطر${kinds ? ` · ${kinds}` : ''}`);
+      }
     } catch (err) {
       log(`النبضة فشلت: ${err.message}`);
     }

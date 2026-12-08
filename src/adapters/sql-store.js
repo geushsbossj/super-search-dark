@@ -208,6 +208,8 @@ export function createSqlStore(db, options = {}) {
   function filterClauses(filters) {
     const where = [];
     const binds = [];
+    // نطاق الفهرس: قناة واحدة بس. أي بحث أو عدّ بيتقفل على القناة دي.
+    if (filters.chat_id) { where.push('i.chat_id = ?'); binds.push(Number(filters.chat_id)); }
     if (filters.category) { where.push('i.category = ?'); binds.push(filters.category); }
     if (filters.ext) { where.push('i.ext = ?'); binds.push(filters.ext); }
     if (filters.kind) { where.push('i.kind = ?'); binds.push(filters.kind); }
@@ -287,15 +289,18 @@ export function createSqlStore(db, options = {}) {
   }
 
   // ── طابور الاستخراج ──
-  async function takeJobs(limit = 20) {
+  async function takeJobs(limit = 20, chatId = null) {
+    // نطاق الفهرس: ملفات القناة المتثبتة بس. ملفات أي قناة تانية ما بتدخلش
+    // طابور الاستخراج أصلاً، فما بتتحمّلش وما بتتحفظش في الكوربس.
+    const scope = chatId ? ' AND chat_id = ?' : '';
     return all(
-      `SELECT uid, file_id, title, clean_title, mime_type, size, ext, kind, tags, attempts
-         FROM items WHERE text_status = 'queued' AND COALESCE(retry_after, 0) <= ?
+      `SELECT uid, chat_id, file_id, title, clean_title, mime_type, size, ext, kind, tags, attempts
+         FROM items WHERE text_status = 'queued' AND COALESCE(retry_after, 0) <= ?${scope}
         ORDER BY (CASE WHEN COALESCE(lines, 0) > 0 AND COALESCE(corpus_at, 0) = 0 THEN 0 ELSE 1 END),
                  (CASE WHEN COALESCE(lines, 0) > 0 AND COALESCE(corpus_at, 0) = 0 THEN COALESCE(lines, 0) ELSE 0 END) DESC,
                  id ASC
         LIMIT ?`,
-      now(), limit,
+      now(), ...(chatId ? [Number(chatId)] : []), limit,
     );
   }
 
@@ -377,9 +382,11 @@ export function createSqlStore(db, options = {}) {
   }
 
   // ── البحث جوه المحتوى والكيانات ──
-  async function searchChunks({ tokens = [], mode = 'all', limit = 30 }) {
+  async function searchChunks({ tokens = [], mode = 'all', limit = 30, chat_id = null }) {
     if (!tokens.length) return [];
     const expr = tokens.map((t) => `${t}*`).join(mode === 'any' ? ' OR ' : ' AND ');
+    const scope = chat_id ? ' AND i.chat_id = ?' : '';
+    const scopeBind = chat_id ? [Number(chat_id)] : [];
     try {
       return await all(
         `SELECT c.char_start, c.text AS chunk_text, i.uid, i.clean_title, i.title,
@@ -387,9 +394,10 @@ export function createSqlStore(db, options = {}) {
            FROM chunks_fts
            JOIN chunks c ON c.id = chunks_fts.rowid
            JOIN items i ON i.id = c.item_id
-          WHERE chunks_fts MATCH ?
+          WHERE chunks_fts MATCH ?${scope}
           ORDER BY chunks_fts.rank LIMIT ?`,
         expr,
+        ...scopeBind,
         limit,
       );
     } catch (err) {
@@ -400,8 +408,9 @@ export function createSqlStore(db, options = {}) {
         `SELECT c.char_start, c.text AS chunk_text, i.uid, i.clean_title, i.title,
                 i.category, i.ext, i.size, i.added_at, i.status, i.text_status
            FROM chunks c JOIN items i ON i.id = c.item_id
-          WHERE ${clauses.join(mode === 'any' ? ' OR ' : ' AND ')} LIMIT ?`,
+          WHERE ${clauses.join(mode === 'any' ? ' OR ' : ' AND ')}${scope} LIMIT ?`,
         ...binds,
+        ...scopeBind,
         limit,
       );
     }
@@ -411,7 +420,7 @@ export function createSqlStore(db, options = {}) {
   // مهم: LIKE 'x%' مش بيستخدم الفهرس إلا لو case_sensitive_like متظبط،
   // فبنستخدم مدى (>= x AND <= x+\uffff) وهو بيمشي على idx_entities_norm
   // مباشرة. ده الفرق بين 1.5 ثانية و20 مللي على 575 ألف كيان.
-  async function searchEntities({ tokens = [], phrase = '', kinds = null, mode = 'all', limit = 30 }) {
+  async function searchEntities({ tokens = [], phrase = '', kinds = null, mode = 'all', limit = 30, chat_id = null }) {
     if (!tokens.length && !phrase) return [];
     // سقف 8 كلمات: تحمّل الغلطات بيولّد عشرات البدائل، وكل بديل استعلام.
     const t = tokens.slice(0, 8);
@@ -440,6 +449,10 @@ export function createSqlStore(db, options = {}) {
       where = `(${where}) AND e.kind IN (${kinds.map(() => '?').join(',')})`;
       binds.push(...kinds);
     }
+    if (chat_id) {
+      where = `(${where}) AND i.chat_id = ?`;
+      binds.push(Number(chat_id));
+    }
     return all(
       `SELECT e.kind, e.value, e.norm, e.char_start, e.context,
               i.uid, i.clean_title, i.title, i.category, i.size, i.added_at
@@ -453,14 +466,16 @@ export function createSqlStore(db, options = {}) {
 
   // العدد الحقيقي للملفات المطابقة، من غير سقف مرشحين.
   // الفهرسة بترجع أول N بس، والرقم ده بيقول للمستخدم النتيجة كاملة كام.
-  async function countMatches({ tokens = [], kinds = null }) {
+  async function countMatches({ tokens = [], kinds = null, chat_id = null }) {
     if (!tokens.length) return 0;
     const expr = tokens.map((t) => `${String(t).slice(0, 20)}*`).join(' AND ');
+    const scopeSql = chat_id ? ' AND i.chat_id = ?' : '';
     const parts = [
-      `SELECT i.id AS id FROM items_fts JOIN items i ON i.id = items_fts.rowid WHERE items_fts MATCH ?`,
-      `SELECT c.item_id AS id FROM chunks_fts JOIN chunks c ON c.id = chunks_fts.rowid WHERE chunks_fts MATCH ?`,
+      `SELECT i.id AS id FROM items_fts JOIN items i ON i.id = items_fts.rowid WHERE items_fts MATCH ?${scopeSql}`,
+      `SELECT c.item_id AS id FROM chunks_fts JOIN chunks c ON c.id = chunks_fts.rowid JOIN items i ON i.id = c.item_id WHERE chunks_fts MATCH ?${scopeSql}`,
     ];
-    const binds = [expr, expr];
+    const scopeBind = chat_id ? [Number(chat_id)] : [];
+    const binds = [expr, ...scopeBind, expr, ...scopeBind];
     if (Array.isArray(kinds) && kinds.length) {
       const clauses = [];
       for (const tok of tokens.slice(0, 8)) {
@@ -469,8 +484,8 @@ export function createSqlStore(db, options = {}) {
         binds.push(x, x, `${x}\uffff`);
       }
       const kindBinds = kinds;
-      parts.push(`SELECT e.item_id AS id FROM entities e WHERE ${clauses.join(' AND ')} AND e.kind IN (${kindBinds.map(() => '?').join(',')})`);
-      binds.push(...kindBinds);
+      parts.push(`SELECT e.item_id AS id FROM entities e JOIN items i ON i.id = e.item_id WHERE ${clauses.join(' AND ')} AND e.kind IN (${kindBinds.map(() => '?').join(',')})${scopeSql}`);
+      binds.push(...kindBinds, ...scopeBind);
     }
     const row = await first(
       `SELECT COUNT(*) AS n FROM (${parts.map((x) => `${x}`).join(' UNION ')})`,
@@ -503,7 +518,18 @@ export function createSqlStore(db, options = {}) {
   }
 
   /** الإجمالي الجاري لسطور القناة (بيتحدّث مع كل استخراج) */
-  async function lineTotal() {
+  async function lineTotal(chatId = null) {
+    if (chatId) {
+      // نطاق قناة: العدّ بيتحسب من صفوف القناة نفسها، مش من الإجمالي المحفوظ
+      const r = await first(
+        `SELECT COALESCE(SUM(lines), 0) AS lines,
+                COUNT(*) FILTER (WHERE lines > 0) AS files,
+                COUNT(*) FILTER (WHERE lines = 0 AND text_status = 'done') AS unknown
+           FROM items WHERE chat_id = ?`,
+        Number(chatId),
+      );
+      return { lines: Number(r?.lines || 0), files: Number(r?.files || 0), unknown: Number(r?.unknown || 0) };
+    }
     const row = await first("SELECT value FROM settings WHERE key = 'total_lines'");
     const files = await first('SELECT COUNT(*) AS n FROM items WHERE lines > 0');
     const unknown = await first("SELECT COUNT(*) AS n FROM items WHERE lines = 0 AND text_status = 'done'");
@@ -676,6 +702,17 @@ export function createSqlStore(db, options = {}) {
     return { total, before, delta: total - before, files: Number(row?.f || 0) };
   }
 
+  // توزيع الملفات على الامتدادات جوه نطاق واحد (أرقام بس: اللوج عام)
+  async function extBreakdown(chatId = null, limit = 12) {
+    const scope = chatId ? 'WHERE chat_id = ?' : '';
+    return all(
+      `SELECT COALESCE(NULLIF(ext, ''), '?') AS ext, COUNT(*) AS n
+         FROM items ${scope} GROUP BY 1 ORDER BY n DESC LIMIT ?`,
+      ...(chatId ? [Number(chatId)] : []),
+      limit,
+    );
+  }
+
   async function stats() {
     const byStatus = await all(
       'SELECT status, COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM items GROUP BY status',
@@ -720,45 +757,53 @@ export function createSqlStore(db, options = {}) {
     await run('UPDATE items SET corpus_at = ?, updated_at = ? WHERE uid = ?', now(), now(), String(uid));
     return true;
   }
-  async function needCorpus(limit = 20) {
+  async function needCorpus(limit = 20, chatId = null) {
     // بس الملفات اللي نصها اتقصّ فعلاً (أكبر من سقف المقتطف). الأصغر من كده
     // نصه الكامل موجود في الداتابيز أصلاً، فمش محتاج ننزّله تاني.
+    const scope = chatId ? ' AND chat_id = ?' : '';
     return all(
       `SELECT uid FROM items
         WHERE text_status = 'done' AND COALESCE(lines, 0) > 0 AND COALESCE(corpus_at, 0) = 0
-          AND COALESCE(text_chars, 0) > 20000
+          AND COALESCE(text_chars, 0) > 20000${scope}
         ORDER BY COALESCE(lines, 0) DESC LIMIT ?`,
+      ...(chatId ? [Number(chatId)] : []),
       limit,
     );
   }
   // دفعة كانت اترجعت للطابور عشان نصها الكامل يتحفظ، بس نصها أصلاً كامل في
   // الداتابيز (أصغر من سقف المقتطف). بنرجّعها "خلصت" من غير تنزيل.
-  async function unqueueSmallForCorpus() {
+  async function unqueueSmallForCorpus(chatId = null) {
+    const scope = chatId ? ' AND chat_id = ?' : '';
+    const scopeBind = chatId ? [Number(chatId)] : [];
     const row = await first(
       `SELECT COUNT(*) AS n FROM items
         WHERE text_status = 'queued' AND COALESCE(corpus_at, 0) = 0
-          AND COALESCE(text_chars, 0) > 0 AND COALESCE(text_chars, 0) <= 20000`,
+          AND COALESCE(text_chars, 0) > 0 AND COALESCE(text_chars, 0) <= 20000${scope}`,
+      ...scopeBind,
     );
     const n = Number(row?.n || 0);
     if (!n) return 0;
     await run(
       `UPDATE items SET text_status = 'done', updated_at = ?
         WHERE text_status = 'queued' AND COALESCE(corpus_at, 0) = 0
-          AND COALESCE(text_chars, 0) > 0 AND COALESCE(text_chars, 0) <= 20000`,
+          AND COALESCE(text_chars, 0) > 0 AND COALESCE(text_chars, 0) <= 20000${scope}`,
       now(),
+      ...scopeBind,
     );
     return n;
   }
 
   // الملفات الصغيرة: نصها الكامل موجود في text_excerpt، فبتتحط في الكوربس
   // من غير ما ننزّل الملف تاني.
-  async function smallCorpusItems(limit = 200) {
+  async function smallCorpusItems(limit = 200, chatId = null) {
+    const scope = chatId ? ' AND chat_id = ?' : '';
     return all(
-      `SELECT uid, text_excerpt, text_chars FROM items
+      `SELECT uid, clean_title, title, ext, lines, text_excerpt, text_chars FROM items
         WHERE text_status = 'done' AND COALESCE(corpus_at, 0) = 0
           AND COALESCE(text_chars, 0) > 0 AND COALESCE(text_chars, 0) <= 20000
-          AND length(COALESCE(text_excerpt, '')) > 0
+          AND length(COALESCE(text_excerpt, '')) > 0${scope}
         ORDER BY text_chars DESC LIMIT ?`,
+      ...(chatId ? [Number(chatId)] : []),
       limit,
     );
   }
@@ -785,7 +830,7 @@ export function createSqlStore(db, options = {}) {
     searchCandidates, recent, listRecent, listByCategory, listReview,
     takeJobs, ingestText, deferItem,
     searchChunks, searchEntities, countMatches, markCorpus, needCorpus, requeueCorpus, smallCorpusItems, unqueueSmallForCorpus,
-    stats, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped, listUnsupportedSkipped, listPartSet, markPartsJoined, markJoinedPartsAll, countByFileId, scrubErrorTokens,
+    stats, extBreakdown, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped, listUnsupportedSkipped, listPartSet, markPartsJoined, markJoinedPartsAll, countByFileId, scrubErrorTokens,
   };
 }
 

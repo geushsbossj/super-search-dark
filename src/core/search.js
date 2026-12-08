@@ -351,7 +351,10 @@ function build(scored, entityRows, chunkRows, tokens, filters) {
  */
 export async function smartSearch(store, rawQuery, opts = {}) {
   const limit = opts.limit || 10;
-  const { text, filters } = parseQuery(rawQuery);
+  const { text, filters: parsedFilters } = parseQuery(rawQuery);
+  // نطاق البحث (قناة واحدة) جاي من برّه، وفلاتر المستخدم فوقه
+  const filters = { ...(opts.filters || {}), ...parsedFilters };
+  const chatScope = filters.chat_id || null;
   const tokens = searchTokens(text);
   // العبارة كاملة: عشان "ahmed@example.com" تتطابق مع كيان مخزّن كامل
   const phrase = normalizeForSearch(text).slice(0, 40);
@@ -376,8 +379,8 @@ export async function smartSearch(store, rawQuery, opts = {}) {
   let ents = [];
   let chunks = [];
   if (tokens.length) {
-    ents = await store.searchEntities({ tokens, phrase, kinds, mode: 'all', limit: candLimit });
-    chunks = await store.searchChunks({ tokens, mode: 'all', limit: candLimit });
+    ents = await store.searchEntities({ tokens, phrase, kinds, mode: 'all', limit: candLimit, chat_id: chatScope });
+    chunks = await store.searchChunks({ tokens, mode: 'all', limit: candLimit, chat_id: chatScope });
   }
   if (scored0.length >= 3 || ents.length || chunks.length) {
     return finish(scored0, ents, chunks);
@@ -388,8 +391,8 @@ export async function smartSearch(store, rawQuery, opts = {}) {
     const variants = expandVariants(tokens);
     const [more, ents2, chunks2] = await Promise.all([
       store.searchCandidates({ tokens: variants, mode: 'any', filters, limit: 60 }),
-      store.searchEntities({ tokens: variants, phrase, kinds, mode: 'any', limit: 40 }),
-      store.searchChunks({ tokens: variants, mode: 'any', limit: 30 }),
+      store.searchEntities({ tokens: variants, phrase, kinds, mode: 'any', limit: 40, chat_id: chatScope }),
+      store.searchChunks({ tokens: variants, mode: 'any', limit: 30, chat_id: chatScope }),
     ]);
     const scored = mergeScored(scored0, rank(more, tokens));
     if (scored.length || ents2.length || chunks2.length) {
@@ -402,8 +405,8 @@ export async function smartSearch(store, rawQuery, opts = {}) {
     const prefixes = tokens.filter((t) => t.length >= 2).map((t) => t.slice(0, 2));
     const [more, ents3, chunks3] = await Promise.all([
       store.searchCandidates({ tokens: prefixes, mode: 'any', filters, limit: 60 }),
-      store.searchEntities({ tokens: prefixes, phrase, kinds, mode: 'any', limit: 40 }),
-      store.searchChunks({ tokens: prefixes, mode: 'any', limit: 30 }),
+      store.searchEntities({ tokens: prefixes, phrase, kinds, mode: 'any', limit: 40, chat_id: chatScope }),
+      store.searchChunks({ tokens: prefixes, mode: 'any', limit: 30, chat_id: chatScope }),
     ]);
     const scored = mergeScored(scored0, rank(more, tokens));
     if (scored.length || ents3.length || chunks3.length) {
