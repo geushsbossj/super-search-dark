@@ -17,6 +17,7 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSy
 import { dirname, join } from 'node:path';
 import { createRuntime, ROOT } from './runtime.mjs';
 import { replanUnsupported } from '../src/core/replan.js';
+import { recoveryMinutes, shouldAnnounceRecovery, recoveryMessage } from '../src/core/recovery.js';
 import { keyFromEnv, encryptBuffer, decryptBuffer } from './state-crypto.mjs';
 
 const STATE_DIR = process.env.STATE_DIR || '/tmp/reven-state';
@@ -350,6 +351,9 @@ async function main() {
       log(`نبضة فشلت: ${String(err?.message || err).slice(0, 120)}`);
     }
   };
+  // عمر النبضة اللي فاتت: بيفرّق بين تسليم سلسلة عادي (ثواني) ووقفة حقيقية (دقايق)
+  let prevBeat = 0;
+  try { prevBeat = Number(await store.getSetting('heartbeat')) || 0; } catch { /* أول تشغيل */ }
   await beat();
   setInterval(beat, 120 * 1000);
 
@@ -367,9 +371,11 @@ async function main() {
   }, 300_000);
 
   // لو التشغيل اللي فات مقدرش يبعت اللي بعده، أول تشغيل جديد (من الـ cron) بيقول للمالك إنه رجع
+  let recoveryTold = false;
   try {
     const brokenAt = Number(await store.getSetting('chain_broken_at')) || 0;
     if (brokenAt) {
+      recoveryTold = true;
       await store.setSetting('chain_broken_at', '0');
       const mins = Math.max(1, Math.round((Math.floor(Date.now() / 1000) - brokenAt) / 60));
       const owner = await store.getSetting('owner_id');
@@ -380,6 +386,19 @@ async function main() {
     }
   } catch (err) {
     log(`فحص الاسترجاع فشل: ${String(err?.message || err).slice(0, 120)}`);
+  }
+
+  // وقفة طويلة من غير كسر في السلسلة = الحارس أو الـ cron هو اللي رجّعنا.
+  // بنقول للمالك سطر واحد، عشان الاسترجاع ما يبقاش صامت.
+  try {
+    if (!recoveryTold && shouldAnnounceRecovery(prevBeat, Math.floor(Date.now() / 1000))) {
+      const mins = recoveryMinutes(prevBeat, Math.floor(Date.now() / 1000));
+      const owner = await store.getSetting('owner_id');
+      if (owner) await messenger.sendText(owner, recoveryMessage(mins));
+      log(`وقفة ${mins} دقيقة — اتبعت للمالك إننا رجعنا`);
+    }
+  } catch (err) {
+    log(`رسالة الاسترجاع فشلت: ${String(err?.message || err).slice(0, 120)}`);
   }
 
   try {
