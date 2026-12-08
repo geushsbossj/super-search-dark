@@ -67,7 +67,8 @@ const r8 = await smartSearch(store, 'mona|Hunter2x', { limit: 10, kinds: ['passw
 check('user:pass pair search returns a hit', r8.groups.length + r8.items.length >= 1, JSON.stringify(r8.kind));
 sent.length = 0;
 await app.handleUpdate(msg('/pass Hunter2x'));
-check('/pass replies with the password kind', sent.length > 0 && !/مفيش/.test(sent[0].text), JSON.stringify(sent[0]?.text?.slice(0, 80)));
+check('/pass replies with the password kind', sent.length > 0 && !/مفيش/.test(sent.map((x) => x.text).join(' ')), JSON.stringify(sent.map((x) => x.text?.slice(0, 40))));
+check('كل بحث بيبدأ برد فوري', sent.length >= 2 && /بفتّش/.test(String(sent[0].text)), JSON.stringify(sent[0]?.text?.slice(0, 40)));
 check('/pass never prints the password in clear', sent.every((x) => !String(x.text || '').includes('Hunter2x')), JSON.stringify(sent.map((x) => String(x.text || '')).filter((t) => t.includes('Hunter2x'))));
 
 const st = await store.stats();
@@ -78,13 +79,47 @@ await app.handleUpdate(msg('/s routers'));
 check('/s replies with the item', sent.some((s) => s.kind === 'text' && s.text.includes(uid)), JSON.stringify(sent.map((s) => s.kind)));
 sent.length = 0;
 await app.handleUpdate(msg('/ip 192.168.1.9'));
-check('/ip replies', sent.length > 0 && !/مفيش/.test(sent[0].text), JSON.stringify(sent[0]?.text?.slice(0, 60)));
+check('/ip replies', sent.length > 0 && !/مفيش/.test(sent.map((x) => x.text).join(' ')), JSON.stringify(sent.map((x) => x.text?.slice(0, 40))));
 sent.length = 0;
 await app.handleUpdate(msg('routers'));
 check('free text searches too', sent.length > 0, JSON.stringify(sent.map((s) => s.kind)));
 sent.length = 0;
 await app.handleUpdate(msg('/help'));
 check('/help lists the typed commands', ['/s', '/domain', '/user', '/email', '/phone', '/ip', '/cookie', '/pass'].every((c) => sent[0].text.includes(c)), sent[0]?.text?.slice(0, 80));
+
+// ── أصحاب من الإعدادات: أول رسالة بتشتغل من غير /start ──
+const DB2 = '/tmp/reven-node-test2.db';
+rmSync(DB2, { force: true });
+const store2 = createSqliteStore(DB2);
+ensureSchema(store2._db.raw, readFileSync(new URL('../schema.sql', import.meta.url), 'utf8'));
+const sent2 = [];
+const messenger2 = {
+  async sendText(chatId, text) { sent2.push({ kind: 'text', text }); return { ok: true }; },
+  async sendDocument(chatId, doc) { sent2.push({ kind: 'doc', ...doc }); return { ok: true }; },
+  async sendItem() { return { ok: true }; },
+  async setWebhook() { return { ok: true }; },
+};
+const config2 = { ...config, ownerId: '', allowedIds: ['6395959697'], setupCode: 'reven-8k2p4x9q' };
+const app2 = createApp({ store: store2, messenger: messenger2, config: config2, origin: 'http://x' });
+const HIS = 6395959697;
+let id2 = 9000;
+const msg2 = (text, from = HIS) => ({ update_id: id2++, message: { message_id: id2, from: { id: from, first_name: 'T' }, chat: { id: from, type: 'private' }, date: 1, text } });
+
+await app2.handleUpdate(msg2('/help'));
+check('صاحب من الإعدادات بيرد عليه من غير /start', sent2.length > 0 && !/مش على القايمة/.test(String(sent2[0].text)), JSON.stringify(sent2[0]?.text?.slice(0, 60)));
+check('رد /help فيه الأوامر', /\/pass/.test(String(sent2[0]?.text)), JSON.stringify(sent2[0]?.text?.slice(0, 60)));
+sent2.length = 0;
+await app2.handleUpdate(msg2('/s 3alamecom.com'));
+check('بحث فاضي بيرد برد فوري + مفيش نتايج', sent2.length >= 2 && /بفتّش/.test(String(sent2[0].text)) && /مفيش/.test(String(sent2[1].text)), JSON.stringify(sent2.map((x) => x.text?.slice(0, 30))));
+sent2.length = 0;
+await app2.handleUpdate(msg2('/s'));
+check('أمر من غير كلمة بيرد بشرح', sent2.length === 1 && /محتاج كلمة/.test(String(sent2[0].text)), JSON.stringify(sent2[0]?.text?.slice(0, 50)));
+sent2.length = 0;
+await app2.handleUpdate(msg2('/help', 555000111));
+check('غريب لسه مرفوض في صمت', sent2.length === 0, JSON.stringify(sent2.map((x) => x.text?.slice(0, 30))));
+const owners2 = await store2.getOwners();
+check('صاحب الإعدادات اتسجل', owners2.map(String).includes(String(HIS)), JSON.stringify(owners2));
+rmSync(DB2, { force: true });
 
 rmSync(DB, { force: true });
 console.log(`\nRESULT: ${pass} passed, ${fail} failed`);

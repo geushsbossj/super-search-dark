@@ -59,7 +59,26 @@ export function createRuntime(envIn) {
   ensureSchema(store._db, schemaSql);
 
   const config = readConfig(env);
-  const messenger = createTelegramMessenger(env);
+  const rawMessenger = createTelegramMessenger(env);
+  // بنسجّل كل رد بيتبعت، عشان اللوج يثبت مين اتكلم وإمتى
+  const messenger = {
+    ...rawMessenger,
+    async sendText(chatId, text) {
+      const r = await rawMessenger.sendText(chatId, text);
+      log(`رد → ${chatId} (${String(text || '').length} حرف): ${String(text || '').replace(/\s+/g, ' ').slice(0, 80)}`);
+      return r;
+    },
+    async sendDocument(chatId, doc) {
+      const r = await rawMessenger.sendDocument(chatId, doc);
+      log(`ملف → ${chatId}: ${doc?.filename || ''} ${r?.ok ? 'تم' : 'فشل'}`);
+      return r;
+    },
+    async sendItem(chatId, item) {
+      const r = await rawMessenger.sendItem(chatId, item);
+      log(`ملف الفهرسة → ${chatId}: ${item?.uid || ''} ${r?.ok ? 'تم' : 'فشل'}`);
+      return r;
+    },
+  };
   const app = createApp({ store, messenger, config });
 
   // باسوردات الأرشيف: من البيئة أو من data/archive-passwords.txt (مش في الريبو).
@@ -157,6 +176,10 @@ export function createRuntime(envIn) {
           for (const update of r.result) {
             offset = update.update_id + 1;
             try {
+              const kind = update.channel_post ? 'channel_post' : update.message ? 'message' : Object.keys(update).filter((k) => k !== 'update_id')[0] || 'other';
+              const who = update.message?.from?.id ?? update.channel_post?.chat?.id ?? '?';
+              const body = update.message?.text ?? (update.channel_post?.caption || update.channel_post?.document?.file_name || '');
+              log(`تحديث ${update.update_id} · ${kind} · من ${who}: ${String(body).replace(/\s+/g, ' ').slice(0, 60)}`);
               await app.handleUpdate(update);
             } catch (err) {
               log(`خطأ في تحديث ${update.update_id}: ${err.message}`);

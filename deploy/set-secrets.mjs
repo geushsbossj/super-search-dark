@@ -74,6 +74,7 @@ async function putVariable(name, value) {
 }
 
 if (env.ALLOWED_CHANNELS) await putVariable('ALLOWED_CHANNELS', env.ALLOWED_CHANNELS);
+if (env.OWNER_IDS) await putVariable('OWNER_IDS', env.OWNER_IDS);
 
 const enable = await api(`/repos/${repo}/actions/workflows/bot.yml/enable`, { method: 'PUT' });
 console.log(enable.ok ? '  ✔ الـ workflow اتفعّل' : `  ⚠️ تفعيل الـ workflow: ${enable.status}`);

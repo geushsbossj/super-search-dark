@@ -49,7 +49,23 @@ export async function installCommands(messenger, log = () => {}) {
   return out;
 }
 
-export async function handleUpdate({ store, messenger, config, origin }, update) {
+// كل تحديث لازم ياخد رد. لو حصل أي استثناء، بنرد بسببه بدل ما نسكت.
+export async function handleUpdate(ctx, update) {
+  try {
+    return await handleUpdateInner(ctx, update);
+  } catch (err) {
+    const chatId = update?.message?.chat?.id ?? update?.channel_post?.chat?.id;
+    const why = String(err?.message || err).slice(0, 200);
+    if (chatId && typeof ctx?.messenger?.sendText === 'function') {
+      try {
+        await ctx.messenger.sendText(chatId, T.errorLine(why));
+      } catch { /* لو حتى الرد فشل، مفيش حاجة تانية نعملها */ }
+    }
+    return { error: why };
+  }
+}
+
+async function handleUpdateInner({ store, messenger, config, origin }, update) {
   // قناة: كل بوست جديد بيتفهرس لوحده، من غير أي أمر ومن غير رد
   if (update?.channel_post) {
     await handleChannelPost({ store, config }, update.channel_post);
@@ -64,6 +80,18 @@ export async function handleUpdate({ store, messenger, config, origin }, update)
   const chatId = msg.chat.id;
   const fromId = msg.from?.id;
   const text = String(msg.text || '').trim();
+
+  // ── أصحاب البوت الجايين من الإعدادات ──
+  // ده بيمنع إن كل تشغيل جديد يبدأ من الصفر ويقفل عليه.
+  const seeded = (config.allowedIds || []).map(String).filter(Boolean);
+  if (seeded.length) {
+    const known = (await store.getOwners()).map(String);
+    const missing = seeded.filter((id) => !known.includes(id));
+    if (missing.length) {
+      await store.claimOwner(seeded[0]);
+      for (const id of missing) await store.addOwner(id);
+    }
+  }
 
   // ── أول تشغيل: التفعيل ──
   let owner = await store.getSetting('owner_id');
@@ -417,6 +445,14 @@ async function indexFile({ store, messenger }, msg, file) {
 // kinds: لو الأمر محدد نوع (دومين/يوزر/تليفون/IP/كوكي) بنقصر الكيانات عليه.
 export async function searchAndReply({ store, messenger, chatId }, query, kinds = null) {
   const FULL = 1000;
+  // رد فوري قبل أي حاجة: مفيش رسالة من غير جواب
+  const q = String(query || '').trim();
+  if (!q) {
+    await messenger.sendText(chatId, T.emptyQuery());
+    return { total: 0 };
+  }
+  const quiet = Array.isArray(kinds) && kinds.includes('password');
+  await messenger.sendText(chatId, quiet ? T.searchingQuiet() : T.searching(q));
   const full = await smartSearch(store, query, { limit: FULL, kinds });
   const total = full.items.length + full.groups.length;
 
