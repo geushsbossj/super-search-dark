@@ -74,16 +74,19 @@ export async function downloadFileToPath({ api, token, fileId, dest, fetchImpl =
  * محاولات على أي تنزيل: ملفين ليهم نفس file_id بيتشاركوا كاش السيرفر المحلي،
  * وأول واحد بيشيل الملف بعد القراية، فالتاني بياخد ENOENT. ده مش خطأ في الملف.
  */
-export async function withRetry(fn, { attempts = 10, delayMs = 3000 } = {}) {
+const TRANSIENT = /ENOENT|temporarily unavailable|wrong file_id|ETIMEDOUT|ECONNRESET|socket hang up/i;
+
+export async function withRetry(fn, { attempts = 10, delayMs = 3000, fixedDelay = false } = {}) {
   let lastErr = null;
   for (let attempt = 1; attempt <= attempts; attempt++) {
     try {
       return await fn();
     } catch (err) {
       lastErr = err;
-      const code = String(err?.code || '');
-      if (code !== 'ENOENT') throw err;
-      await new Promise((r) => setTimeout(r, delayMs * attempt));
+      const msg = `${String(err?.code || '')} ${String(err?.message || err)}`;
+      if (!TRANSIENT.test(msg)) throw err;
+      const wait = fixedDelay ? delayMs : delayMs * attempt;
+      await new Promise((r) => setTimeout(r, wait));
     }
   }
   throw lastErr;

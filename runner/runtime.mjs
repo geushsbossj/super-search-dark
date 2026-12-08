@@ -225,9 +225,11 @@ export function createRuntime(envIn) {
           joinDir = mkdtempSync(join(tmpdir(), 'reven-big-'));
           const dest = join(joinDir, `file.${job.ext || 'bin'}`);
           log(`  💾 ${label} — ملف ${mb} ميجا: بننزّله على الديسك`);
+          // الملف الكبير: السيرفر المحلي ممكن يقول "مش متاح دلوقتي" وهو بينزّله
+          // من داتا سنتر تيليجرام. بنستنى لحد 6 دقايق قبل ما نسيب الملف.
           await withRetry(() => downloadFileToPath({
             api: apiBase, token: env.TELEGRAM_BOT_TOKEN, fileId: job.file_id, dest,
-          }));
+          }), { attempts: Number(env.BIG_RETRY_ATTEMPTS || 24), delayMs: 15000, fixedDelay: true });
           joinedPath = dest;
           joinedExt = job.ext;
         }
