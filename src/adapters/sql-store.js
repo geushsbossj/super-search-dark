@@ -500,7 +500,8 @@ export function createSqlStore(db, options = {}) {
         WHERE text_status IN ('skipped','failed')
           AND (extract_error LIKE '%retry after%' OR extract_error LIKE '%Too Many Requests%'
                OR extract_error LIKE '%أكبر من 20 ميجا%' OR extract_error LIKE '%file is too big%'
-               OR extract_error LIKE '%ENOENT%')`,
+               OR extract_error LIKE '%ENOENT%' OR extract_error LIKE '%wrong file_id%'
+               OR extract_error LIKE '%file is temporarily unavailable%')`,
       now(),
     );
     return Number(res?.meta?.changes ?? res?.changes ?? 0);

@@ -140,9 +140,16 @@ export function createRuntime(envIn) {
     const workers = Math.max(1, Math.min(concurrency, jobs.length));
     log(`استخراج: ${jobs.length} ملف · ${workers} في نفس الوقت`);
     let done = 0;
+    const triesByUid = new Map(); // محاولات الملفات المؤقتة في اللفة الواحدة
     const queue = [...jobs];
     const work = async (job) => {
       const label = `${job.uid} · ${job.clean_title || job.title}`;
+      // ⚠️ لازم برّه الـ try: الـ finally تحت بيقرا joinDir، ولو عرّفناه جوّه
+      // الـ try بيبقى مش موجود في الـ finally (ReferenceError بيموّت الدورة كلها).
+      let joinedBuffer = null;
+      let joinedPath = null;
+      let joinedExt = '';
+      let joinDir = null;
       try {
         // ملف كبير على سيرفر محلي: لازم نتأكد إن فيه مساحة قبل ما ننزّله
         const needBytes = Number(job.size || 0) * 2.2 + 300 * 1024 * 1024;
@@ -153,10 +160,6 @@ export function createRuntime(envIn) {
           return;
         }
         // جزء أرشيف؟ لازم نتأكد إن المجموعة كاملة قبل أي تنزيل
-        let joinedBuffer = null;
-        let joinedPath = null;
-        let joinedExt = '';
-        let joinDir = null;
         const part = partOf(job.clean_title || job.title);
         if (part) {
           const st = setStatus(await store.listPartSet(part.base));
@@ -247,6 +250,16 @@ export function createRuntime(envIn) {
       } catch (err) {
         const reason = String(err?.message || err).slice(0, 250);
         log(`  ❌ ${label} — ${reason}`);
+        // تيليجرام قال الملف مش متاح دلوقتي: ده مؤقت غالبًا، مش عيب في الملف.
+        // بعد 4 محاولات بنسجّله فشل بسبب واضح بدل ما يفضل يلف في الطابور.
+        if (/wrong file_id|file is temporarily unavailable/i.test(reason)) {
+          const tries = (triesByUid.get(job.uid) || 0) + 1;
+          triesByUid.set(job.uid, tries);
+          const keep = tries < 4;
+          log(`  ⏳ ${label} — تيليجرام: الملف مش متاح دلوقتي (محاولة ${tries}) — ${keep ? 'هرجّعه الطابور' : 'هسجّله فشل'}`);
+          await store.ingestText(job.uid, { status: keep ? 'queued' : 'failed', error: reason, extracted_at: now() });
+          return;
+        }
         // "file is too big" معناها إن السيرفر المحلي مش مستخدم، فده حد 20 ميجا بتاع الرسمي.
         // الملف مش عيب فيه: بيرجع الطابور، واللوج بيصرخ عشان السبب ما يعديش في صمت.
         if (/file is too big/i.test(reason)) {
