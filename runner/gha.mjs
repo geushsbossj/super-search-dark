@@ -426,6 +426,23 @@ async function main() {
     }
   };
 
+  // تعبئة الكوربس: كل ربع ساعة نرجّع دفعة من الملفات اللي نصها الكامل مش
+  // محفوظ، بدل ما نستنى إعادة تشغيل. من غير كده الـ 214 ملف دول كانوا
+  // هياخدوا أيام.
+  let lastCorpusQueue = 0;
+  const corpusTick = async () => {
+    const nowS = Math.floor(Date.now() / 1000);
+    if (nowS - lastCorpusQueue < 900) return;
+    lastCorpusQueue = nowS;
+    try {
+      const need = await store.needCorpus(60);
+      if (need.length) {
+        const n = await store.requeueCorpus(need.map((r) => r.uid));
+        if (n) log(`♻️ ${n} ملف رجع للطابور عشان نصه الكامل يتحفظ`);
+      }
+    } catch { /* مش قاتل */ }
+  };
+
   // نبضة حياة: بتتكتب كل دقيقتين وبتتحفظ، عشان الـ watchdog يعرف البوت حي
   // من غير ما يعتمد على إن فيه شغل بيحصل.
   const beat = async () => {
@@ -433,6 +450,7 @@ async function main() {
       await store.setSetting('heartbeat', String(Math.floor(Date.now() / 1000)));
       await saveAll();
       await progressTick();
+      await corpusTick();
     } catch (err) {
       log(`نبضة فشلت: ${String(err?.message || err).slice(0, 120)}`);
     }
