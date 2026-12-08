@@ -257,6 +257,18 @@ async function main() {
   const rt = createRuntime();
   const { app, env, log, extractionPass, pollLoop, requestStop, DB_PATH, store, installCommands, messenger } = rt;
 
+  // عمر النبضة اللي فاتت بنقراه **قبل** أي كتابة، عشان نعرف نفرّق بين تسليم
+  // سلسلة عادي (ثواني) ووقفة حقيقية (دقايق).
+  let prevBeat = 0;
+  try { prevBeat = Number(await store.getSetting('heartbeat')) || 0; } catch { /* أول تشغيل */ }
+
+  // نبضة أول ما نقوم، قبل أي كلام مع تيليجرام: لو تيليجرام علّق، الحارس
+  // الخارجي لازم يعرف إن التشغيل ده حي، مش يفتكره ميت ويبعت واحد تاني.
+  try {
+    await store.setSetting('heartbeat', String(Math.floor(Date.now() / 1000)));
+    saveState(snapshotDb(store, DB_PATH));
+  } catch { /* مش مشكلة، النبضة اللي تحت هتغطي */ }
+
   // منيو الأوامر بتتظبط في كل تشغيل، مش مرة واحدة
   const menu = await installCommands();
   log(`منيو الأوامر: ${menu.menu ? 'اتظبطت' : 'فشلت'} · الزرار: ${menu.button ? 'اتظبط' : 'فشل'}`);
@@ -341,9 +353,6 @@ async function main() {
       log(`نبضة فشلت: ${String(err?.message || err).slice(0, 120)}`);
     }
   };
-  // عمر النبضة اللي فاتت: بيفرّق بين تسليم سلسلة عادي (ثواني) ووقفة حقيقية (دقايق)
-  let prevBeat = 0;
-  try { prevBeat = Number(await store.getSetting('heartbeat')) || 0; } catch { /* أول تشغيل */ }
   await beat();
   setInterval(beat, 120 * 1000);
 

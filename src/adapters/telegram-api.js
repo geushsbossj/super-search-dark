@@ -22,7 +22,9 @@ export function createTelegramMessenger(env) {
   async function call(method, params = {}) {
     if (!token) return { ok: false, description: 'TELEGRAM_BOT_TOKEN مش متظبط' };
     try {
+      // مهلة صريحة: من غيرها أي تعليق في الشبكة بيسيب البوت واقف من غير نبضة
       const res = await fetch(`${base}/bot${token}/${method}`, {
+        signal: AbortSignal.timeout(Number(process.env.TG_TIMEOUT_MS || 30000)),
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(params),
@@ -60,7 +62,11 @@ export function createTelegramMessenger(env) {
         form.set('chat_id', String(chatId));
         if (caption) form.set('caption', caption.slice(0, 1000));
         form.set('document', new Blob([buffer], { type: 'text/plain; charset=utf-8' }), filename);
-        const res = await fetch(`${base}/bot${token}/sendDocument`, { method: 'POST', body: form });
+        const res = await fetch(`${base}/bot${token}/sendDocument`, {
+          method: 'POST',
+          body: form,
+          signal: AbortSignal.timeout(Number(process.env.TG_TIMEOUT_MS || 60000)),
+        });
         const j = await res.json().catch(() => ({}));
         return { ok: Boolean(j.ok), description: j.description };
       } catch (err) {
