@@ -1,0 +1,31 @@
+// اللوج بيمشي على stdout بتاع GitHub Actions، والريبو عام — يعني أي حد بيقرا
+// الـ Actions بيشوفه. أسامي ملفات صاحب البوت ونص رسايله ما ينفعش تطلع هناك.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { errorTag, shortChat } from '../runner/runtime.mjs';
+
+test('نوع المشكلة بيطلع من غير أي اسم ملف', () => {
+  const tag = errorTag("فشل الفتح: 7-Zip 26.00 · @logstester.txt: Can not open the file as archive");
+  assert.ok(!tag.includes('logstester'), tag);
+  assert.ok(tag.length < 40, tag);
+});
+
+test('أنواع المشاكل المعروفة ليها تاج واضح', () => {
+  assert.equal(errorTag('Bad Request: wrong file_id or the file is temporarily unavailable'), 'تيليجرام: الملف مش متاح');
+  assert.equal(errorTag('Too Many Requests: retry after 30'), '429');
+  assert.equal(errorTag('ENOSPC: no space left on device'), 'مساحة');
+});
+
+test('آيدي الشات بيتقصر', () => {
+  assert.equal(shortChat(-1005623236913), '…6913');
+  assert.equal(shortChat('123'), '123');
+});
+
+test('اللوج ما بيطبعش عنوان الملف ولا نص الرسالة', () => {
+  const src = readFileSync(new URL('../runner/runtime.mjs', import.meta.url), 'utf8');
+  assert.ok(!/const label = `\$\{job\.uid\} · \$\{job\.clean_title/.test(src), 'العنوان رجع في اللابل');
+  assert.ok(!/log\(`رد → \$\{chatId\}.*slice\(0, 80\)/.test(src), 'نص الرد رجع في اللوج');
+  assert.ok(!/من \$\{who\}:/.test(src), 'نص الرسالة الجاية رجع في اللوج');
+  assert.ok(src.includes('${errorTag(reason)}'), 'رسالة الخطأ الخام رجعت في اللوج');
+});

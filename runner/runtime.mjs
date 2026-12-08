@@ -24,6 +24,27 @@ import { partOf, setStatus, setReason } from '../src/core/partsets.js';
 import { joinParts, canJoin, planDiskJoin } from '../src/core/join.js';
 import { applyExtractedText } from '../src/core/extract.js';
 
+// اللوج بيمشي على stdout بتاع GitHub Actions والريبو عام، فأي حد بيقرا
+// الـ Actions بيشوفه. بنطبع نوع المشكلة بس مش نصها: رسالة 7-Zip مثلًا فيها
+// أسامي الملفات اللي جوّه أرشيفه. النص الكامل بيتخزن في الداتابيز المشفّرة.
+export function errorTag(msg) {
+  const m = String(msg || '');
+  if (/wrong file_id|temporarily unavailable/i.test(m)) return 'تيليجرام: الملف مش متاح';
+  if (/too many requests|retry after|\b429\b/i.test(m)) return '429';
+  if (/file is too big/i.test(m)) return 'أكبر من الحد';
+  if (/errno=2|listfile/i.test(m)) return '7-Zip listfile';
+  if (/7-?zip|\b7z\b/i.test(m)) return '7-Zip';
+  if (/ENOSPC|مساحة/i.test(m)) return 'مساحة';
+  if (/باسورد|password/i.test(m)) return 'باسورد';
+  return 'سبب تاني — التفاصيل في الداتابيز';
+}
+
+/** آيدي الشات بيتقصر على آخر 4 أرقام: اللوج عام، مش لازم حد يعرف القناة */
+export function shortChat(chatId) {
+  const s = String(chatId || '');
+  return s.length > 4 ? `…${s.slice(-4)}` : s;
+}
+
 // فوق الحجم ده بنفكّ في worker لوحده (القياس في bench/extract-throughput.mjs)
 const WORKER_MIN_BYTES = Number(process.env.EXTRACT_WORKER_MIN_BYTES || 1048576);
 // سقف ضم المجموعات على الديسك (افتراضي 24 جيجا، ويتظبط من DISK_JOIN_MAX_BYTES)
@@ -81,17 +102,17 @@ export function createRuntime(envIn) {
     ...rawMessenger,
     async sendText(chatId, text) {
       const r = await rawMessenger.sendText(chatId, text);
-      log(`رد → ${chatId} (${String(text || '').length} حرف): ${String(text || '').replace(/\s+/g, ' ').slice(0, 80)}`);
+      log(`رد → ${shortChat(chatId)} (${String(text || '').length} حرف)`);
       return r;
     },
     async sendDocument(chatId, doc) {
       const r = await rawMessenger.sendDocument(chatId, doc);
-      log(`ملف → ${chatId}: ${doc?.filename || ''} ${r?.ok ? 'تم' : `فشل — ${r?.description || 'من غير سبب'}`}`);
+      log(`ملف → ${shortChat(chatId)}: ${r?.ok ? 'تم' : `فشل — ${r?.description || 'من غير سبب'}`}`);
       return r;
     },
     async sendItem(chatId, item) {
       const r = await rawMessenger.sendItem(chatId, item);
-      log(`ملف الفهرسة → ${chatId}: ${item?.uid || ''} ${r?.ok ? 'تم' : `فشل — ${r?.description || 'من غير سبب'}`}`);
+      log(`ملف الفهرسة → ${shortChat(chatId)}: ${item?.uid || ''} ${r?.ok ? 'تم' : `فشل — ${r?.description || 'من غير سبب'}`}`);
       return r;
     },
   };
@@ -170,7 +191,10 @@ export function createRuntime(envIn) {
       await store.ingestText(job.uid, { status: keep ? 'queued' : 'failed', error: reason, extracted_at: now() });
     };
     const work = async (job) => {
-      const label = `${job.uid} · ${job.clean_title || job.title}`;
+      // ⚠️ اللوج بيمشي على stdout بتاع GitHub Actions، والريبو عام — يعني أي
+      // حد بيقرا الـ Actions بيشوفه. ممنوع اسم ملف أو نص رسالة هنا: الـ uid
+      // والحجم كفاية للمتابعة، والاسم محفوظ في الداتابيز المشفّرة.
+      const label = `${job.uid} · ${(Number(job.size || 0) / 1e6).toFixed(0)} ميجا`;
       // ⚠️ لازم برّه الـ try: الـ finally تحت بيقرا joinDir، ولو عرّفناه جوّه
       // الـ try بيبقى مش موجود في الـ finally (ReferenceError بيموّت الدورة كلها).
       let joinedBuffer = null;
@@ -316,11 +340,11 @@ export function createRuntime(envIn) {
             if (marked) log(`  🧩 ${label} — ${marked} جزء تاني اتعلّم كمضموم (مش هيتنزّل تاني)`);
           }
         } else {
-          log(`  ⚠️ ${label} — ${applied.error}`);
+          log(`  ⚠️ ${label} — ${errorTag(applied.error)}`);
         }
       } catch (err) {
         const reason = String(err?.message || err).slice(0, 250);
-        log(`  ❌ ${label} — ${reason}`);
+        log(`  ❌ ${label} — ${errorTag(reason)}`);
         // تيليجرام قال الملف مش متاح دلوقتي: ده مؤقت غالبًا، مش عيب في الملف.
         // بعد 4 محاولات بنسجّله فشل بسبب واضح بدل ما يفضل يلف في الطابور.
         if (/wrong file_id|file is temporarily unavailable/i.test(reason)) {
@@ -441,7 +465,7 @@ export function createRuntime(envIn) {
               const kind = update.channel_post ? 'channel_post' : update.message ? 'message' : Object.keys(update).filter((k) => k !== 'update_id')[0] || 'other';
               const who = update.message?.from?.id ?? update.channel_post?.chat?.id ?? '?';
               const body = update.message?.text ?? (update.channel_post?.caption || update.channel_post?.document?.file_name || '');
-              log(`تحديث ${update.update_id} · ${kind} · من ${who}: ${String(body).replace(/\s+/g, ' ').slice(0, 60)}`);
+              log(`تحديث ${update.update_id} · ${kind} · من ${shortChat(who)} (${String(body || '').length} حرف)`);
               await app.handleUpdate(update);
             } catch (err) {
               log(`خطأ في تحديث ${update.update_id}: ${err.message}`);
