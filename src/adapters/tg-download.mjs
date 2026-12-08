@@ -1,0 +1,42 @@
+// تنزيل ملف من تيليجرام — بيشتغل مع السيرفر الرسمي ومع سيرفر محلي (--local).
+//
+// الفرق المهم: السيرفر المحلي بيرجّع مسار مطلق على الديسك في getFile،
+// فمفيش تنزيل تاني ومفيش حد 20 ميجا. الملف بيتقري من الديسك وبعدين بيتشال.
+import { readFileSync, unlinkSync, statfsSync } from 'node:fs';
+
+/** المساحة الفاضية بالبايت. لو مش عارفين، بنرجّع ما لا نهاية (ما نمنعش شغل). */
+export function freeDiskBytes(dir = '/tmp') {
+  try {
+    const s = statfsSync(dir);
+    return Number(s.bavail) * Number(s.bsize);
+  } catch {
+    return Number.POSITIVE_INFINITY;
+  }
+}
+
+/**
+ * @param {{api?:string, token:string, fileId:string, fetchImpl?:Function}} o
+ * @returns {Promise<Buffer>}
+ */
+export async function downloadFile({ api, token, fileId, fetchImpl = fetch }) {
+  const base = String(api || 'https://api.telegram.org').replace(/\/+$/, '');
+  const info = await (
+    await fetchImpl(`${base}/bot${token}/getFile`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ file_id: fileId }),
+    })
+  ).json();
+  if (!info?.ok) throw new Error(info?.description || 'getFile فشل');
+
+  const path = String(info.result?.file_path || '');
+  // سيرفر محلي: الملف على الديسك أصلاً — بنقريه وبنشيله ورانا
+  if (path.startsWith('/')) {
+    const buf = readFileSync(path);
+    try { unlinkSync(path); } catch { /* الكاش بيتنضف لوحده */ }
+    return buf;
+  }
+  const dl = await fetchImpl(`${base}/file/bot${token}/${path}`);
+  if (!dl.ok) throw new Error(`تحميل الملف رجّع ${dl.status}`);
+  return Buffer.from(await dl.arrayBuffer());
+}

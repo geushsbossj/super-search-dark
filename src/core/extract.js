@@ -35,7 +35,7 @@ export const DEFAULT_MAX_CHARS = 1200;
  * الملف ده محتاج استخراج ولا لأ؟
  * @returns {{status: 'queued'|'skipped', reason?: string}}
  */
-export function planExtraction(item) {
+export function planExtraction(item, maxBytes = MAX_DOWNLOAD_BYTES) {
   const ext = String(item.ext || '').toLowerCase();
   const mime = String(item.mime_type || '').toLowerCase();
   const size = Number(item.size || 0);
@@ -52,10 +52,13 @@ export function planExtraction(item) {
   if (!looksTexty) {
     return { status: 'skipped', reason: `نوع مش مدعوم (${ext || mime || 'غير معروف'})` };
   }
-  if (size > MAX_DOWNLOAD_BYTES) {
+  if (size > maxBytes) {
+    const mb = Math.round(maxBytes / 1048576);
     return {
       status: 'skipped',
-      reason: `أكبر من 20 ميجا — تيليجرام ما بيسمحش بتحميله عن طريق البوت`,
+      reason: mb <= 20
+        ? 'أكبر من 20 ميجا — تيليجرام ما بيسمحش بتحميله عن طريق البوت'
+        : `أكبر من الحد المسموح (${mb} ميجا)`,
     };
   }
   if (size <= 0) {

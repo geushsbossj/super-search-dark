@@ -60,7 +60,7 @@ export async function workUnit(item, ctx) {
 
   // بعد التصنيف: هل الملف ده محتاج نص من جواه؟
   // لو أيوه بنحطه في طابور الـ extractor، ولو لأ بنسجل السبب.
-  const plan = planExtraction({ ...item, ...c });
+  const plan = planExtraction({ ...item, ...c }, ctx.config?.maxDownloadBytes);
   await ctx.store.ingestText(item.uid, {
     status: plan.status,
     error: plan.reason || null,

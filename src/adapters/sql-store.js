@@ -289,7 +289,7 @@ export function createSqlStore(db, options = {}) {
   // ── طابور الاستخراج ──
   async function takeJobs(limit = 20) {
     return all(
-      `SELECT uid, file_id, title, clean_title, mime_type, size, ext, kind
+      `SELECT uid, file_id, title, clean_title, mime_type, size, ext, kind, tags
          FROM items WHERE text_status = 'queued' ORDER BY id ASC LIMIT ?`,
       limit,
     );

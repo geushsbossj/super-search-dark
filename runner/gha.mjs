@@ -22,7 +22,8 @@ const STATE_FILE = 'reven.db';
 const LOG_PATH = '/tmp/reven-run.log';
 // كل قد إيه بنحفظ الداتابيز على فرع الحالة أثناء التشغيل.
 // 15 دقيقة = أسوأ حالة بنخسرها لو الـ job اتقتل.
-const SAVE_EVERY_SECONDS = Number(process.env.SAVE_EVERY_SECONDS || 900);
+// كل دقيقة: أسوأ حاجة نخسرها عند إعادة التشغيل هي دقيقة (وتيليجرام بيعيدها أصلاً)
+const SAVE_EVERY_SECONDS = Number(process.env.SAVE_EVERY_SECONDS || 60);
 // سقف الـ job 6 ساعات. بنسيب ربع ساعة عشان الحفظ والتنظيف.
 const LOOP_SECONDS = Number(process.env.LOOP_SECONDS || 20_700); // 5س 45د
 const HARD_CAP_SECONDS = 20_400; // 5س 40د — ما نتعداش الـ 6 ساعات أبداً
@@ -180,11 +181,21 @@ async function main() {
 
   // حفظ دوري: الـ job ممكن يتقتل في أي لحظة، وأسوأ حاجة نخسرها 15 دقيقة مش 6 ساعات.
   let saving = false;
-  const saveTimer = setInterval(() => {
+  let lastSig = '';
+  const saveTimer = setInterval(async () => {
     if (saving) return;
     saving = true;
     try {
-      saveState(snapshotDb(store, DB_PATH));
+      const st = await store.stats();
+      const off = Number(await store.getSetting('tg_offset')) || 0;
+      // مفيش تغيير؟ مش محتاجين كوميت كل دقيقة على الفاضي
+      const sig = `${st.total}|${st.done}|${st.failed}|${st.pending}|${st.text.queued}|${st.text.done}|${off}`;
+      if (sig === lastSig) return;
+      if (saveState(snapshotDb(store, DB_PATH)) !== false) {
+        lastSig = sig;
+        // بعد ما اتحفظ: التيليجرام يقدر يمسح اللي قبله، مش قبل كده
+        rt.setDurableOffset(off);
+      }
     } catch (err) {
       log(`حفظ دوري فشل: ${err.message}`);
     } finally {
@@ -242,7 +253,7 @@ async function main() {
   process.on('SIGTERM', requestStop);
   process.on('SIGINT', requestStop);
 
-  await pollLoop({ until });
+  await pollLoop({ until, durable: true });
   clearInterval(saveTimer);
 
   try {
@@ -250,6 +261,7 @@ async function main() {
     store._db.raw.exec('VACUUM');
   } catch { /* مش مهم */ }
   saveState(snapshotDb(store, DB_PATH));
+  rt.setDurableOffset(Number(await store.getSetting('tg_offset')) || 0);
   await chainNextRun();
   process.exit(0);
 }

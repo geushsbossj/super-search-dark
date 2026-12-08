@@ -50,7 +50,10 @@ export async function installCommands(messenger, log = () => {}) {
 }
 
 // كل تحديث لازم ياخد رد. لو حصل أي استثناء، بنرد بسببه بدل ما نسكت.
+let CURRENT_CONFIG = {};
+
 export async function handleUpdate(ctx, update) {
+  CURRENT_CONFIG = ctx?.config || CURRENT_CONFIG;
   try {
     return await handleUpdateInner(ctx, update);
   } catch (err) {
@@ -423,7 +426,7 @@ async function indexFile({ store, messenger }, msg, file) {
 
   const res = await store.addItem({
     ...file,
-    tags: caption.toLowerCase(),
+    tags: caption, // الكابشن زي ما هو: الباسورد جواه وبيحتاج حالته
     chat_id: msg.chat.id,
     message_id: msg.message_id,
     added_by: msg.from?.id,
@@ -436,7 +439,7 @@ async function indexFile({ store, messenger }, msg, file) {
 
   const row = await store.getItem(res.uid);
   await messenger.sendText(chatId, T.added(row || { ...file, uid: res.uid }));
-  const LIMIT = 20 * 1024 * 1024;
+  const LIMIT = Number(CURRENT_CONFIG.maxDownloadBytes) || 20 * 1024 * 1024;
   if (Number(file.size || 0) > LIMIT) {
     await messenger.sendText(chatId, T.tooBig(file.title || '', (Number(file.size) / 1048576).toFixed(1)));
   }

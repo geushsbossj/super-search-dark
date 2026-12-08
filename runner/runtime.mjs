@@ -10,6 +10,8 @@ import { readFileSync, mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/app.js';
+import { downloadFile as downloadFileCore, freeDiskBytes } from '../src/adapters/tg-download.mjs';
+import { guessPasswords, variants, sourceOf } from '../src/core/password-guess.mjs';
 import { installCommands as coreInstallCommands } from '../src/core/commands.js';
 import { readConfig } from '../src/core/ports.js';
 import { createSqliteStore, ensureSchema } from '../src/adapters/node/store-sqlite.mjs';
@@ -109,22 +111,11 @@ export function createRuntime(envIn) {
   const installCommands = () => coreInstallCommands(messenger, log);
   const now = () => Math.floor(Date.now() / 1000);
 
-  // ── تنزيل ملف من تيليجرام (نفس حد الـ 20 ميجا على أي استضافة) ──
-  async function downloadFile(fileId) {
-    const api = String(env.TELEGRAM_API_BASE || 'https://api.telegram.org').replace(/\/+$/, '');
-    const token = env.TELEGRAM_BOT_TOKEN;
-    const info = await (
-      await fetch(`${api}/bot${token}/getFile`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ file_id: fileId }),
-      })
-    ).json();
-    if (!info.ok) throw new Error(info.description || 'getFile فشل');
-    const res = await fetch(`${api}/file/bot${token}/${info.result.file_path}`);
-    if (!res.ok) throw new Error(`تحميل الملف رجّع ${res.status}`);
-    return Buffer.from(await res.arrayBuffer());
-  }
+  // ── تنزيل ملف من تيليجرام ──
+  // مع السيرفر المحلي (--local) الملف بيبقى على الديسك ومفيش حد 20 ميجا.
+  const apiBase = String(env.TELEGRAM_API_BASE || 'https://api.telegram.org').replace(/\/+$/, '');
+  const downloadFile = (fileId) =>
+    downloadFileCore({ api: apiBase, token: env.TELEGRAM_BOT_TOKEN, fileId });
 
   // ── استخراج النص: في نفس العملية، مفيش حد 10 مللي ثانية ──
   // استخراج بمجموعة عمّال: كذا ملف في نفس الوقت، والطابور بيتفضّى باستمرار.
@@ -139,14 +130,39 @@ export function createRuntime(envIn) {
     const work = async (job) => {
       const label = `${job.uid} · ${job.clean_title || job.title}`;
       try {
+        // ملف كبير على سيرفر محلي: لازم نتأكد إن فيه مساحة قبل ما ننزّله
+        const needBytes = Number(job.size || 0) * 2.2 + 300 * 1024 * 1024;
+        const freeB = freeDiskBytes('/tmp');
+        if (Number.isFinite(freeB) && freeB < needBytes) {
+          log(`  ⏭ ${label} — مفيش مساحة: محتاج ${Math.ceil(needBytes / 1048576)} ميجا وفاضي ${Math.floor(freeB / 1048576)}`);
+          await store.ingestText(job.uid, { status: 'skipped', error: 'مفيش مساحة كفاية على الديسك', extracted_at: now() });
+          return;
+        }
         const buffer = await downloadFile(job.file_id);
         // الملفات الصغيرة: الاستخراج فيها أسرع من تكلفة فتح worker (القياس في bench).
         // الكبيرة: في worker لوحدها عشان pdftotext/7z ما يمسكوش الـ thread الرئيسي
         // ويسيبوا البوت مش قادر يرد.
-        const payload = { buffer, ext: job.ext, mime: job.mime_type, passwords };
-        const { text, method, files } = buffer.length > WORKER_MIN_BYTES
+        // الباسورد بيتلمّ من الكابشن واسم الملف الأول، وبعدين الشايعة، وبعدين القايمة
+        const cands = guessPasswords({
+          caption: job.tags || '',
+          title: job.clean_title || job.title,
+          extra: passwords,
+        });
+        const tryList = [];
+        for (const c of cands) {
+          for (const v of variants(c.value)) if (!tryList.includes(v)) tryList.push(v);
+        }
+        const payload = { buffer, ext: job.ext, mime: job.mime_type, passwords: tryList };
+        const { text, method, files, passwordUsed } = buffer.length > WORKER_MIN_BYTES
           ? await extractInWorker(payload)
           : extractText(payload);
+        // الباسورد نفسه ما بيتكتبش في أي لوج ولا في الداتابيز — المصدر بس
+        if (passwordUsed) {
+          const src = sourceOf(passwordUsed, cands);
+          const srcAr = { caption: 'الكابشن', filename: 'اسم الملف', default: 'قايمة الشايعة', list: 'قايمة الباسوردات' }[src] || 'مصدر مش معروف';
+          log(`  🔑 ${label} — اتفتح بباسورد من ${srcAr} (${String(passwordUsed).length} حرف)`);
+          if (files) files.unshift({ name: '🔑', status: 'password', source: src });
+        }
         const applied = applyExtractedText(job, text, config.extractMaxChars);
         // كل ملف جوه الأرشيف بيتسجل: نجح ولا فشل وليه (مفيش حاجة بتضيع في صمت)
         const detail = files ? { result: JSON.stringify(files).slice(0, 900) } : {};
@@ -184,17 +200,36 @@ export function createRuntime(envIn) {
     state.stop = true;
   }
 
-  async function pollLoop({ until = Infinity, onCycle } = {}) {
+  // ── تأكيد التيليجرام: مفيش تأكيد غير بعد حفظ الحالة على الديسك ──
+  // getUpdates(offset) معناها "امسح كل اللي قبله عند تيليجرام". لو مسحنا
+  // ولسه ما حفظناش، الملف بيضيع. فبنفضل نسأل من آخر نقطة اتحفظت، وبنعمل
+  // تحديثات التشغيل ده مرة واحدة بس (handled) عشان ما نكررش الردود.
+  let durableOffset = null; // بيتظبط من بره بعد كل حفظ ناجح
+  function setDurableOffset(n) {
+    const v = Number(n) || 0;
+    if (durableOffset === null || v > durableOffset) durableOffset = v;
+  }
+
+  async function pollLoop({ until = Infinity, onCycle, durable = false } = {}) {
     let offset = Number(await store.getSetting('tg_offset')) || 0;
+    let confirm = durable ? offset : null; // null = التأكيد فوري (السلوك القديم)
+    if (durable) {
+      // الحفظ الأول: نقطة البداية بتاعة اللي اتأكد خلاص
+      setDurableOffset(offset);
+      confirm = offset;
+    }
     const cleared = await messenger.deleteWebhook();
     if (cleared.ok) log('الويبهوك اتلغى، هسحب الرسائل بنفسي (long polling).');
     log(`السحب بدأ من update_id ${offset}`);
 
     while (!state.stop && Date.now() < until) {
       try {
-        const r = await messenger.getUpdates(offset, 25);
+        const ask = confirm === null ? offset : confirm;
+        const r = await messenger.getUpdates(ask, 25);
         if (r.ok && Array.isArray(r.result) && r.result.length) {
           for (const update of r.result) {
+            // اتشغّل خلاص في نفس التشغيل؟ ما نكررهوش
+            if (confirm !== null && update.update_id < offset) continue;
             offset = update.update_id + 1;
             try {
               const kind = update.channel_post ? 'channel_post' : update.message ? 'message' : Object.keys(update).filter((k) => k !== 'update_id')[0] || 'other';
@@ -217,6 +252,11 @@ export function createRuntime(envIn) {
         await new Promise((res) => setTimeout(res, 5000));
       }
       if (onCycle) await onCycle();
+      // بعد الحفظ: نسمح لتيليجرام يمسح اللي اتأكد
+      if (confirm !== null && durableOffset !== null && durableOffset > confirm) {
+        confirm = durableOffset;
+        log(`اتأكد لتيليجرام لحد update_id ${confirm} (اتحفظ).`);
+      }
     }
     log(`السحب وقف عند update_id ${offset}`);
     return offset;
@@ -224,6 +264,6 @@ export function createRuntime(envIn) {
 
   return {
     env, DB_PATH, store, config, messenger, app, passwords,
-    log, now, downloadFile, extractionPass, pollLoop, requestStop, installCommands,
+    log, now, downloadFile, extractionPass, pollLoop, requestStop, installCommands, setDurableOffset,
   };
 }
