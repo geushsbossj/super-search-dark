@@ -339,6 +339,19 @@ async function main() {
     }
   }
 
+  // نبضة حياة: بتتكتب كل دقيقتين وبتتحفظ، عشان الـ watchdog يعرف البوت حي
+  // من غير ما يعتمد على إن فيه شغل بيحصل.
+  const beat = async () => {
+    try {
+      await store.setSetting('heartbeat', String(Math.floor(Date.now() / 1000)));
+      saveState(snapshotDb(store, DB_PATH));
+    } catch (err) {
+      log(`نبضة فشلت: ${String(err?.message || err).slice(0, 120)}`);
+    }
+  };
+  await beat();
+  setInterval(beat, 120 * 1000);
+
   setInterval(workCycle, cycleEvery);
   await reconcileIfDue(rt);
   setInterval(() => reconcileIfDue(rt), 30 * 60 * 1000);
