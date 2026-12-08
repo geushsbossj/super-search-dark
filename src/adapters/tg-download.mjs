@@ -34,9 +34,10 @@ export async function downloadFile({ api, token, fileId, fetchImpl = fetch }) {
   const path = String(info.result?.file_path || '');
   // سيرفر محلي: الملف على الديسك أصلاً — بنقريه وبنشيله ورانا
   if (path.startsWith('/')) {
-    const buf = readFileSync(path);
-    try { unlinkSync(path); } catch { /* الكاش بيتنضف لوحده */ }
-    return buf;
+    // ⚠️ مش بنمسح كاش السيرفر المحلي: هو بيفتكر إن الملف موجود عنده، فلو
+    // مسحناه بيرجّع نفس المسار تاني وبناخد ENOENT للأبد لنفس الـ file_id.
+    // السيرفر بينضف كاشه بنفسه، ومساحة الديسك بتتحرس قبل كل تنزيل.
+    return readFileSync(path);
   }
   const dl = await fetchImpl(`${base}/file/bot${token}/${path}`);
   if (!dl.ok) throw new Error(`تحميل الملف رجّع ${dl.status}`);
@@ -62,7 +63,6 @@ export async function downloadFileToPath({ api, token, fileId, dest, fetchImpl =
   const path = String(info.result?.file_path || '');
   if (path.startsWith('/')) {
     copyFileSync(path, dest);
-    try { unlinkSync(path); } catch { /* الكاش بيتنضف لوحده */ }
     return statSync(dest).size;
   }
   const dl = await fetchImpl(`${base}/file/bot${token}/${path}`);
@@ -75,7 +75,7 @@ export async function downloadFileToPath({ api, token, fileId, dest, fetchImpl =
  * محاولات على أي تنزيل: ملفين ليهم نفس file_id بيتشاركوا كاش السيرفر المحلي،
  * وأول واحد بيشيل الملف بعد القراية، فالتاني بياخد ENOENT. ده مش خطأ في الملف.
  */
-export async function withRetry(fn, { attempts = 3, delayMs = 400 } = {}) {
+export async function withRetry(fn, { attempts = 10, delayMs = 3000 } = {}) {
   let lastErr = null;
   for (let attempt = 1; attempt <= attempts; attempt++) {
     try {
