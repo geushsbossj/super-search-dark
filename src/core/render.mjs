@@ -55,7 +55,11 @@ export function buildBlocks(res = {}, total = 0) {
       continue;
     }
     const lines = [g.name];
+    const seen = new Set();
     for (const h of g.hits) {
+      const key = `${h.snippet}|${h.pos}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
       const pos = h.pos > 0 ? ` · عند الحرف ${h.pos.toLocaleString('en-US')}` : '';
       lines.push(`${h.snippet}${pos}`);
     }
