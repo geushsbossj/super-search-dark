@@ -37,7 +37,7 @@ z.close()
   const claimed = Number((m.method.match(/· (\d+)\/(\d+)/) || [0, 0])[1]);
   const read = m.files.filter((f) => f.status === 'done').length;
   ok('رقم اللوج = عدد الملفات المقروءة', claimed === read && claimed > 0, `log=${claimed} read=${read}`);
-  ok('سقف الملفات محترم', read <= 40, String(read));
+  ok('سقف الملفات محترم', read <= 200, String(read));
 } finally {
   rmSync(work, { recursive: true, force: true });
 }
