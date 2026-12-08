@@ -10,7 +10,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { decryptBuffer } from './state-crypto.mjs';
 
-const STALE_SECONDS = Number(process.env.STALE_SECONDS || 900); // 15 دقيقة
+// نبضة البوت كل دقيقتين، فالحد 4 دقايق = نبضتين ضايعين. الحارس بيفحص كل 7 دقايق.
+const STALE_SECONDS = Number(process.env.STALE_SECONDS || 240); // 4 دقايق
 const repo = process.env.GITHUB_REPOSITORY || '';
 const token = process.env.GITHUB_TOKEN || '';
 const stateKey = process.env.STATE_KEY || '';
@@ -75,10 +76,11 @@ async function main() {
   const age = s.heartbeat ? now() - s.heartbeat : Infinity;
   say(`نبضة عمرها ${Number.isFinite(age) ? age : '؟'} ثانية · flood_until ${s.floodUntil || 0}`);
 
-  // البوت مستني تيليجرام بقصد: مش ميت، مش محتاج تدخّل
+  // ملاحظة: الحظر (flood_until) مش سبب نسكت بسببه. البوت الميت سايب
+  // flood_until في المستقبل وراه، والتشغيل الجديد بيقراها ويستنى بنفسه،
+  // فالسكوت هنا كان بيخلي البوت ميت لساعات من غير ما حد يعرف.
   if (s.floodUntil && s.floodUntil > now()) {
-    say(`البوت مستني لحد ${new Date(s.floodUntil * 1000).toISOString()} (تيليجرام طلب) — مفيش تدخّل`);
-    return;
+    say(`في حظر لحد ${new Date(s.floodUntil * 1000).toISOString()} — بس ده مش سبب نسكت لو النبضة قديمة`);
   }
   if (age < STALE_SECONDS) {
     say('البوت حي');
