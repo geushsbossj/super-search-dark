@@ -19,6 +19,7 @@ import { createTelegramMessenger } from '../src/adapters/telegram-api.js';
 import { extractInWorker } from './extract-pool.mjs';
 import { extractText } from '../extractor/extract-text.mjs';
 import { partOf, setStatus, setReason } from '../src/core/partsets.js';
+import { joinParts, canJoin } from '../src/core/join.js';
 import { applyExtractedText } from '../src/core/extract.js';
 
 // فوق الحجم ده بنفكّ في worker لوحده (القياس في bench/extract-throughput.mjs)
@@ -146,6 +147,8 @@ export function createRuntime(envIn) {
           return;
         }
         // جزء أرشيف؟ لازم نتأكد إن المجموعة كاملة قبل أي تنزيل
+        let joinedBuffer = null;
+        let joinedExt = '';
         const part = partOf(job.clean_title || job.title);
         if (part) {
           const st = setStatus(await store.listPartSet(part.base));
@@ -156,12 +159,24 @@ export function createRuntime(envIn) {
             return;
           }
           const gb = (st.bytes / 1e9).toFixed(1);
-          const reason = `مجموعة كاملة (${st.parts.length} جزء، ${gb} جيجا) — محتاجة ضم الأجزاء قبل الفتح`;
-          log(`  ⏭ ${label} — ${reason}`);
-          await store.ingestText(job.uid, { status: 'skipped', error: reason, extracted_at: now() });
-          return;
+          const joinable = canJoin(st.bytes);
+          if (!joinable.ok) {
+            const reason = `مجموعة كاملة (${st.parts.length} جزء، ${gb} جيجا) — ${joinable.reason}`;
+            log(`  ⏭ ${label} — ${reason}`);
+            await store.ingestText(job.uid, { status: 'skipped', error: reason, extracted_at: now() });
+            return;
+          }
+          // مجموعة كاملة وجوه الحد: بننزّل الأجزاء بالترتيب ونضمّها ونفتحها مرة واحدة
+          log(`  📦 ${label} — بضم ${st.parts.length} جزء (${gb} جيجا)`);
+          const pieces = [];
+          for (const p of st.parts) {
+            pieces.push({ order: p.index, buffer: await downloadFile(p.file_id) });
+          }
+          joinedBuffer = joinParts(pieces);
+          joinedExt = (String(part.base).match(/\.([A-Za-z0-9]{2,5})$/) || [])[1] || job.ext;
+          log(`  📦 ${label} — اتضم ${(joinedBuffer.length / 1e6).toFixed(1)} ميجا، بنفتحه`);
         }
-        const buffer = await downloadFile(job.file_id);
+        const buffer = joinedBuffer || (await downloadFile(job.file_id));
         // الملفات الصغيرة: الاستخراج فيها أسرع من تكلفة فتح worker (القياس في bench).
         // الكبيرة: في worker لوحدها عشان pdftotext/7z ما يمسكوش الـ thread الرئيسي
         // ويسيبوا البوت مش قادر يرد.
@@ -175,7 +190,7 @@ export function createRuntime(envIn) {
         for (const c of cands) {
           for (const v of variants(c.value)) if (!tryList.includes(v)) tryList.push(v);
         }
-        const payload = { buffer, ext: job.ext, mime: job.mime_type, passwords: tryList };
+        const payload = { buffer, ext: joinedExt || job.ext, mime: job.mime_type, passwords: tryList };
         const { text, method, files, passwordUsed } = buffer.length > WORKER_MIN_BYTES
           ? await extractInWorker(payload)
           : extractText(payload);
