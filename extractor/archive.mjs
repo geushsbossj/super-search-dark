@@ -145,7 +145,9 @@ function tryExtractSome(file, outDir, password, names) {
     const args = ['x', '-y', `-o${outDir}`];
     args.push(password ? `-p${password}` : '-p');
     args.push(file);
-    for (const n of names) args.push(n);
+    // صيغة -i! صريحة: أسماء الملفات كوسائط عادية بتتفسّر غلط في 7-Zip
+    // الجديد (بيقراها listfile ويفشل بـ errno=2 على logstester.txt).
+    for (const n of names) args.push(`-i!${n}`);
     const out = execFileSync(sevenZipBin() || '7z', args, {
       timeout: TIMEOUT_MS * 4,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -276,7 +278,23 @@ export function extractArchiveAtPath({ path: zipPath, ext, passwords = [], depth
               opened = pw;
               break;
             }
-            lastReason = `${lastReason} · انتقائي: ${r2.reason || 'فشل'}`.slice(0, 400);
+            // الانتقائي فشل: بنجرّب الفتح الكامل بدل ما نسيب الملف
+            rmSync(outDir, { recursive: true, force: true });
+            const r3 = tryExtract(zipPath, outDir, pw);
+            if (r3.ok) {
+              pick = null;
+              opened = pw;
+              break;
+            }
+            let got = 0;
+            try { got = walk(outDir).length; } catch { got = 0; }
+            if (got > 0) {
+              pick = null;
+              opened = pw;
+              partial = r3.reason || r2.reason || '';
+              break;
+            }
+            lastReason = `${lastReason} · انتقائي: ${r2.reason || 'فشل'} · كامل: ${r3.reason || 'فشل'}`.slice(0, 400);
           }
         } catch { /* القايمة نفسها مش مقروءة */ }
       }
