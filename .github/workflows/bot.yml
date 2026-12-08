@@ -59,9 +59,12 @@ jobs:
             -v "$RUNNER_TEMP/tba:/data" \
             -e TELEGRAM_API_ID -e TELEGRAM_API_HASH -e TELEGRAM_LOCAL=1 \
             aiogram/telegram-bot-api:latest --http-port=8081 --dir=/data
+          # بنتأكد إن السيرفر بيرد على البورت، مش بـ getMe: getMe بيروح لتيليجرام
+          # وبيرجع 429 وقت الحظر، فكان بيرجّعنا للسيرفر الرسمي (حد 20 ميجا) في صمت.
           ok=0
-          for i in $(seq 1 60); do
-            if curl -sf "http://127.0.0.1:8081/bot${TELEGRAM_BOT_TOKEN}/getMe" >/dev/null; then ok=1; break; fi
+          for i in $(seq 1 90); do
+            code=$(curl -s -o /dev/null -m 5 -w '%{http_code}' "http://127.0.0.1:8081/" 2>/dev/null)
+            if [ -n "$code" ] && [ "$code" != "000" ]; then ok=1; break; fi
             sleep 2
           done
           if [ "$ok" = "1" ]; then

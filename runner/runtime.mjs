@@ -247,6 +247,13 @@ export function createRuntime(envIn) {
       } catch (err) {
         const reason = String(err?.message || err).slice(0, 250);
         log(`  ❌ ${label} — ${reason}`);
+        // "file is too big" معناها إن السيرفر المحلي مش مستخدم، فده حد 20 ميجا بتاع الرسمي.
+        // الملف مش عيب فيه: بيرجع الطابور، واللوج بيصرخ عشان السبب ما يعديش في صمت.
+        if (/file is too big/i.test(reason)) {
+          log(`  🚨 ${label} — تيليجرام رفض التحميل (${reason}): السيرفر المحلي مش مستخدم، الحد 20 ميجا`);
+          await store.ingestText(job.uid, { status: 'queued', error: reason, extracted_at: now() });
+          return;
+        }
         const flood = /too many requests|retry after|\b429\b/i.test(reason);
         if (flood) {
           // مش غلط في الملف: تيليجرام طلب استنى. الملف بيرجع الطابور، ومفيش محاولة بتتحرق.

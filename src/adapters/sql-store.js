@@ -499,7 +499,7 @@ export function createSqlStore(db, options = {}) {
       `UPDATE items SET text_status = 'queued', extract_error = NULL, updated_at = ?
         WHERE text_status IN ('skipped','failed')
           AND (extract_error LIKE '%retry after%' OR extract_error LIKE '%Too Many Requests%'
-               OR extract_error LIKE '%أكبر من 20 ميجا%')`,
+               OR extract_error LIKE '%أكبر من 20 ميجا%' OR extract_error LIKE '%file is too big%')`,
       now(),
     );
     return Number(res?.meta?.changes ?? res?.changes ?? 0);
