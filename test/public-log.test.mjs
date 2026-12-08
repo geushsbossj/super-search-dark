@@ -36,3 +36,13 @@ test('من غير STATE_KEY ما بيتحفظش نص صريح على ريبو ع
   assert.ok(src.includes('ممنوع نص صريح'), 'التحذير مش موجود');
   assert.ok(/else git\(\['add', '-f', 'heartbeat\.txt'\]/.test(src), 'ما بيرفعش غير النبضة');
 });
+
+test('عطل الشبكة بيتقال صريح، والملف المش متاح كمان', () => {
+  assert.equal(errorTag('fetch failed'), 'الشبكة قطعت');
+  assert.equal(errorTag('الجزء 1 (4194 ميجا) مش متاح: Bad Request: wrong file_id or the file is temporarily unavailable'), 'تيليجرام: الملف مش متاح');
+});
+
+test('أعطال الشبكة ما بتتحولش لـ failed نهائي', () => {
+  const src = readFileSync(new URL('../runner/runtime.mjs', import.meta.url), 'utf8');
+  assert.match(src, /wrong file_id\|temporarily unavailable\|fetch failed/, 'الشبكة مش ضمن الأعطال المؤقتة');
+});

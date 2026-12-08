@@ -29,7 +29,8 @@ import { applyExtractedText } from '../src/core/extract.js';
 // أسامي الملفات اللي جوّه أرشيفه. النص الكامل بيتخزن في الداتابيز المشفّرة.
 export function errorTag(msg) {
   const m = String(msg || '');
-  if (/wrong file_id|temporarily unavailable/i.test(m)) return 'تيليجرام: الملف مش متاح';
+  if (/wrong file_id|temporarily unavailable|مش متاح/i.test(m)) return 'تيليجرام: الملف مش متاح';
+  if (/fetch failed|ECONNRESET|ETIMEDOUT|socket hang up|UND_ERR|aborted/i.test(m)) return 'الشبكة قطعت';
   if (/too many requests|retry after|\b429\b/i.test(m)) return '429';
   if (/file is too big/i.test(m)) return 'أكبر من الحد';
   if (/errno=2|listfile/i.test(m)) return '7-Zip listfile';
@@ -364,7 +365,9 @@ export function createRuntime(envIn) {
         log(`  ❌ ${label} — ${errorTag(reason)}`);
         // تيليجرام قال الملف مش متاح دلوقتي: ده مؤقت غالبًا، مش عيب في الملف.
         // بعد 4 محاولات بنسجّله فشل بسبب واضح بدل ما يفضل يلف في الطابور.
-        if (/wrong file_id|file is temporarily unavailable/i.test(reason)) {
+        // أي عطل مؤقت (شبكة أو ملف مش متاح) بيرجع الطابور بتأجيل — ما ينفعش
+        // يتحوّل لـ failed بسبب غلطة شبكة في الفحص السريع.
+        if (/wrong file_id|temporarily unavailable|fetch failed|ECONNRESET|ETIMEDOUT|socket hang up|UND_ERR|other side closed|aborted|ENOENT|مش متاح/i.test(reason)) {
           // العدّاد محفوظ في الداتابيز (attempts) عشان يفضل بين التشغيلات: ملف
           // ميت ما ياخدش 20 دقيقة من كل ساعة على الفاضي. الاستنى بيكبر: 15، 30، 60، 120…
           const tries = Number(job.attempts || 0) + 1;
