@@ -14,6 +14,9 @@
 // ═══════════════════════════════════════════════════════════════════════
 
 import { DatabaseSync } from 'node:sqlite';
+import { spawn } from 'node:child_process';
+import { cpus } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
@@ -21,6 +24,7 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 const DEFAULT_SEG_MAX = 120 * 1024 * 1024; // 120 ميجا للقطعة قبل ما نقفلها
 const MAX_LINE = 4000; // أطول سطر بنحفظه (سطر أطول بيتقص وبيتعلم)
 const SEG_FILE = (n) => `seg-${String(n).padStart(4, '0')}.db`;
+const SHARD_MIN_BYTES = Number(process.env.SHARD_MIN_BYTES || 20 * 1024 * 1024);
 const SEG_ASSET = (n) => `seg-${String(n).padStart(4, '0')}.enc`;
 
 export function openSegment(path) {
@@ -195,11 +199,61 @@ export function createCorpus({
     return { added: true, lines: n };
   }
 
-  // ── قفل القطعة الحالية ورفعها ──
-  async function close() {
-    if (!current) return null;
-    const seg = current;
-    current = null;
+  // ── ملف كبير: كل نواة تبني قطعتها لوحدها، والكل بيدخل نفس المانيڤست ──
+  // مفيش دمج: البحث أصلاً بيدوّر في كل القطع وبيجمع النتايج.
+  async function addSharded(uid, text, meta = {}, workers = 0) {
+    const body = String(text || '');
+    const size = Buffer.byteLength(body);
+    const cores = Number(workers) || Math.max(1, Math.min(4, cpus().length));
+    if (!body.trim() || cores <= 1 || size < SHARD_MIN_BYTES) return add(uid, body, meta);
+    const tmp = join(dir, `shards-${String(uid).replace(/[^\w-]/g, '_')}`);
+    mkdirSync(tmp, { recursive: true });
+    const bounds = [0];
+    for (let k = 1; k < cores; k += 1) {
+      const nl = body.indexOf('\n', Math.floor((size * k) / cores));
+      bounds.push(nl < 0 ? size : nl + 1);
+    }
+    bounds.push(size);
+    const parts = [];
+    for (let k = 0; k < cores; k += 1) {
+      const from = bounds[k];
+      const to = bounds[k + 1];
+      if (to <= from) continue;
+      const file = join(tmp, `part-${k + 1}.txt`);
+      writeFileSync(file, body.slice(from, to));
+      parts.push({ file, out: join(tmp, `seg-${k + 1}.db`) });
+    }
+    const t0 = Date.now();
+    const results = await Promise.all(
+      parts.map((p) => new Promise((res, rej) => {
+        const child = spawn(process.execPath, [
+          fileURLToPath(new URL('./index-chunk.mjs', import.meta.url)),
+          p.file, '0', String(statSync(p.file).size), p.out,
+          String(uid), String(meta.title || meta.clean_title || ''), String(meta.ext || ''),
+        ], { stdio: ['ignore', 'pipe', 'inherit'] });
+        let out = '';
+        child.stdout.on('data', (d) => { out += d; });
+        child.on('exit', (code) => (code === 0 ? res(JSON.parse(out.trim() || '{}')) : rej(new Error(`عامل ${p.out} وقف بـ ${code}`))));
+      })),
+    );
+    let total = 0;
+    const made = [];
+    for (const r of results) {
+      const n = nextN++;
+      const db = openSegment(r.out);
+      const seg = { n, db, path: r.out, items: 1, bytes: 0 };
+      segments.push(seg);
+      const sealed = await sealSegment(seg);
+      made.push(sealed);
+      total += Number(r.lines) || 0;
+    }
+    try { rmSync(tmp, { recursive: true, force: true }); } catch { /* مش قاتل */ }
+    log(`🧩 ${meta.title || uid}: ${total} سطر على ${made.length} قطعة في ${((Date.now() - t0) / 1000).toFixed(1)} ث`);
+    return { added: true, lines: total, segments: made.length };
+  }
+
+  // ── قفل قطعة ورفعها ──
+  async function sealSegment(seg) {
     try {
       seg.db.exec("INSERT INTO lines_fts(lines_fts) VALUES('optimize')");
       seg.db.exec('ANALYZE');
@@ -222,6 +276,13 @@ export function createCorpus({
     seg.bytes = bytes;
     try { await onManifest([...known.values()].sort((a, b) => a.n - b.n)); } catch { /* الحفظ مش قاتل */ }
     return meta;
+  }
+
+  async function close() {
+    if (!current) return null;
+    const seg = current;
+    current = null;
+    return sealSegment(seg);
   }
 
   // ── البحث: كل القطع، وكل نتيجة بترجع السطر اللي فوقه واللي تحته ──
@@ -301,5 +362,5 @@ export function createCorpus({
     return existsSync(dir) ? readdirSync(dir) : [];
   }
 
-  return { load, add, close, flush, search, stats, files, has, _segments: segments, _dir: dir };
+  return { load, add, addSharded, close, flush, search, stats, files, has, _segments: segments, _dir: dir };
 }

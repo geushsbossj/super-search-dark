@@ -351,7 +351,7 @@ async function main() {
       const rows = await store.smallCorpusItems(limit, scope || null);
       let n = 0;
       for (const r of rows) {
-        const saved = await corpus.add(r.uid, r.text_excerpt, {
+        const saved = await corpus.addSharded(r.uid, r.text_excerpt, {
           title: r.clean_title || r.title, ext: r.ext, lines: r.lines,
         });
         if (saved.added) { await store.markCorpus(r.uid); n += 1; }

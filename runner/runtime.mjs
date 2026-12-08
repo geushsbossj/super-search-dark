@@ -370,7 +370,7 @@ export function createRuntime(envIn) {
         const corp = corpusRef.value;
         if (corp && applied.status === 'done' && text) {
           try {
-            const saved = await corp.add(job.uid, text, {
+            const saved = await corp.addSharded(job.uid, text, {
             title: job.clean_title || job.title, ext: job.ext, lines: applied.lines,
           });
             if (saved.added) await store.markCorpus(job.uid);
