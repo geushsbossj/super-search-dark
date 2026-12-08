@@ -491,6 +491,16 @@ export function createSqlStore(db, options = {}) {
     return { lines: Number(row?.value || 0), files: Number(files?.n || 0), unknown: Number(unknown?.n || 0) };
   }
 
+
+  /** إعادة استخراج كل الملفات اللي عندها نص (بعد تغيير شكل النص) */
+  async function queueAllDone() {
+    const res = await run(
+      "UPDATE items SET text_status = 'queued', lines = 0, extract_error = NULL, updated_at = ? WHERE text_status = 'done'",
+      now(),
+    );
+    return Number(res?.meta?.changes ?? res?.changes ?? 0);
+  }
+
   /** عدّ السطور من النص المخزّن (للملفات اللي عندها نص بالفعل) */
   async function backfillLines() {
     const rows = await all(
@@ -566,7 +576,7 @@ export function createSqlStore(db, options = {}) {
     searchCandidates, recent, listRecent, listByCategory, listReview,
     takeJobs, ingestText,
     searchChunks, searchEntities, countMatches,
-    stats, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines,
+    stats, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone,
   };
 }
 

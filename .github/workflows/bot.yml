@@ -11,6 +11,9 @@ on:
       loop_seconds:
         description: 'مدة اللفة بالثواني (فاضي = الافتراضي)'
         required: false
+      requeue:
+        description: '1 = أعد استخراج كل الملفات اللي عندها نص'
+        required: false
 
 concurrency:
   group: reven-bot
@@ -77,6 +80,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           STATE_KEY: ${{ secrets.STATE_KEY }}
           LOOP_SECONDS: ${{ inputs.loop_seconds || '20700' }}
+          REQUEUE_TEXT: ${{ inputs.requeue || '' }}
           EXTRACT_LIMIT: '100'
           EXTRACT_INTERVAL_SECONDS: '30'
           EXTRACT_BUDGET_SECONDS: '240'

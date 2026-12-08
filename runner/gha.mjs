@@ -368,6 +368,11 @@ async function main() {
     log(`فحص الاسترجاع فشل: ${String(err?.message || err).slice(0, 120)}`);
   }
 
+  if (String(env.REQUEUE_TEXT || '') === '1') {
+    const n = await store.queueAllDone();
+    log(`إعادة استخراج: ${n} ملف اتحطوا في الطابور من جديد`);
+  }
+
   await workCycle();
 
   process.on('SIGTERM', requestStop);
