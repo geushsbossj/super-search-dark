@@ -35,3 +35,13 @@ check('قائمة فاضية', setStatus([]) === null, 'x');
 
 console.log(`\nالنتيجة: ${pass} نجح، ${fail} فشل`);
 process.exit(fail ? 1 : 0);
+
+// العنوان الخام هو اللي فيه رقم الجزء؛ الاسم النضيف بيشيله
+{
+  const raw = partOf('vidar_20251225.zip.002');
+  ok('الجزء بيتقري من العنوان الخام', raw && raw.base === 'vidar_20251225.zip' && raw.index === 2, JSON.stringify(raw));
+  const clean = partOf('vidar 20251225 zip');
+  ok('الاسم النضيف لوحده مش جزء', clean === null, JSON.stringify(clean));
+  const src = readFileSync(new URL('../runner/runtime.mjs', import.meta.url), 'utf8');
+  ok('الكود بيجرّب العنوان الخام الأول', /partOf\(job\.title\)/.test(src));
+}

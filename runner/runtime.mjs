@@ -186,7 +186,10 @@ export function createRuntime(envIn) {
           return;
         }
         // جزء أرشيف؟ لازم نتأكد إن المجموعة كاملة قبل أي تنزيل
-        const part = partOf(job.clean_title || job.title);
+        // ⚠️ العنوان الخام هو اللي فيه رقم الجزء (x.zip.002). الاسم النضيف
+        // بيتشال منه الامتداد، فكان كل جزء بيتعامل كملف لوحده ويتقال عليه
+        // "نوع مش مدعوم للاستخراج" بدل ما يتضم مع باقي المجموعة.
+        const part = partOf(job.title) || partOf(job.clean_title);
         if (part) {
           const st = setStatus(await store.listPartSet(part.base));
           if (!st || !st.complete) {
