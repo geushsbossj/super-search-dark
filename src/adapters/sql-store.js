@@ -492,6 +492,18 @@ export function createSqlStore(db, options = {}) {
   }
 
 
+
+  /** ملفات اتقفلت بسبب 429 من تيليجرام: بترجع الطابور لوحدها */
+  async function requeueFloodSkipped() {
+    const res = await run(
+      `UPDATE items SET text_status = 'queued', extract_error = NULL, updated_at = ?
+        WHERE text_status IN ('skipped','failed')
+          AND (extract_error LIKE '%retry after%' OR extract_error LIKE '%Too Many Requests%')`,
+      now(),
+    );
+    return Number(res?.meta?.changes ?? res?.changes ?? 0);
+  }
+
   /** إعادة استخراج كل الملفات اللي عندها نص (بعد تغيير شكل النص) */
   async function queueAllDone() {
     const res = await run(
@@ -576,7 +588,7 @@ export function createSqlStore(db, options = {}) {
     searchCandidates, recent, listRecent, listByCategory, listReview,
     takeJobs, ingestText,
     searchChunks, searchEntities, countMatches,
-    stats, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone,
+    stats, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped,
   };
 }
 

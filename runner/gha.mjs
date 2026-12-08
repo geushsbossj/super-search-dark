@@ -368,6 +368,13 @@ async function main() {
     log(`فحص الاسترجاع فشل: ${String(err?.message || err).slice(0, 120)}`);
   }
 
+  try {
+    const healed = await store.requeueFloodSkipped();
+    if (healed) log(`ملفات رجعت الطابور بعد 429: ${healed}`);
+  } catch (err) {
+    log(`إرجاع ملفات الـ 429 فشل: ${String(err?.message || err).slice(0, 120)}`);
+  }
+
   if (String(env.REQUEUE_TEXT || '') === '1') {
     const n = await store.queueAllDone();
     log(`إعادة استخراج: ${n} ملف اتحطوا في الطابور من جديد`);

@@ -121,6 +121,12 @@ export function createRuntime(envIn) {
   // استخراج بمجموعة عمّال: كذا ملف في نفس الوقت، والطابور بيتفضّى باستمرار.
   // كل ملف بيتحفظ لوحده أول ما يخلص، فإعادة التشغيل بتكمّل من مكانها.
   async function extractionPass(limit = 5, concurrency = Number(env.EXTRACT_CONCURRENCY || 1)) {
+    // تيليجرام بيرد 429 مع "retry after N" لما نطلب كتير. بنحترمه ونستنى بدل ما نحرق الملفات.
+    const floodUntil = Number(await store.getSetting('flood_until')) || 0;
+    if (floodUntil > Math.floor(Date.now() / 1000)) {
+      log(`استخراج: واقف لحد ${new Date(floodUntil * 1000).toISOString()} (تيليجرام طلب استنى)`);
+      return 0;
+    }
     const jobs = await store.takeJobs(limit);
     if (!jobs.length) return 0;
     const workers = Math.max(1, Math.min(concurrency, jobs.length));
@@ -176,7 +182,16 @@ export function createRuntime(envIn) {
       } catch (err) {
         const reason = String(err?.message || err).slice(0, 250);
         log(`  ❌ ${label} — ${reason}`);
-        await store.ingestText(job.uid, { status: 'skipped', error: reason, extracted_at: now() });
+        const flood = /too many requests|retry after|\b429\b/i.test(reason);
+        if (flood) {
+          // مش غلط في الملف: تيليجرام طلب استنى. الملف بيرجع الطابور، ومفيش محاولة بتتحرق.
+          const secs = Number((reason.match(/retry after (\d+)/i) || [])[1] || 60);
+          const until = Math.floor(Date.now() / 1000) + Math.max(30, secs);
+          await store.setSetting('flood_until', String(until));
+          await store.ingestText(job.uid, { status: 'queued', error: reason, extracted_at: now() });
+          return;
+        }
+        await store.ingestText(job.uid, { status: 'failed', error: reason, extracted_at: now() });
       }
     };
     await Promise.all(

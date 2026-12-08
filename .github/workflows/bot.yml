@@ -84,7 +84,7 @@ jobs:
           EXTRACT_LIMIT: '100'
           EXTRACT_INTERVAL_SECONDS: '30'
           EXTRACT_BUDGET_SECONDS: '240'
-          EXTRACT_CONCURRENCY: '8'
+          EXTRACT_CONCURRENCY: '2'
           BATCH_SIZE: '500'
         run: node runner/gha.mjs
 
