@@ -248,8 +248,8 @@ async function main() {
   // ── دورة الشغل: تصنيف وبعدين استخراج، كل 30 ثانية ──
   // قبل كده كان التصنيف كل دقيقة والاستخراج كل 90 ثانية، ولو حصل خطأ
   // كان بيتاكل في صمت والبوت يفضل ساكت والملفات "مستني دورها".
-  const extractLimit = Number(env.EXTRACT_LIMIT || 3);
-  const extractConcurrency = Number(env.EXTRACT_CONCURRENCY || 1);
+  const extractLimit = Number(env.EXTRACT_LIMIT || 50);
+  const extractConcurrency = Number(env.EXTRACT_CONCURRENCY || 8);
   const cycleEvery = Number(env.WORK_CYCLE_SECONDS || 30) * 1000;
   let cycling = false;
 
@@ -270,8 +270,16 @@ async function main() {
         if (Date.now() > deadline) { log(`تصنيف: وقفنا على ${total} — الباقي اللفة الجاية`); break; }
       }
       if (total) log(`تصنيف: خلّص ${total} ملف`);
-      const done = await extractionPass(extractLimit, extractConcurrency);
-      if (done) log(`استخراج: خلّص ${done} ملف`);
+      // الاستخراج بيكمّل لحد ما الطابور يفضى (أو الوقت يخلص)، مش دفعة ويسيب
+      const exDeadline = Date.now() + Number(env.EXTRACT_BUDGET_SECONDS || 240) * 1000;
+      let exTotal = 0;
+      for (;;) {
+        const done = await extractionPass(extractLimit, extractConcurrency);
+        exTotal += done;
+        if (!done) break;
+        if (Date.now() > exDeadline) { log(`استخراج: وقفنا على ${exTotal} — الباقي اللفة الجاية`); break; }
+      }
+      if (exTotal) log(`استخراج: خلّص ${exTotal} ملف`);
     } catch (err) {
       log(`دورة الشغل فشلت: ${String(err?.message || err).slice(0, 200)}`);
     } finally {

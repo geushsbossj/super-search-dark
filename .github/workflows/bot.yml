@@ -74,8 +74,9 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           STATE_KEY: ${{ secrets.STATE_KEY }}
           LOOP_SECONDS: '20700'
-          EXTRACT_LIMIT: '40'
-          EXTRACT_INTERVAL_SECONDS: '45'
+          EXTRACT_LIMIT: '100'
+          EXTRACT_INTERVAL_SECONDS: '30'
+          EXTRACT_BUDGET_SECONDS: '240'
           EXTRACT_CONCURRENCY: '8'
           BATCH_SIZE: '500'
         run: node runner/gha.mjs
