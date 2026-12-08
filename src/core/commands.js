@@ -589,6 +589,8 @@ export async function indexNew({ store, messenger }, chatId) {
   if (need.length) {
     try { await store.requeueCorpus(need.map((r) => r.uid)); } catch { /* الطابور هيمشي لوحده */ }
   }
+  // بنرفع طلب للـ runner: يسترجع أي ملف القناة ما وصلش للبوت (اترفع وهو واقف)
+  try { await store.setSetting('index_requested', String(Date.now())); } catch { /* مش قاتل */ }
   const msg = need.length
     ? `🧾 ${need.length} ملف جديد دخل الطابور. الفهرس القديم زي ما هو، والملفات بتظهر واحدة واحدة أول ما تخلص.`
     : '✅ مفيش جديد — كل اللي في القناة مفهرس خلاص.';

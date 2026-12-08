@@ -331,10 +331,14 @@ async function main() {
   const manifestKey = scope ? `corpus_manifest${scopeSlug}` : 'corpus_manifest';
   if (scope) log(`النطاق: قناة واحدة (…${scope.slice(-4)}) · كوربس ${corpusTag}`);
   else log('⚠️ مفيش نطاق متثبت لسه — الفهرس مفتوح على كل القنوات المسموحة');
-  // لو القناة فيها ملفات اترفعت قبل ما البوت يبقى أدمن، بنسترجعها لوحده
-  if (scope) {
+  // استرجاع ملفات القناة اللي البوت ما شفهاش (اترفعت وهو واقف، أو قبل ما يبقى أدمن).
+  // بيشتغل في البداية، وكل 5 دقايق، ولما حد يضغط زرار الفهرسة.
+  let lastRecover = 0;
+  async function recoverNow(reason = '') {
+    if (!scope) return 0;
+    lastRecover = Date.now();
     try {
-      await recoverChannelFiles({
+      const n = await recoverChannelFiles({
         chatId: scope,
         token: env.TELEGRAM_BOT_TOKEN,
         app,
@@ -343,10 +347,14 @@ async function main() {
         env,
         scan: Number(env.RECOVER_SCAN || 25),
       });
+      if (n && reason) log(`♻️ استرجاع (${reason}): ${n} ملف`);
+      return n;
     } catch (err) {
       log(`⚠️ استرجاع القناة فشل: ${String(err?.message || err).slice(0, 120)}`);
+      return 0;
     }
   }
+  await recoverNow('بداية التشغيل');
   const relStore = githubReleaseStore({ repo, token, tag: corpusTag, log: (m) => console.log(m) });
   let manifest = [];
   try { manifest = JSON.parse((await store.getSetting(manifestKey)) || '[]'); } catch { manifest = []; }
@@ -476,6 +484,17 @@ async function main() {
         cycling = false;
         return;
       }
+      // الزرار بيرفع طلب؛ بنستجيب له في أقرب لفة، والباقي مرة كل 5 دقايق
+      try {
+        const asked = Number((await store.getSetting('index_requested')) || 0);
+        const served = Number((await store.getSetting('index_served')) || 0);
+        if (asked > served) {
+          await recoverNow('زرار الفهرسة');
+          await store.setSetting('index_served', String(asked));
+        } else if (Date.now() - lastRecover > 5 * 60 * 1000) {
+          await recoverNow();
+        }
+      } catch { /* الاسترجاع مش قاتل */ }
       // التصنيف شغل محلي بحت: بنفضّي الطابور كله في لفة واحدة. السقف القديم
       // (8 ملفات في الدقيقة، جوه الكود نفسه) هو اللي كان بيخلي كل حاجة "مستني دورها".
       const deadline = Date.now() + Number(env.CLASSIFY_BUDGET_SECONDS || 25) * 1000;
