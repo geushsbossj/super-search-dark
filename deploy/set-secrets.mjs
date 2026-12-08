@@ -55,6 +55,26 @@ for (const [k, v] of Object.entries(wanted)) {
   await putSecret(k, v);
 }
 
+// القنوات المسموحة بتتقرا من vars في الـ workflow، مش من secrets.
+async function putVariable(name, value) {
+  const res = await api(`/repos/${repo}/actions/variables`, {
+    method: 'POST',
+    body: JSON.stringify({ name, value }),
+  });
+  if (res.status === 409) {
+    const upd = await api(`/repos/${repo}/actions/variables/${name}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ name, value }),
+    });
+    if (!upd.ok) throw new Error(`${name} ${upd.status}: ${await upd.text()}`);
+  } else if (!res.ok) {
+    throw new Error(`${name} ${res.status}: ${await res.text()}`);
+  }
+  console.log(`  ✔ ${name} (variable)`);
+}
+
+if (env.ALLOWED_CHANNELS) await putVariable('ALLOWED_CHANNELS', env.ALLOWED_CHANNELS);
+
 const enable = await api(`/repos/${repo}/actions/workflows/bot.yml/enable`, { method: 'PUT' });
 console.log(enable.ok ? '  ✔ الـ workflow اتفعّل' : `  ⚠️ تفعيل الـ workflow: ${enable.status}`);
 
