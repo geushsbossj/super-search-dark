@@ -25,14 +25,15 @@ jobs:
           set -e
           docker run -d --name tba -p 8081:8081 \
             -v "$RUNNER_TEMP/tba:/data" \
-            -e TELEGRAM_API_ID -e TELEGRAM_API_HASH \
-            aiogram/telegram-bot-api:latest --local --http-port=8081 --dir=/data
+            -e TELEGRAM_API_ID -e TELEGRAM_API_HASH -e TELEGRAM_LOCAL=1 \
+            aiogram/telegram-bot-api:latest --http-port=8081 --dir=/data
           for i in $(seq 1 60); do
             if curl -sf "http://127.0.0.1:8081/bot${TELEGRAM_BOT_TOKEN}/getMe" >/dev/null; then break; fi
             sleep 2
           done
           curl -s "http://127.0.0.1:8081/bot${TELEGRAM_BOT_TOKEN}/getMe" | head -c 120; echo
-          docker exec tba sh -lc 'telegram-bot-api --version 2>/dev/null || true' | head -2
+          docker inspect --format '{{json .Config.Env}} {{json .Config.Cmd}}' tba | head -c 600; echo
+          docker logs tba 2>&1 | head -12
       - name: قياس كل ملف
         run: |
           printf '%s\n' "$FILE_IDS" | while IFS= read -r FID; do
@@ -44,11 +45,24 @@ jobs:
             SZ=$(printf '%s' "$R" | python3 -c "import json,sys;print(json.load(sys.stdin).get('result',{}).get('file_size',''))" 2>/dev/null || true)
             echo "file_path=$P file_size=$SZ"
             if [ -n "$P" ]; then
-              START=$(date +%s)
-              curl -s -o /dev/null -w "download: http=%{http_code} bytes=%{size_download} speed=%{speed_download} time=%{time_total}\n" \
-                "http://127.0.0.1:8081/file/bot${TELEGRAM_BOT_TOKEN}/${P}"
-              END=$(date +%s)
-              echo "elapsed=$((END-START))s"
+              case "$P" in
+                /*)
+                  # الوضع المحلي بيرجّع مسار مطلق على الديسك
+                  echo "local_path=$P"
+                  ls -l "$P" 2>&1 | tail -1
+                  START=$(date +%s)
+                  cat "$P" > /dev/null && echo "read_through=ok"
+                  END=$(date +%s)
+                  echo "elapsed=$((END-START))s"
+                  ;;
+                *)
+                  START=$(date +%s)
+                  curl -s -o /dev/null -w "download: http=%{http_code} bytes=%{size_download} speed=%{speed_download} time=%{time_total}\n" \
+                    "http://127.0.0.1:8081/file/bot${TELEGRAM_BOT_TOKEN}/${P}"
+                  END=$(date +%s)
+                  echo "elapsed=$((END-START))s"
+                  ;;
+              esac
               df -h /tmp | tail -1
             fi
           done
