@@ -135,12 +135,26 @@ export function snapshotDb(store, dbPath) {
   }
 }
 
-// آخر 200 سطر من اللوج بتتحفظ مع الحالة، عشان أقدر أتابع من غير ما أستنى نهاية الـ job
+// آخر أسطر اللوج بتتحفظ مع الحالة، عشان أقدر أتابع من غير ما أستنى نهاية الـ job
+// السطور المتكررة بتتلخّص في سطر واحد: لفة بحث فاضية كانت بتمسح التاريخ كله.
 export function saveLogTail() {
   try {
-    const lines = readFileSync(LOG_PATH, 'utf8').split('\n');
+    const lines = readFileSync(LOG_PATH, 'utf8').split('\n').filter(Boolean);
+    const bodyOf = (l) => l.replace(/^(\d{4}-\d{2}-\d{2}T\S+\s+)+/, '');
+    const out = [];
+    let prev = null;
+    let run = 0;
+    for (const line of lines) {
+      const body = bodyOf(line);
+      if (prev === body) { run += 1; continue; }
+      if (run > 1) out.push(`… ${run - 1} سطر متكرر زي اللي فوق`);
+      out.push(line);
+      prev = body;
+      run = 1;
+    }
+    if (run > 1) out.push(`… ${run - 1} سطر متكرر زي اللي فوق`);
     // حزام أمان أخير: أي توكن وصل لحد هنا بيتشال قبل ما يتخزن
-    writeFileSync(join(STATE_DIR, 'log.txt'), redactToken(lines.slice(-200).join('\n')));
+    writeFileSync(join(STATE_DIR, 'log.txt'), redactToken(out.slice(-500).join('\n')));
   } catch { /* أول تشغيل: مفيش لوج لسه */ }
 }
 

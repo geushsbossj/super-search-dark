@@ -502,9 +502,12 @@ export function createRuntime(envIn) {
     // أرقام السحابة. لو بدأنا من offset محفوظ من تشغيل قديم، كل تحديث جديد
     // بيتحسب "قديم" ويتشال في صمت والبوت يفضل ساكت. فمحلياً بنبدأ من صفر.
     const localApi = /127\.0\.0\.1|localhost/i.test(String(env.TELEGRAM_API_BASE || ''));
+    // على السيرفر المحلي التأكيد المؤجل مابيشتغلش: الـ offset مش بيتحفظ،
+    // فبنفضل نسأل من نفس النقطة ونلف على نفس التحديث من غير توقف.
+    const durableMode = durable && !localApi;
     let offset = localApi ? 0 : Number(await store.getSetting('tg_offset')) || 0;
-    let confirm = durable ? offset : null; // null = التأكيد فوري (السلوك القديم)
-    if (durable) {
+    let confirm = durableMode ? offset : null; // null = التأكيد فوري (السلوك القديم)
+    if (durableMode) {
       // الحفظ الأول: نقطة البداية بتاعة اللي اتأكد خلاص
       setDurableOffset(offset);
       confirm = offset;
@@ -517,6 +520,7 @@ export function createRuntime(envIn) {
       try {
         const ask = confirm === null ? offset : confirm;
         const r = await messenger.getUpdates(ask, 25);
+        let progressed = 0;
         if (r.ok && Array.isArray(r.result) && r.result.length) {
           for (const update of r.result) {
             // اتشغّل خلاص في نفس التشغيل؟ ما نكررهوش
@@ -536,6 +540,7 @@ export function createRuntime(envIn) {
             }
             // بعد كل تحديث: لو العملية هتتقفل، ما نضيّعش اللي بعده
             if (!localApi) await store.setSetting('tg_offset', offset);
+            progressed += 1;
           }
         } else if (!r.ok) {
           const desc = String(r.description || 'فشل');
@@ -546,6 +551,8 @@ export function createRuntime(envIn) {
           if (m) log(`السحب واقف ${wait} ثانية (تيليجرام طلب كده)`);
           await new Promise((res) => setTimeout(res, wait * 1000));
         }
+        // دفعة كلها مكررة (مفيش جديد): نهدي شوية بدل ما نلف بسرعة على نفس الحاجة
+        if (r.ok && progressed === 0) await new Promise((res) => setTimeout(res, 500));
       } catch (err) {
         log(`خطأ في السحب: ${err.message}`);
         await new Promise((res) => setTimeout(res, 5000));
