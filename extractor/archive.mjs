@@ -30,8 +30,10 @@ const TEXTY_ENTRY_EXT = [
 ];
 const MAX_ENTRY_BYTES = 8 * 1024 * 1024; // أقصى حجم لملف واحد نقراه
 const MAX_SELECT_BYTES = 200 * 1024 * 1024; // أقصى مجموع نقراه من أرشيف واحد
-const MAX_SELECT_FILES = 60;
 const MAX_FILES = 40; // أقصى عدد ملفات نستخرجها من أرشيف واحد
+// نفس سقف الاستخراج بالظبط: لو اختارنا أكتر من كده، اللوج بيقول رقم
+// واللي بيتقرا فعلاً رقم تاني — وده بيخلّي الأرشيف يبان مقروء وهو مش مقروء
+const MAX_SELECT_FILES = MAX_FILES;
 const MAX_TOTAL_BYTES = 80 * 1024 * 1024;
 const TIMEOUT_MS = 45_000; // سقف الأرشيف الواحد
 
@@ -306,7 +308,12 @@ export function extractArchiveAtPath({ path: zipPath, ext, passwords = [], depth
     }
 
     // 2) امشي على اللي طلع: أرشيف جوه أرشيف، أو مستند عادي
-    const entries = walk(outDir).slice(0, MAX_FILES);
+    const walked = walk(outDir);
+    const entries = walked.slice(0, MAX_FILES);
+    // اللي فوق السقف بيتسجل، مش بيتشال في صمت
+    if (walked.length > entries.length) {
+      files.push({ name: '➕', status: 'skipped', count: walked.length - entries.length, reason: 'تعدّينا سقف عدد الملفات' });
+    }
     if (partial) files.push({ name: '⚠️', status: 'partial', reason: String(partial).slice(0, 200) });
     const parts = [];
     let bytes = 0;

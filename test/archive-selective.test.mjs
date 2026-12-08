@@ -23,6 +23,21 @@ z.close()
   ok('النص اتقرا', r.text.includes('alpha beta gamma') && r.text.includes('a,b,c'), JSON.stringify(r).slice(0, 160));
   ok('الملف الكبير مش مستخرج', !r.text.includes('\\x00'), 'binary leaked');
   ok('الملفين النصيين اتقروا', r.files.filter((f) => f.status === 'done').length === 2, JSON.stringify(r.files));
+  // أرشيف فيه ملفات نصية أكتر من السقف: الرقم اللي في اللوج لازم يساوي
+  // عدد الملفات اللي اتقرت فعلاً، وإلا بنقول للمالك حاجة مش صحيحة
+  const many = join(work, 'many.zip');
+  execFileSync('python3', ['-c', `
+import zipfile
+z = zipfile.ZipFile(${JSON.stringify(many)}, 'w')
+for i in range(100):
+    z.writestr('n%03d.txt' % i, 'line %d\\n' % i)
+z.close()
+`]);
+  const m = extractArchiveAtPath({ path: many, ext: 'zip', selective: true });
+  const claimed = Number((m.method.match(/· (\d+)\/(\d+)/) || [0, 0])[1]);
+  const read = m.files.filter((f) => f.status === 'done').length;
+  ok('رقم اللوج = عدد الملفات المقروءة', claimed === read && claimed > 0, `log=${claimed} read=${read}`);
+  ok('سقف الملفات محترم', read <= 40, String(read));
 } finally {
   rmSync(work, { recursive: true, force: true });
 }
