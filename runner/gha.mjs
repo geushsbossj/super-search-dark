@@ -193,7 +193,11 @@ async function main() {
   }, SAVE_EVERY_SECONDS * 1000);
 
   setInterval(() => app.handleTick().catch((e) => log(`tick: ${e.message}`)), 60_000);
-  setInterval(() => extractionPass(Number(env.EXTRACT_LIMIT || 3)).catch(() => {}), 90_000);
+  // كل قد إيه وكام ملف: الافتراضي 3 ملفات كل 90 ثانية = 120 ملف/ساعة،
+  // وده بطيء جداً على أرشيف بالآلاف. البوت بياخدها من الإعدادات.
+  const extractLimit = Number(env.EXTRACT_LIMIT || 3);
+  const extractEvery = Number(env.EXTRACT_INTERVAL_SECONDS || 90) * 1000;
+  setInterval(() => extractionPass(extractLimit).catch(() => {}), extractEvery);
   app.handleTick().catch(() => {});
 
   process.on('SIGTERM', requestStop);

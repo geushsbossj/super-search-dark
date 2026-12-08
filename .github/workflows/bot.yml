@@ -31,6 +31,10 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq poppler-utils ffmpeg
+          # أرشيفات zip/rar/7z محتاجة 7z. p7zip-rar مش دايماً متاح، فبنحاول وبنكمل.
+          sudo apt-get install -y -qq p7zip-full || true
+          sudo apt-get install -y -qq p7zip-rar || true
+          command -v 7z || command -v 7zz || echo "7z مش متاح" 
       - name: تشغيل
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -39,4 +43,6 @@ jobs:
           OWNER_IDS: ${{ vars.OWNER_IDS }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           LOOP_SECONDS: '20700'
+          EXTRACT_LIMIT: '10'
+          EXTRACT_INTERVAL_SECONDS: '45'
         run: node runner/gha.mjs
