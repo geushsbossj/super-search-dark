@@ -369,12 +369,18 @@ async function main() {
     onManifest: async (m) => { try { await store.setSetting(manifestKey, JSON.stringify(m)); } catch { /* الحفظ الجاي هياخده */ } },
     log: (m) => console.log(m),
   });
-  const corpusLoaded = await corpus.load();
+  // ⚠️ مش بنستنى تحميل الكوربس قبل ما نبدأ السحب: تحميل 800 ميجا بياخد
+  // دقيقتين، وفي الدقيقتين دول البوت كان أصمّ ومحدش بياخد رد. التحميل بيكمل
+  // في الخلفية، والسحب والرد بيبدأوا على طول.
   corpusRef.value = corpus;
-  {
+  const corpusLoading = corpus.load().then((corpusLoaded) => {
     const cs = corpus.stats();
     log(`كوربس: ${cs.segments} قطعة · ${cs.items} ملف · ${(cs.bytes / 1048576).toFixed(1)} ميجا (اتحمل ${corpusLoaded.loaded}، فشل ${corpusLoaded.failed})`);
-  }
+    return corpusLoaded;
+  }).catch((err) => {
+    log(`كوربس: التحميل فشل — ${String(err?.message || err).slice(0, 120)}`);
+    return { loaded: 0, failed: 0 };
+  });
   // الملفات الصغيرة (نصها ≤ سقف المقتطف): نصها الكامل محفوظ في الداتابيز
   // أصلاً، فبندخّلها الكوربس من غير تنزيل. ده بيوفّر جيجابايتات من إعادة القراية.
   async function seedSmall(limit = 400) {
@@ -714,12 +720,14 @@ async function main() {
     log(`إعادة استخراج: ${n} ملف اتحطوا في الطابور من جديد`);
   }
 
-  await workCycle();
-
   process.on('SIGTERM', requestStop);
   process.on('SIGINT', requestStop);
 
-  await pollLoop({ until, durable: true });
+  // السحب بيبدأ قبل أول دورة شغل، عشان الرد ما يستناش فهرسة ولا تحميل كوربس
+  const polling = pollLoop({ until, durable: true });
+
+  await workCycle();
+  await polling;
   clearInterval(saveTimer);
 
   try {
