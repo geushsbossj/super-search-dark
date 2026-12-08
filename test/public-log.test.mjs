@@ -29,3 +29,10 @@ test('اللوج ما بيطبعش عنوان الملف ولا نص الرسا�
   assert.ok(!/من \$\{who\}:/.test(src), 'نص الرسالة الجاية رجع في اللوج');
   assert.ok(src.includes('${errorTag(reason)}'), 'رسالة الخطأ الخام رجعت في اللوج');
 });
+
+test('من غير STATE_KEY ما بيتحفظش نص صريح على ريبو عام', () => {
+  const src = readFileSync(new URL('../runner/gha.mjs', import.meta.url), 'utf8');
+  assert.ok(!src.includes('copyFileSync(dbPath, join(STATE_DIR, STATE_FILE))'), 'مسار النص الصريح رجع');
+  assert.ok(src.includes('ممنوع نص صريح'), 'التحذير مش موجود');
+  assert.ok(/else git\(\['add', '-f', 'heartbeat\.txt'\]/.test(src), 'ما بيرفعش غير النبضة');
+});

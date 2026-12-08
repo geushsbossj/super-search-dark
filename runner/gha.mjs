@@ -170,15 +170,18 @@ export function saveState(dbPath) {
       rmSync(join(STATE_DIR, STATE_FILE), { force: true });
       rmSync(join(STATE_DIR, 'log.txt'), { force: true });
     } else {
-      console.log('⚠️ مفيش STATE_KEY — الحالة بتتحفظ من غير تشفير.');
-      copyFileSync(dbPath, join(STATE_DIR, STATE_FILE));
+      // الريبو عام: داتابيز مفتوحة فيه = فهرسه ومحتواه للعالم. لو المفتاح
+      // مش موجود بنخسر لفة، ما بنرفعش نص صريح أبداً.
+      console.log('🚨 مفيش STATE_KEY — الحالة مش هتتحفظ (الريبو عام، ممنوع نص صريح).');
+      try { rmSync(join(STATE_DIR, STATE_FILE), { force: true }); } catch { /* مش موجودة */ }
+      try { rmSync(join(STATE_DIR, 'log.txt'), { force: true }); } catch { /* مش موجودة */ }
     }
     git(['config', 'user.email', 'bot@users.noreply.github.com'], STATE_DIR);
     git(['config', 'user.name', 'reven archive bot'], STATE_DIR);
     // بنشيل أي نسخة قديمة من الفهرس، عشان ما يفضلش نص صريح في الشجرة
     try { git(['rm', '-q', '--cached', '--ignore-unmatch', STATE_FILE, 'log.txt'], STATE_DIR); } catch { /* مش موجودة */ }
     if (key) git(['add', '-f', STATE_ENC, LOG_ENC, 'heartbeat.txt'], STATE_DIR);
-    else git(['add', '-f', STATE_FILE, 'log.txt'], STATE_DIR);
+    else git(['add', '-f', 'heartbeat.txt'], STATE_DIR);
     try {
       git(['commit', '-q', '--amend', '--no-edit'], STATE_DIR);
     } catch {
