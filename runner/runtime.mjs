@@ -224,9 +224,16 @@ export function createRuntime(envIn) {
               const f = join(joinDir, `p${String(p.index).padStart(3, '0')}`);
               // الجزء الواحد ممكن يكون 4 جيجا: السيرفر المحلي بيقعد دقايق
               // بينزّله من تيليجرام قبل ما يخدمه، فلازم صبر طويل زي الملف الكبير.
-              const got = await withRetry(() => downloadFileToPath({
-                api: apiBase, token: env.TELEGRAM_BOT_TOKEN, fileId: p.file_id, dest: f, onPath: notePath,
-              }), { attempts: Number(env.BIG_RETRY_ATTEMPTS || 24), delayMs: 15000, fixedDelay: true });
+              // لو الجزء فشل، الخطأ لازم يقول أنهي جزء — عشان نعرف نصلّح إيه.
+              let got;
+              try {
+                got = await withRetry(() => downloadFileToPath({
+                  api: apiBase, token: env.TELEGRAM_BOT_TOKEN, fileId: p.file_id, dest: f, onPath: notePath,
+                }), { attempts: Number(env.PART_RETRY_ATTEMPTS || 48), delayMs: 15000, fixedDelay: true });
+              } catch (err) {
+                const mb = (Number(p.size || 0) / 1e6).toFixed(0);
+                throw new Error(`الجزء ${p.index} (${mb} ميجا) فشل تنزيله: ${String(err?.message || err).slice(0, 140)}`);
+              }
               log(`  ⬇️ ${label} — الجزء ${p.index}: ${(got / 1e6).toFixed(1)} ميجا`);
               paths.push(f);
             }

@@ -102,4 +102,10 @@ test('runtime بيتعامل مع نسخة السيرفر بعد done بس، و�
   assert.ok(declAt > workAt && declAt < firstTry, 'التعريف لازم يكون قبل الـ try');
 });
 
+test('فشل جزء في المجموعة بيقول أنهي جزء ومش بيخلط مع الملف الكبير', () => {
+  const src = readFileSync(new URL('../runner/runtime.mjs', import.meta.url), 'utf8');
+  assert.ok(src.includes('PART_RETRY_ATTEMPTS'), 'صبر الأجزاء لازم يكون منفصل');
+  assert.ok(/الجزء \$\{p\.index\}/.test(src), 'رسالة الفشل لازم تسمّي الجزء');
+});
+
 test.after(() => rmSync(root, { recursive: true, force: true }));
