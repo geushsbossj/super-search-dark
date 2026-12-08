@@ -87,6 +87,23 @@ sent.length = 0;
 await app.handleUpdate(msg('/help'));
 check('/help lists the typed commands', ['/s', '/domain', '/user', '/email', '/phone', '/ip', '/cookie', '/pass'].every((c) => sent[0].text.includes(c)), sent[0]?.text?.slice(0, 80));
 
+// ── العدّ الحقيقي: القايمة المقصوصة ما تقولش إنها كاملة ──
+const { searchAndReply } = await import('../src/core/commands.js');
+const exactCount = await store.countMatches({ tokens: ['routers'] });
+check('countMatches بترجّع عدد صحيح', exactCount >= 1, String(exactCount));
+const zeroCount = await store.countMatches({ tokens: ['zzzznotfound'] });
+check('countMatches صفر لما مفيش مطابقة', zeroCount === 0, String(zeroCount));
+const capped = { ...store, countMatches: async () => 500 };
+sent.length = 0;
+await searchAndReply({ store: capped, messenger, chatId: OWNER }, 'routers', null);
+const cappedText = sent.map((x) => String(x.text || x.caption || '')).join('\n');
+check('القايمة المقصوصة بتقول العدد الحقيقي', /500/.test(cappedText), cappedText.slice(0, 120));
+check('القايمة المقصوصة ما بتقولش "كلها في الملف"', !/كلها في الملف/.test(cappedText), cappedText.slice(0, 120));
+sent.length = 0;
+await searchAndReply({ store, messenger, chatId: OWNER }, 'routers', null);
+const fullText = sent.map((x) => String(x.text || '')).join('\n');
+check('لما العدد صغير ما فيش تحذير قص', !/مطابقة/.test(fullText), fullText.slice(0, 120));
+
 // ── أصحاب من الإعدادات: أول رسالة بتشتغل من غير /start ──
 const DB2 = '/tmp/reven-node-test2.db';
 rmSync(DB2, { force: true });

@@ -415,6 +415,34 @@ export function createSqlStore(db, options = {}) {
     );
   }
 
+  // العدد الحقيقي للملفات المطابقة، من غير سقف مرشحين.
+  // الفهرسة بترجع أول N بس، والرقم ده بيقول للمستخدم النتيجة كاملة كام.
+  async function countMatches({ tokens = [], kinds = null }) {
+    if (!tokens.length) return 0;
+    const expr = tokens.map((t) => `${String(t).slice(0, 20)}*`).join(' AND ');
+    const parts = [
+      `SELECT i.id AS id FROM items_fts JOIN items i ON i.id = items_fts.rowid WHERE items_fts MATCH ?`,
+      `SELECT c.item_id AS id FROM chunks_fts JOIN chunks c ON c.id = chunks_fts.rowid WHERE chunks_fts MATCH ?`,
+    ];
+    const binds = [expr, expr];
+    if (Array.isArray(kinds) && kinds.length) {
+      const clauses = [];
+      for (const tok of tokens.slice(0, 8)) {
+        const x = String(tok).slice(0, 20);
+        clauses.push('(e.norm = ? OR (e.norm >= ? AND e.norm <= ?))');
+        binds.push(x, x, `${x}\uffff`);
+      }
+      const kindBinds = kinds;
+      parts.push(`SELECT e.item_id AS id FROM entities e WHERE ${clauses.join(' AND ')} AND e.kind IN (${kindBinds.map(() => '?').join(',')})`);
+      binds.push(...kindBinds);
+    }
+    const row = await first(
+      `SELECT COUNT(*) AS n FROM (${parts.map((x) => `${x}`).join(' UNION ')})`,
+      ...binds,
+    );
+    return Number(row?.n) || 0;
+  }
+
   async function stats() {
     const byStatus = await all(
       'SELECT status, COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM items GROUP BY status',
@@ -458,7 +486,7 @@ export function createSqlStore(db, options = {}) {
     claimNext, finishItem,
     searchCandidates, recent, listRecent, listByCategory, listReview,
     takeJobs, ingestText,
-    searchChunks, searchEntities,
+    searchChunks, searchEntities, countMatches,
     stats, log,
   };
 }

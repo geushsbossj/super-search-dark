@@ -454,7 +454,16 @@ export async function searchAndReply({ store, messenger, chatId }, query, kinds 
   const quiet = Array.isArray(kinds) && kinds.includes('password');
   await messenger.sendText(chatId, quiet ? T.searchingQuiet() : T.searching(q));
   const full = await smartSearch(store, query, { limit: FULL, kinds });
-  const total = full.items.length + full.groups.length;
+  const shown = full.items.length + full.groups.length;
+  // العدد الحقيقي للمطابقات. الفهرس بيرجّع أول ألف مرشح بس، فمن غير العدّ
+  // ده كنا بنقول "كلها في الملف" وفيه مطابقات اتقصّت.
+  let exact = shown;
+  try {
+    if (typeof store.countMatches === 'function' && full.tokens && full.tokens.length) {
+      exact = Math.max(shown, await store.countMatches({ tokens: full.tokens, kinds }));
+    }
+  } catch { /* العدّ مش أساسي، بنكمل باللي معانا */ }
+  const total = Math.max(shown, exact);
 
   if (!total) {
     await messenger.sendText(chatId, T.findNone(query));
@@ -466,7 +475,9 @@ export async function searchAndReply({ store, messenger, chatId }, query, kinds 
     const sent = await messenger.sendDocument(chatId, {
       buffer: bytes,
       filename: `results-${query.replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 30)}.txt`,
-      caption: `${total} نتيجة لـ "${query}" — كلها في الملف`,
+      caption: total > shown
+        ? `${total} نتيجة لـ "${query}" — الملف فيه أول ${shown}`
+        : `${total} نتيجة لـ "${query}" — كلها في الملف`,
     });
     if (sent.ok) return { total, file: true };
   }
@@ -483,7 +494,8 @@ export async function searchAndReply({ store, messenger, chatId }, query, kinds 
 
   const items = full.items.slice(0, 20);
   const header = (T.RESULTS_HEADER[full.kind] || T.RESULTS_HEADER.exact)(items.length);
-  await messenger.sendText(chatId, `${header}\n\n${items.map((x) => T.found(x)).join('\n')}`);
+  const more = total > items.length ? `\n\n(فيه ${total} مطابقة، ببيّن أول ${items.length})` : '';
+  await messenger.sendText(chatId, `${header}\n\n${items.map((x) => T.found(x)).join('\n')}${more}`);
   return { total };
 }
 
