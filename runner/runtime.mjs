@@ -27,6 +27,8 @@ import { applyExtractedText } from '../src/core/extract.js';
 // فوق الحجم ده بنفكّ في worker لوحده (القياس في bench/extract-throughput.mjs)
 const WORKER_MIN_BYTES = Number(process.env.EXTRACT_WORKER_MIN_BYTES || 1048576);
 // سقف ضم المجموعات على الديسك (افتراضي 24 جيجا، ويتظبط من DISK_JOIN_MAX_BYTES)
+// فوق الحجم ده بننزّل الملف على الديسك ونفكّه من المسار بدل ما نحطه في الذاكرة
+const DISK_SINGLE_MIN = Number(process.env.DISK_SINGLE_MIN_BYTES || 268435456); // 256 ميجا
 const DISK_JOIN_OPTS = Number(process.env.DISK_JOIN_MAX_BYTES || 0) > 0
   ? { max: Number(process.env.DISK_JOIN_MAX_BYTES) }
   : {};
@@ -209,6 +211,25 @@ export function createRuntime(envIn) {
             joinedExt = setExt;
             log(`  📦 ${label} — اتضم ${(joinedBuffer.length / 1e6).toFixed(1)} ميجا، بنفتحه`);
           }
+        }
+        // ملف واحد كبير: الذاكرة مش مكانه. بننزّله على الديسك ونفكّه من المسار.
+        if (!joinedPath && !part && Number(job.size || 0) > DISK_SINGLE_MIN) {
+          const mb = (Number(job.size || 0) / 1e6).toFixed(0);
+          const freeB = freeDiskBytes('/tmp');
+          if (Number.isFinite(freeB) && freeB < Number(job.size) * 1.3 + 300 * 1024 * 1024) {
+            const reason = `مفيش مساحة كفاية لملف ${mb} ميجا (فاضي ${Math.floor(freeB / 1048576)} ميجا)`;
+            log(`  ⏭ ${label} — ${reason}`);
+            await store.ingestText(job.uid, { status: 'skipped', error: reason, extracted_at: now() });
+            return;
+          }
+          joinDir = mkdtempSync(join(tmpdir(), 'reven-big-'));
+          const dest = join(joinDir, `file.${job.ext || 'bin'}`);
+          log(`  💾 ${label} — ملف ${mb} ميجا: بننزّله على الديسك`);
+          await withRetry(() => downloadFileToPath({
+            api: apiBase, token: env.TELEGRAM_BOT_TOKEN, fileId: job.file_id, dest,
+          }));
+          joinedPath = dest;
+          joinedExt = job.ext;
         }
         const buffer = joinedPath ? null : joinedBuffer || (await downloadFile(job.file_id));
         // الملفات الصغيرة: الاستخراج فيها أسرع من تكلفة فتح worker (القياس في bench).

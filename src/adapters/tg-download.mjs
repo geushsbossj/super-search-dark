@@ -2,7 +2,7 @@
 //
 // الفرق المهم: السيرفر المحلي بيرجّع مسار مطلق على الديسك في getFile،
 // فمفيش تنزيل تاني ومفيش حد 20 ميجا. الملف بيتقري من الديسك وبعدين بيتشال.
-import { readFileSync, unlinkSync, statfsSync, copyFileSync, createWriteStream, statSync } from 'node:fs';
+import { readFileSync, unlinkSync, statfsSync, copyFileSync, createWriteStream, statSync, existsSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
@@ -33,12 +33,11 @@ export async function downloadFile({ api, token, fileId, fetchImpl = fetch }) {
 
   const path = String(info.result?.file_path || '');
   // سيرفر محلي: الملف على الديسك أصلاً — بنقريه وبنشيله ورانا
-  if (path.startsWith('/')) {
-    // ⚠️ مش بنمسح كاش السيرفر المحلي: هو بيفتكر إن الملف موجود عنده، فلو
-    // مسحناه بيرجّع نفس المسار تاني وبناخد ENOENT للأبد لنفس الـ file_id.
-    // السيرفر بينضف كاشه بنفسه، ومساحة الديسك بتتحرس قبل كل تنزيل.
-    return readFileSync(path);
-  }
+  // ⚠️ مسار السيرفر المحلي جوّه الكونتينر مش موجود على الجهاز اللي بيشغّل
+  // البوت، فبنقراه من الديسك بس لو موجود فعلًا، وإلا بننزّله بالـ HTTP من
+  // السيرفر المحلي نفسه (نفس البورت). ومش بنمسح كاش السيرفر: لو مسحناه
+  // بيفضل يرجّع مسار مش موجود لنفس الـ file_id.
+  if (path.startsWith('/') && existsSync(path)) return readFileSync(path);
   const dl = await fetchImpl(`${base}/file/bot${token}/${path}`);
   if (!dl.ok) throw new Error(`تحميل الملف رجّع ${dl.status}`);
   return Buffer.from(await dl.arrayBuffer());
@@ -61,7 +60,7 @@ export async function downloadFileToPath({ api, token, fileId, dest, fetchImpl =
   if (!info?.ok) throw new Error(info?.description || 'getFile فشل');
 
   const path = String(info.result?.file_path || '');
-  if (path.startsWith('/')) {
+  if (path.startsWith('/') && existsSync(path)) {
     copyFileSync(path, dest);
     return statSync(dest).size;
   }
