@@ -39,12 +39,15 @@ jobs:
         with:
           node-version: '22'
       - name: أدوات استخراج النص
+        # كل أمر بسقف وقت و«|| true»: لو مستودع apt اتعلّق (حصل مرة وقعد 13
+        # دقيقة والبوت واقف)، الخطوة بتكمّل والبوت بيقوم. أدوات ناقصة أحسن من
+        # بوت ميّت.
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq poppler-utils ffmpeg
+          timeout 180 sudo apt-get update -qq || echo "apt update اتأخر — بنكمل"
+          timeout 240 sudo apt-get install -y -qq poppler-utils ffmpeg || echo "poppler/ffmpeg مش متاحين — بنكمل"
           # أرشيفات zip/rar/7z محتاجة 7z. p7zip-rar مش دايماً متاح، فبنحاول وبنكمل.
-          sudo apt-get install -y -qq p7zip-full || true
-          sudo apt-get install -y -qq p7zip-rar || true
+          timeout 180 sudo apt-get install -y -qq p7zip-full || true
+          timeout 180 sudo apt-get install -y -qq p7zip-rar || true
           command -v 7z || command -v 7zz || echo "7z مش متاح" 
       # ── مساحة: الـ runner بييجي بأدوات مش محتاجينها (أندرويد، دوت نت، سويفت،
       # كاشات) وبنشيلها قبل أي حاجة عشان الملفات الكبيرة تلاقي مكان.
