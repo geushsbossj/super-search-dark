@@ -203,6 +203,18 @@ export function createCorpus({
     return hits.slice(0, limit);
   }
 
+  // الملف ده نصه موجود في الكوربس فعلاً؟ (بيمنع إعادة تنزيل ملف اتحفظ
+  // بس العلامة بتاعته ما اتكتبتش في الداتابيز)
+  function has(uid) {
+    const key = String(uid);
+    for (const seg of segments) {
+      try {
+        if (seg.db.prepare('SELECT 1 FROM lines WHERE uid = ? LIMIT 1').get(key)) return true;
+      } catch { /* قطعة مش مقروءة */ }
+    }
+    return false;
+  }
+
   // قفل القطعة الحالية لو كبرت عن حد معيّن (عشان النص يتثبت على الريسورس
   // بدل ما يستنى آخر التشغيل — تشغيل 5.7 ساعة معناه نص كتير معلّق).
   async function flush(minBytes = 0) {
@@ -226,5 +238,5 @@ export function createCorpus({
     return existsSync(dir) ? readdirSync(dir) : [];
   }
 
-  return { load, add, close, flush, search, stats, files, _segments: segments, _dir: dir };
+  return { load, add, close, flush, search, stats, files, has, _segments: segments, _dir: dir };
 }

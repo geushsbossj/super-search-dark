@@ -467,8 +467,15 @@ async function main() {
     lastCorpusQueue = nowS;
     try {
       const need = await store.needCorpus(60);
-      if (need.length) {
-        const n = await store.requeueCorpus(need.map((r) => r.uid));
+      const missing = [];
+      for (const r of need) {
+        // لو النص موجود في الكوربس فعلاً، العلامة بس اللي ضاعت — بنكتبها
+        // بدل ما ننزّل الملف كله تاني
+        if (corpus.has(r.uid)) { try { await store.markCorpus(r.uid); } catch { /* مش قاتل */ } }
+        else missing.push(r);
+      }
+      if (missing.length) {
+        const n = await store.requeueCorpus(missing.map((r) => r.uid));
         if (n) log(`♻️ ${n} ملف رجع للطابور عشان نصه الكامل يتحفظ`);
       }
     } catch { /* مش قاتل */ }
