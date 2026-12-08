@@ -493,6 +493,26 @@ export function createSqlStore(db, options = {}) {
 
 
 
+  /**
+   * نضيف رسايل الأخطاء المخزّنة من أي أثر للتوكن. رسالة خطأ واحدة كتبت مسار
+   * السيرفر المحلي، والمسار ده فيه التوكن — الداتابيز مشفّرة، وبرضه بنشيله.
+   * @param {(s:string)=>string} redact
+   * @returns {Promise<number>} عدد الصفوف اللي اتغيرت
+   */
+  async function scrubErrorTokens(redact) {
+    const rows = await all(
+      "SELECT uid, extract_error FROM items WHERE extract_error LIKE '%telegram-bot-api/%' OR extract_error LIKE '%bot%d%:%'",
+    );
+    let n = 0;
+    for (const r of rows) {
+      const clean = redact(String(r.extract_error || ''));
+      if (clean === r.extract_error) continue;
+      await run('UPDATE items SET extract_error = ? WHERE uid = ?', clean, r.uid);
+      n += 1;
+    }
+    return n;
+  }
+
   /** ملفات اتقفلت بسبب 429 من تيليجرام: بترجع الطابور لوحدها */
   async function requeueFloodSkipped() {
     const res = await run(
@@ -612,7 +632,7 @@ export function createSqlStore(db, options = {}) {
     searchCandidates, recent, listRecent, listByCategory, listReview,
     takeJobs, ingestText,
     searchChunks, searchEntities, countMatches,
-    stats, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped, listUnsupportedSkipped, listPartSet,
+    stats, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped, listUnsupportedSkipped, listPartSet, scrubErrorTokens,
   };
 }
 
