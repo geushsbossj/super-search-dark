@@ -184,9 +184,20 @@ export function saveState(dbPath) {
 }
 
 // ── 3) شغّل التشغيل اللي بعده على طول (عشان الفجوة تبقى ثواني) ──
+// اسم ملف الـ workflow اللي بيتنادى في الـ dispatch.
+// GITHUB_WORKFLOW فيه الاسم بس ("bot") والـ API بيرفضه بـ 404 — لازم اسم الملف.
+export function workflowFile(env = process.env) {
+  const ref = String(env.GITHUB_WORKFLOW_REF || '');
+  const m = ref.match(/\.github\/workflows\/([^@]+)@/);
+  if (m) return m[1];
+  const wf = String(env.GITHUB_WORKFLOW || '');
+  if (/\.ya?ml$/.test(wf)) return wf;
+  return 'bot.yml';
+}
+
 async function chainNextRun() {
   if (!repo || !token) return;
-  const workflow = process.env.GITHUB_WORKFLOW || 'bot.yml';
+  const workflow = workflowFile();
   const ref = process.env.GITHUB_REF_NAME || 'main';
   try {
     const res = await fetch(`https://api.github.com/repos/${repo}/actions/workflows/${workflow}/dispatches`, {
