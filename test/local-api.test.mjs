@@ -37,7 +37,8 @@ const api = `http://127.0.0.1:${server.address().port}`;
 
 const got = await downloadFile({ api, token: 't', fileId: 'BIG' });
 check('ملف 60 ميجا بيتقري من الديسك المحلي', got.length === bigSize, String(got.length));
-check('الملف المؤقت بيتشال بعد القراءة', !existsSync(bigPath));
+// اتغيّر عن قصد: مسح كاش السيرفر المحلي كان بيكسر عهده ويرجّع مسار مش موجود
+check('كاش السيرفر المحلي ما بيتشالش', existsSync(bigPath));
 const small = await downloadFile({ api, token: 't', fileId: 'SMALL' });
 check('التنزيل العادي من السيرفر الرسمي لسه شغال', String(small) === 'من السيرفر الرسمي', String(small));
 
