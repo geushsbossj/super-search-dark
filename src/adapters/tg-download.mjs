@@ -19,11 +19,26 @@ export function hostPathFor(filePath, env = process.env) {
   if (p.startsWith('/') && existsSync(p)) return p;
   const cdir = String(env.TBA_CONTAINER_DIR || '/data').replace(/\/+$/, '');
   const hdir = String(env.TBA_HOST_DIR || '');
-  if (hdir && p.startsWith(cdir + '/')) {
+  if (!hdir) return null;
+  if (p.startsWith(cdir + '/')) {
     const cand = join(hdir, p.slice(cdir.length + 1));
     if (existsSync(cand)) return cand;
   }
+  // احتياطي: آخر جزئين من المسار (documents/file_x) — السيرفر بيحط ملفاته
+  // تحت دليل فيه توكن البوت، فالدليل بالظبط مش مضمون.
+  const tail = p.split('/').filter(Boolean).slice(-2).join('/');
+  if (tail) {
+    const cand = join(hdir, tail);
+    if (existsSync(cand)) return cand;
+  }
   return null;
+}
+
+/** التوكن بيمشي جوّه المسار اللي السيرفر بيرجّعه — مش بنكتبه في أي لوج. */
+export function redactToken(s) {
+  return String(s || '')
+    .replace(/\d{6,}:[A-Za-z0-9_-]{30,}/g, '<التوكن>')
+    .replace(/(bot)\d{6,}:[A-Za-z0-9_-]{30,}/g, '$1<التوكن>');
 }
 
 /** المساحة الفاضية بالبايت. لو مش عارفين، بنرجّع ما لا نهاية (ما نمنعش شغل). */
@@ -60,7 +75,7 @@ export async function downloadFile({ api, token, fileId, fetchImpl = fetch }) {
   const host = hostPathFor(path);
   if (host) return readFileSync(host);
   const dl = await fetchImpl(`${base}/file/bot${token}/${path}`);
-  if (!dl.ok) throw new Error(`تحميل الملف رجّع ${dl.status} (${path.slice(0, 60)})`);
+  if (!dl.ok) throw new Error(`تحميل الملف رجّع ${dl.status} (${redactToken(path).slice(0, 70)})`);
   return Buffer.from(await dl.arrayBuffer());
 }
 
@@ -93,7 +108,7 @@ export async function downloadFileToPath({ api, token, fileId, dest, fetchImpl =
     return statSync(dest).size;
   }
   const dl = await fetchImpl(`${base}/file/bot${token}/${path}`);
-  if (!dl.ok) throw new Error(`تحميل الملف رجّع ${dl.status} (${path.slice(0, 60)})`);
+  if (!dl.ok) throw new Error(`تحميل الملف رجّع ${dl.status} (${redactToken(path).slice(0, 70)})`);
   await pipeline(Readable.fromWeb(dl.body), createWriteStream(dest));
   return statSync(dest).size;
 }

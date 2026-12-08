@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, statSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { hostPathFor, downloadFileToPath } from '../src/adapters/tg-download.mjs';
+import { hostPathFor, downloadFileToPath, redactToken } from '../src/adapters/tg-download.mjs';
 
 const root = mkdtempSync(join(tmpdir(), 'hp-'));
 const host = join(root, 'tba');
@@ -46,6 +46,18 @@ test('لو المسار مش موجود بيرجع للـ HTTP', async () => {
   };
   await assert.rejects(() => downloadFileToPath({ api: 'http://127.0.0.1:9', token: 't', fileId: 'x', dest, fetchImpl }), /404/);
   assert.equal(called, 1);
+});
+
+test('مسار السيرفر اللي فيه توكن البوت بيتلاقى من آخر جزئين', () => {
+  // السيرفر بيرجّع /var/lib/telegram-bot-api/<توكن>/documents/file_1.zip
+  const p = hostPathFor('/var/lib/telegram-bot-api/123456789:AAFfakefakefakefakefakefakefake/documents/file_1.zip', env);
+  assert.equal(p, join(host, 'documents', 'file_1.zip'));
+});
+
+test('التوكن ما بيتكتبش في رسالة الخطأ', () => {
+  const msg = redactToken('/var/lib/telegram-bot-api/123456789:AAFfakefakefakefakefakefakefake/documents/x.zip');
+  assert.ok(!msg.includes('AAFfake'), msg);
+  assert.ok(msg.includes('documents/x.zip'), msg);
 });
 
 test.after(() => rmSync(root, { recursive: true, force: true }));

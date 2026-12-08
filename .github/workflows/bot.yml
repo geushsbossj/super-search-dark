@@ -67,8 +67,11 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
         run: |
           set +e
+          # بنربط الدليلين: السيرفر بيحط ملفاته تحت دليل فيه توكن البوت،
+          # وده مش دايماً /data، فبنربط المكانين على نفس الدليل عندنا.
           docker run -d --name tba -p 8081:8081 \
             -v "$RUNNER_TEMP/tba:/data" \
+            -v "$RUNNER_TEMP/tba:/var/lib/telegram-bot-api" \
             -e TELEGRAM_API_ID -e TELEGRAM_API_HASH -e TELEGRAM_LOCAL=1 \
             aiogram/telegram-bot-api:latest --http-port=8081 --dir=/data
           # بنتأكد إن السيرفر بيرد على البورت، مش بـ getMe: getMe بيروح لتيليجرام
@@ -82,7 +85,7 @@ jobs:
           if [ "$ok" = "1" ]; then
             echo "TELEGRAM_API_BASE=http://127.0.0.1:8081" >> "$GITHUB_ENV"
             # المسار اللي السيرفر بيرجّعه جوّه الكونتينر، ومكانه الحقيقي على الجهاز
-            echo "TBA_CONTAINER_DIR=/data" >> "$GITHUB_ENV"
+            echo "TBA_CONTAINER_DIR=/var/lib/telegram-bot-api" >> "$GITHUB_ENV"
             echo "TBA_HOST_DIR=$RUNNER_TEMP/tba" >> "$GITHUB_ENV"
             echo "السيرفر المحلي شغال — مفيش حد حجم خالص"
           else
