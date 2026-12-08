@@ -24,6 +24,8 @@ export const BOT_COMMANDS = [
   { command: 'ip', description: 'بحث بـ IP' },
   { command: 'cookie', description: 'بحث بكوكيز' },
   { command: 'pass', description: 'بحث بباسورد أو user:pass' },
+  { command: 'lines', description: 'إجمالي سطور القناة' },
+  { command: 'big', description: 'أكبر ملفات القناة' },
   { command: 'help', description: 'كل الأوامر والشرح' },
 ];
 
@@ -216,6 +218,20 @@ async function handleUpdateInner({ store, messenger, config, origin }, update) {
         chatId,
         `${T.reviewHeader(rows.length)}\n${rows.map(T.found).join('\n')}`,
       );
+      return;
+    }
+
+    case '/lines': {
+      const t = await store.lineTotal();
+      await messenger.sendText(chatId, `إجمالي السطور: ${t.lines.toLocaleString('en-US')}\nمن ${t.files.toLocaleString('en-US')} ملف مفكوك.`);
+      return;
+    }
+
+    case '/big': {
+      const n = Math.max(1, Math.min(20, Number(arg) || 10));
+      const rows = await store.topBySize(n);
+      const body = rows.map((r, i) => `${i + 1}. ${r.clean_title || r.title} — ${(Number(r.size || 0) / 1e9).toFixed(2)} GB`).join('\n');
+      await messenger.sendText(chatId, `أكبر ${rows.length} ملف في القناة:\n\n${body}`);
       return;
     }
 

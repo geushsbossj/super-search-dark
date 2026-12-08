@@ -13,12 +13,12 @@ import { normalizeForSearch } from '../core/normalize.js';
 const ROW_FIELDS =
   'i.uid, i.clean_title, i.title, i.size, i.status, i.category, i.ext, i.tags, ' +
   'i.search_text, i.confidence, i.added_at, i.kind, i.needs_review, ' +
-  'i.text_status, i.text_excerpt, i.text_chars, i.extract_error';
+  'i.text_status, i.text_excerpt, i.text_chars, i.lines, i.extract_error';
 
 const ALLOWED_PATCH = [
   'title', 'clean_title', 'ext', 'category', 'tags', 'search_text',
   'confidence', 'needs_review', 'classified_at', 'mime_type', 'size',
-  'text_status', 'text_excerpt', 'text_chars', 'extracted_at', 'extract_error',
+  'text_status', 'text_excerpt', 'text_chars', 'lines', 'extracted_at', 'extract_error',
 ];
 
 const now = () => Math.floor(Date.now() / 1000);
@@ -304,6 +304,7 @@ export function createSqlStore(db, options = {}) {
       status: 'text_status',
       text_excerpt: 'text_excerpt',
       text_chars: 'text_chars',
+      lines: 'lines',
       search_text: 'search_text',
       extracted_at: 'extracted_at',
       error: 'extract_error',
@@ -315,9 +316,25 @@ export function createSqlStore(db, options = {}) {
       binds.push(patch[key] ?? null);
     }
     if (!sets.length) return;
+    // الإجمالي الجاري للسطور: بنطرح القديم ونضيف الجديد، من غير أي إعادة عدّ
+    let oldLines = 0;
+    if ('lines' in patch) {
+      const prev = await first('SELECT lines FROM items WHERE uid = ?', uid);
+      oldLines = Number(prev?.lines || 0);
+    }
     sets.push('updated_at = ?');
     binds.push(now(), uid);
     await run(`UPDATE items SET ${sets.join(', ')} WHERE uid = ?`, ...binds);
+    if ('lines' in patch) {
+      const delta = Number(patch.lines || 0) - oldLines;
+      if (delta !== 0) {
+        await run(
+          `INSERT INTO settings (key, value, updated_at) VALUES ('total_lines', ?, ?)
+           ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(settings.value AS INTEGER) + ? AS TEXT), updated_at = ?`,
+          String(Math.max(0, delta)), now(), delta, now(),
+        );
+      }
+    }
 
     // المقاطع والكيانات: بنمسح القديم ونكتب الجديد (عشان التكرار يبقى آمن)
     if (patch.chunks || patch.entities) {
@@ -443,6 +460,35 @@ export function createSqlStore(db, options = {}) {
     return Number(row?.n) || 0;
   }
 
+
+  /** أكبر ملفات القناة بالحجم — للعرض والطلب */
+  async function topBySize(limit = 10) {
+    return all(
+      `SELECT ${ROW_FIELDS}, i.file_id FROM items i ORDER BY i.size DESC LIMIT ?`,
+      Math.max(1, Math.min(100, Number(limit) || 10)),
+    );
+  }
+
+  /** الإجمالي الجاري لسطور القناة (بيتحدّث مع كل استخراج) */
+  async function lineTotal() {
+    const row = await first("SELECT value FROM settings WHERE key = 'total_lines'");
+    const files = await first('SELECT COUNT(*) AS n FROM items WHERE lines > 0');
+    return { lines: Number(row?.value || 0), files: Number(files?.n || 0) };
+  }
+
+  /** مصالحة كاملة: بيعيد جمع سطور كل الملفات ويصحّح الإجمالي */
+  async function reconcileLines() {
+    const row = await first('SELECT COALESCE(SUM(lines), 0) AS n, COUNT(*) AS f FROM items WHERE lines > 0');
+    const total = Number(row?.n || 0);
+    const before = Number((await first("SELECT value FROM settings WHERE key = 'total_lines'"))?.value || 0);
+    await run(
+      `INSERT INTO settings (key, value, updated_at) VALUES ('total_lines', ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      String(total), now(),
+    );
+    return { total, before, delta: total - before, files: Number(row?.f || 0) };
+  }
+
   async function stats() {
     const byStatus = await all(
       'SELECT status, COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM items GROUP BY status',
@@ -487,7 +533,7 @@ export function createSqlStore(db, options = {}) {
     searchCandidates, recent, listRecent, listByCategory, listReview,
     takeJobs, ingestText,
     searchChunks, searchEntities, countMatches,
-    stats, log,
+    stats, log, topBySize, lineTotal, reconcileLines,
   };
 }
 

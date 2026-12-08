@@ -67,6 +67,20 @@ export function planExtraction(item, maxBytes = MAX_DOWNLOAD_BYTES) {
   return { status: 'queued' };
 }
 
+
+/**
+ * عدد سطور النص الأصلي بالظبط — من غير أي تقدير.
+ * بنعدّ \n في النص الخام قبل أي تنضيف، و\r\n بيتحسب سطر واحد.
+ * ملف فاضي = 0 سطر، ونص من غير \n = سطر واحد.
+ */
+export function countLines(raw) {
+  const s = String(raw || '');
+  if (!s) return 0;
+  let n = 1;
+  for (let i = 0; i < s.length; i++) if (s.charCodeAt(i) === 10) n += 1;
+  return n;
+}
+
 /**
  * بيحوّل النص اللي رجع من الـ extractor لحقول الداتابيز.
  * النص بيتقصّر (السقف مهم لمساحة D1 المجانية) وبيتحول لنص بحث مطبع.
@@ -78,7 +92,7 @@ export function applyExtractedText(item, rawText, maxChars = DEFAULT_MAX_CHARS) 
     .trim();
 
   if (clean.length < 20) {
-    return { status: 'skipped', error: 'مفيش نص مفهوم جوه الملف', text_excerpt: '', text_chars: 0 };
+    return { status: 'skipped', error: 'مفيش نص مفهوم جوه الملف', text_excerpt: '', text_chars: 0, lines: countLines(rawText) };
   }
 
   const excerpt = clean.slice(0, maxChars);
@@ -93,6 +107,7 @@ export function applyExtractedText(item, rawText, maxChars = DEFAULT_MAX_CHARS) 
     status: 'done',
     text_excerpt: excerpt,
     text_chars: clean.length,
+    lines: countLines(rawText),
     search_text,
     chunks: splitChunks(excerpt),
     entities: [...extractEntities(excerpt), ...extractNumbers(excerpt)],

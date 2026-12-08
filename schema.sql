@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS items (
   text_status    TEXT    NOT NULL DEFAULT 'none',
   text_excerpt   TEXT    NOT NULL DEFAULT '',       -- أول EXTRACT_MAX_CHARS حرف من المحتوى
   text_chars     INTEGER NOT NULL DEFAULT 0,
+  lines          INTEGER NOT NULL DEFAULT 0,       -- عدد سطور الملف الأصلي بالظبط (64-بت)
   extracted_at   INTEGER,
   extract_error  TEXT,
 

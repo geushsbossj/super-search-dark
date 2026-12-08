@@ -1,6 +1,7 @@
 // اختبار استخراج النص على ملفات حقيقية (fixtures) + قواعد الـ extract.
 //   node test/extract.test.mjs
 
+import { countLines } from '../src/core/extract.js';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -77,6 +78,14 @@ check('النص بيتقصّر عند السقف', trimmed.text_excerpt.length =
 
 const empty = applyExtractedText(item, '   ', 1200);
 check('نص فاضي → skipped', empty.status === 'skipped', empty);
+
+
+// ── عدّ السطور: بالظبط، من غير تقدير ──
+check('ملف فاضي = 0 سطر', countLines('') === 0, String(countLines('')));
+check('نص من غير سطر جديد = سطر واحد', countLines('abc') === 1, String(countLines('abc')));
+check('3 سطور', countLines('a\nb\nc') === 3, String(countLines('a\nb\nc')));
+check('CRLF بيتحسب سطر واحد', countLines('a\r\nb\r\nc') === 3, String(countLines('a\r\nb\r\nc')));
+check('الاستخراج بيسجّل سطور النص الأصلي', applyExtractedText({ title: 'x.txt', ext: 'txt' }, 'سطر أول\nسطر تاني\nسطر تالت كمان').lines === 3, 'x');
 
 console.log(`\n${'─'.repeat(50)}`);
 console.log(`النتيجة: ${pass} نجح، ${failures.length} فشل`);
