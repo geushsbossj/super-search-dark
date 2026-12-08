@@ -75,8 +75,20 @@ function restoreState(dbPath) {
     const key = keyFromEnv(process.env);
     mkdirSync(dirname(dbPath), { recursive: true });
     if (existsSync(enc)) {
-      if (!key) throw new Error('الحالة مشفّرة ومفيش STATE_KEY — مش هقدر أفتحها');
-      const plain = decryptBuffer(readFileSync(enc), key);
+      // فشل الفك هنا قاتل: فهرس فاضي ما ينفعش يبان كأنه بداية عادية
+      if (!key) {
+        const e = new Error('الحالة مشفّرة ومفيش STATE_KEY — مش هقدر أفتحها');
+        e.fatal = true;
+        throw e;
+      }
+      let plain;
+      try {
+        plain = decryptBuffer(readFileSync(enc), key);
+      } catch (err) {
+        const e = new Error(`فك تشفير الحالة فشل: ${String(err.message).split('\n')[0]}`);
+        e.fatal = true;
+        throw e;
+      }
       writeFileSync(dbPath, plain);
       console.log(`الداتابيز المشفّرة رجعت من فرع ${branch} (${(plain.length / 1048576).toFixed(1)} ميجا).`);
       return true;
@@ -89,6 +101,12 @@ function restoreState(dbPath) {
     console.log('⚠️ الحالة القديمة كانت من غير تشفير — هتتشفر مع أول حفظ.');
     return true;
   } catch (err) {
+    // فشل الفك أو مفتاح ناقص: بنوقف التشغيل بدل ما نشغّل فهرس فاضي
+    if (err && err.fatal) {
+      console.error(`⛔ ${err.message}`);
+      console.error('⛔ التشغيل بيتوقف: فهرس فاضي أسوأ من مفيش تشغيل.');
+      process.exit(3);
+    }
     console.log(`مش قادر أجيب فرع الحالة (${String(err.message).split('\n')[0]}) — بداية جديدة.`);
     return false;
   }
