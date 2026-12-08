@@ -625,7 +625,7 @@ async function main() {
   setInterval(workCycle, cycleEvery);
   await reconcileIfDue(rt);
   setInterval(() => reconcileIfDue(rt), 30 * 60 * 1000);
-  // كل 5 دقايق: نبضة بالطابور، عشان أي وقفة تبان في اللوج بدل ما تكون صامتة
+  // كل دقيقتين: نبضة بالطابور، عشان أي وقفة تبان في اللوج بدل ما تكون صامتة
   setInterval(async () => {
     try {
       const st = await store.stats();
@@ -640,7 +640,7 @@ async function main() {
     } catch (err) {
       log(`النبضة فشلت: ${err.message}`);
     }
-  }, 300_000);
+  }, 120_000);
 
   // لو التشغيل اللي فات مقدرش يبعت اللي بعده، أول تشغيل جديد (من الـ cron) بيقول للمالك إنه رجع
   let recoveryTold = false;
