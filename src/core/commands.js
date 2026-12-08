@@ -593,7 +593,7 @@ export async function indexNew({ store, messenger }, chatId) {
   try { await store.setSetting('index_requested', String(Date.now())); } catch { /* مش قاتل */ }
   const msg = need.length
     ? `🧾 ${need.length} ملف جديد دخل الطابور. الفهرس القديم زي ما هو، وهبعتلك هنا النتيجة (كام ملف وكام سطر وكام ثانية) أول ما يخلصوا.`
-    : '✅ مفيش جديد — كل اللي في القناة مفهرس خلاص. مفيش أي سطر اتكرر.';
+    : '🔎 بمر على القناة وبفهرس أي جديد — هسترجع أي ملف البوت ما شافهوش، وهبعتلك النتيجة هنا.';
   await messenger.sendText(chatId, msg, inline ? channelKeyboard() : dmKeyboard());
   return { queued: need.length };
 }

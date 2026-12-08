@@ -334,7 +334,7 @@ async function main() {
   // استرجاع ملفات القناة اللي البوت ما شفهاش (اترفعت وهو واقف، أو قبل ما يبقى أدمن).
   // بيشتغل في البداية، وكل 5 دقايق، ولما حد يضغط زرار الفهرسة.
   let lastRecover = 0;
-  async function recoverNow(reason = '') {
+  async function recoverNow(reason = '', deep = false) {
     if (!scope) return 0;
     lastRecover = Date.now();
     try {
@@ -346,6 +346,7 @@ async function main() {
         log,
         env,
         scan: Number(env.RECOVER_SCAN || 25),
+        deep,
       });
       if (n && reason) log(`♻️ استرجاع (${reason}): ${n} ملف`);
       return n;
@@ -354,7 +355,8 @@ async function main() {
       return 0;
     }
   }
-  await recoverNow('بداية التشغيل');
+  // مسح واسع عند البداية: بيلقط أي ملف اترفع والبوت كان واقف
+  await recoverNow('بداية التشغيل', true);
   const relStore = githubReleaseStore({ repo, token, tag: corpusTag, log: (m) => console.log(m) });
   let manifest = [];
   try { manifest = JSON.parse((await store.getSetting(manifestKey)) || '[]'); } catch { manifest = []; }
@@ -491,7 +493,8 @@ async function main() {
         const served = Number((await store.getSetting('index_served')) || 0);
         if (asked > served) {
           indexReq = { at: Date.now(), before: await store.lineTotal(scope).catch(() => null) };
-          await recoverNow('زرار الفهرسة');
+          // الزرار بيمسح نافذة واسعة (لورا وقدام): أي ملف البوت ما شافهوش بيتلقط
+          await recoverNow('زرار الفهرسة', true);
           await store.setSetting('index_served', String(asked));
         } else if (Date.now() - lastRecover > 5 * 60 * 1000) {
           await recoverNow();

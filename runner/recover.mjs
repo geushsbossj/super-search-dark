@@ -2,7 +2,7 @@
 // تيليجرام مابيديش للبوتات تاريخ القناة، فبنحوّل الرسالة لنفس القناة، بناخد
 // الـ file_id من الرد، وبنمسح النسخة على طول، وبعدها بنمرّرها على مسار
 // الاستقبال العادي كأنها بوست جديد. مفيش أي خطوة على المستخدم.
-export async function recoverChannelFiles({ chatId, token, app, store, log = () => {}, env = {}, scan = 25 }) {
+export async function recoverChannelFiles({ chatId, token, app, store, log = () => {}, env = {}, scan = 25, deep = false }) {
   if (!chatId || !token) return 0;
   const base = String(env.TELEGRAM_API_BASE || 'https://api.telegram.org').replace(/\/+$/, '');
   const call = async (method, params) => {
@@ -18,23 +18,28 @@ export async function recoverChannelFiles({ chatId, token, app, store, log = () 
       return { ok: false, description: String(err?.message || err) };
     }
   };
-  let from = Number((await store.getSetting('recover_upto')) || 0) + 1;
-  if (!Number.isFinite(from) || from < 1) from = 1;
+  const anchor = Number((await store.getSetting('recover_upto')) || 0);
+  // عادي: من آخر نقطة اتفحصت لقدام. الزرار (deep): بنرجع لورا كمان، عشان نلقط
+  // أي رسالة البوت عمره ما شافها — اترفعت وهو واقف أو التحديث ضاع قبل ما يتحفظ.
+  const back = deep ? Math.max(0, Number(env.RECOVER_BACK || 40)) : 0;
+  const from = Math.max(1, anchor + 1 - back);
+  const to = Math.max(anchor, from) + (deep ? Math.max(scan, 60) : scan);
   let found = 0;
   let misses = 0;
-  for (let id = from; id <= from + scan; id += 1) {
+  for (let id = from; id <= to; id += 1) {
     const fw = await call('forwardMessage', { chat_id: chatId, from_chat_id: chatId, message_id: id });
     if (!fw?.ok) {
-      await store.setSetting('recover_upto', String(id));
       misses += 1;
-      if (misses >= 5) break; // خلصنا آخر القناة
+      // في المسح العادي بنقف بعد 5 فاضي (خلصت القناة). في الزرار بنكمّل النافذة
+      // كلها، عشان فجوة في الأرقام ما تمنعش ملف جديد بعدها.
+      if (!deep && misses >= 5) break;
       continue;
     }
     misses = 0;
+    if (id > anchor) await store.setSetting('recover_upto', String(id));
     const msg = fw.result;
     // النسخة بتتمسح على طول: القناة مابتفضلش فيها حاجة زيادة
     try { await call('deleteMessage', { chat_id: chatId, message_id: msg.message_id }); } catch { /* مش قاتل */ }
-    await store.setSetting('recover_upto', String(id));
     const hasFile = Boolean(msg.document || msg.video || msg.audio || msg.voice);
     if (!hasFile) continue;
     const post = { ...msg, message_id: id, chat: { ...(msg.chat || {}), id: Number(chatId), type: 'channel' } };
