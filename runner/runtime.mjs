@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/app.js';
-import { downloadFile as downloadFileCore, freeDiskBytes, downloadFileToPath, withRetry, redactToken, dropCachedCopy } from '../src/adapters/tg-download.mjs';
+import { downloadFile as downloadFileCore, freeDiskBytes, downloadFileToPath, withRetry, redactToken, dropCachedCopy, probeFile } from '../src/adapters/tg-download.mjs';
 import { concatToFile } from '../src/adapters/disk-join.mjs';
 import { guessPasswords, variants, sourceOf } from '../src/core/password-guess.mjs';
 import { installCommands as coreInstallCommands } from '../src/core/commands.js';
@@ -249,6 +249,17 @@ export function createRuntime(envIn) {
               return;
             }
             log(`  💾 ${label} — بضم ${st.parts.length} جزء (${gb} جيجا) على الديسك`);
+            // فحص سريع لكل جزء قبل ما ننزّل أي بايت: جزء واحد ميت كان بيكلّف
+            // ربع ساعة تنزيل على الفاضي في كل محاولة، والمجموعة دي بتفضل في
+            // أول الطابور.
+            for (const p of st.parts) {
+              try {
+                await probeFile({ api: apiBase, token: env.TELEGRAM_BOT_TOKEN, fileId: p.file_id });
+              } catch (err) {
+                const mb = (Number(p.size || 0) / 1e6).toFixed(0);
+                throw new Error(`الجزء ${p.index} (${mb} ميجا) مش متاح: ${String(err?.message || err).slice(0, 120)}`);
+              }
+            }
             joinDir = mkdtempSync(join(tmpdir(), 'reven-join-'));
             const dest = join(joinDir, `set.${setExt}`);
             const paths = [];

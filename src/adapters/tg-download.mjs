@@ -140,6 +140,25 @@ export async function downloadFile({ api, token, fileId, fetchImpl = fetch }) {
 }
 
 /**
+ * فحص سريع قبل أي تنزيل: getFile بس، من غير ما ننزّل بايت.
+ * بيرمي لو الملف مش موجود عند تيليجرام — عشان ما نحرقش ربع ساعة على مجموعة
+ * أجزاء نصها ميت.
+ * @returns {Promise<{path:string, size:number}>}
+ */
+export async function probeFile({ api, token, fileId, fetchImpl = fetch }) {
+  const base = String(api || 'https://api.telegram.org').replace(/\/+$/, '');
+  const info = await (
+    await fetchImpl(`${base}/bot${token}/getFile`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ file_id: fileId }),
+    })
+  ).json();
+  if (!info?.ok) throw new Error(info?.description || 'getFile فشل');
+  return { path: String(info.result?.file_path || ''), size: Number(info.result?.file_size || 0) };
+}
+
+/**
  * نفس التنزيل، بس على الديسك: مفيش بافر في الذاكرة.
  * مع السيرفر المحلي الملف على الديسك أصلاً، فبننسخه بدل ما نقراه كله.
  * @returns {Promise<number>} حجم الملف الناتج بالبايت
@@ -205,6 +224,10 @@ export async function withRetry(fn, { attempts = 10, delayMs = 3000, fixedDelay 
       lastErr = err;
       const msg = `${String(err?.code || '')} ${String(err?.message || err)} ${String(err?.cause?.code || '')} ${String(err?.cause?.message || '')}`;
       if (!TRANSIENT.test(msg)) throw err;
+      // "الملف مش متاح" بيرجع من getFile على طول — مش تنزيل اتقطع. لو لسه
+      // مش متاح بعد 3 محاولات، المشكلة في الملف نفسه مش في الشبكة: بنسيب
+      // الطابور يأجله بدل ما نحرق 12 دقيقة على الفاضي.
+      if (/wrong file_id|temporarily unavailable/i.test(msg) && attempt >= 3) throw err;
       const wait = fixedDelay ? delayMs : delayMs * attempt;
       await new Promise((r) => setTimeout(r, wait));
     }
