@@ -498,7 +498,11 @@ export function createRuntime(envIn) {
   }
 
   async function pollLoop({ until = Infinity, onCycle, durable = false } = {}) {
-    let offset = Number(await store.getSetting('tg_offset')) || 0;
+    // سيرفر تيليجرام المحلي بيتبني من الأول كل تشغيل، وأرقام تحديثاته مش نفس
+    // أرقام السحابة. لو بدأنا من offset محفوظ من تشغيل قديم، كل تحديث جديد
+    // بيتحسب "قديم" ويتشال في صمت والبوت يفضل ساكت. فمحلياً بنبدأ من صفر.
+    const localApi = /127\.0\.0\.1|localhost/i.test(String(env.TELEGRAM_API_BASE || ''));
+    let offset = localApi ? 0 : Number(await store.getSetting('tg_offset')) || 0;
     let confirm = durable ? offset : null; // null = التأكيد فوري (السلوك القديم)
     if (durable) {
       // الحفظ الأول: نقطة البداية بتاعة اللي اتأكد خلاص
@@ -516,7 +520,10 @@ export function createRuntime(envIn) {
         if (r.ok && Array.isArray(r.result) && r.result.length) {
           for (const update of r.result) {
             // اتشغّل خلاص في نفس التشغيل؟ ما نكررهوش
-            if (confirm !== null && update.update_id < offset) continue;
+            if (confirm !== null && update.update_id < offset) {
+              log(`⏭️ تحديث ${update.update_id} أقدم من ${offset} — اتخطى`);
+              continue;
+            }
             offset = update.update_id + 1;
             try {
               const kind = update.channel_post ? 'channel_post' : update.message ? 'message' : Object.keys(update).filter((k) => k !== 'update_id')[0] || 'other';
@@ -528,7 +535,7 @@ export function createRuntime(envIn) {
               log(`خطأ في تحديث ${update.update_id}: ${err.message}`);
             }
             // بعد كل تحديث: لو العملية هتتقفل، ما نضيّعش اللي بعده
-            await store.setSetting('tg_offset', offset);
+            if (!localApi) await store.setSetting('tg_offset', offset);
           }
         } else if (!r.ok) {
           const desc = String(r.description || 'فشل');

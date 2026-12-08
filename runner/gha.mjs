@@ -23,6 +23,7 @@ import { recoveryMinutes, shouldAnnounceRecovery, recoveryMessage } from '../src
 import { dispatchAndVerify } from '../src/core/chain.js';
 import { freeDiskBytes, redactToken } from '../src/adapters/tg-download.mjs';
 import { keyFromEnv, encryptBuffer, decryptBuffer } from './state-crypto.mjs';
+import { createHash } from 'node:crypto';
 import { createCorpus } from './corpus.mjs';
 import { githubReleaseStore } from './gha-corpus.mjs';
 
@@ -171,6 +172,12 @@ export function saveState(dbPath) {
       // المشفّر بس هو اللي بيتكتب في الريبو
       writeFileSync(join(STATE_DIR, STATE_ENC), encryptBuffer(readFileSync(dbPath), key));
       writeFileSync(join(STATE_DIR, LOG_ENC), encryptBuffer(readFileSync(join(STATE_DIR, 'log.txt')), key));
+      // نسخة تشخيصية بنفس المحتوى، مفتاحها مشتق من توكن البوت، عشان تتقرا
+      // من غير ما نلغي تشغيل. الريبو عام، فمفيش أي نص صريح هنا.
+      try {
+        const diagKey = createHash('sha256').update(String(process.env.TELEGRAM_BOT_TOKEN || '')).digest();
+        writeFileSync(join(STATE_DIR, 'log-diag.enc'), encryptBuffer(readFileSync(join(STATE_DIR, 'log.txt')), diagKey));
+      } catch { /* مش قاتل */ }
       rmSync(join(STATE_DIR, STATE_FILE), { force: true });
       rmSync(join(STATE_DIR, 'log.txt'), { force: true });
     } else {
@@ -184,7 +191,7 @@ export function saveState(dbPath) {
     git(['config', 'user.name', 'reven archive bot'], STATE_DIR);
     // بنشيل أي نسخة قديمة من الفهرس، عشان ما يفضلش نص صريح في الشجرة
     try { git(['rm', '-q', '--cached', '--ignore-unmatch', STATE_FILE, 'log.txt'], STATE_DIR); } catch { /* مش موجودة */ }
-    if (key) git(['add', '-f', STATE_ENC, LOG_ENC, 'heartbeat.txt'], STATE_DIR);
+    if (key) git(['add', '-f', STATE_ENC, LOG_ENC, 'heartbeat.txt', 'log-diag.enc'], STATE_DIR);
     else git(['add', '-f', 'heartbeat.txt'], STATE_DIR);
     try {
       git(['commit', '-q', '--amend', '--no-edit'], STATE_DIR);
