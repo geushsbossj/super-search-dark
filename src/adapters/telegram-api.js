@@ -60,7 +60,7 @@ export function createTelegramMessenger(env) {
         form.set('chat_id', String(chatId));
         if (caption) form.set('caption', caption.slice(0, 1000));
         form.set('document', new Blob([buffer], { type: 'text/plain; charset=utf-8' }), filename);
-        const res = await fetch(`${api}/bot${token}/sendDocument`, { method: 'POST', body: form });
+        const res = await fetch(`${base}/bot${token}/sendDocument`, { method: 'POST', body: form });
         const j = await res.json().catch(() => ({}));
         return { ok: Boolean(j.ok), description: j.description };
       } catch (err) {
