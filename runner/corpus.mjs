@@ -270,13 +270,27 @@ export function createCorpus({
     let asset = null;
     let bytes = raw.length;
     if (upload) {
-      try {
-        const gz = gzipSync(raw, { level: 6 });
-        const res = await upload(SEG_ASSET(seg.n), gz);
-        asset = res?.asset || SEG_ASSET(seg.n);
-        bytes = res?.bytes || gz.length;
-      } catch (err) {
-        log(`⚠️ رفع القطعة ${seg.n} فشل: ${String(err?.message || err).slice(0, 120)}`);
+      const gz = gzipSync(raw, { level: 6 });
+      // رقم القطعة ممكن يتكرر بعد إعادة تشغيل: المانيفست بيرجع من آخر حفظ،
+      // والريل ممكن يكون فيه أسماء اترفعت من تشغيل اتقفل قبل ما يحفظ.
+      // 422 معناها الاسم موجود — بناخد رقم جديد بدل ما نضيّع الكتابة.
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        try {
+          const res = await upload(SEG_ASSET(seg.n), gz);
+          asset = res?.asset || SEG_ASSET(seg.n);
+          bytes = res?.bytes || gz.length;
+          break;
+        } catch (err) {
+          const msg = String(err?.message || err);
+          const dup = /422|already_exists|already exists/i.test(msg);
+          if (dup && attempt < 4) {
+            log(`↻ اسم القطعة ${seg.n} موجود بالفعل — بجرب ${seg.n + 1}`);
+            seg.n = nextN++;
+            continue;
+          }
+          log(`⚠️ رفع القطعة ${seg.n} فشل: ${msg.slice(0, 120)}`);
+          break;
+        }
       }
     }
     const meta = { n: seg.n, asset, items: seg.items, bytes, raw_bytes: raw.length };
