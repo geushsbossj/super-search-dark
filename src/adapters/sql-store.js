@@ -721,13 +721,29 @@ export function createSqlStore(db, options = {}) {
     return true;
   }
   async function needCorpus(limit = 20) {
+    // بس الملفات اللي نصها اتقصّ فعلاً (أكبر من سقف المقتطف). الأصغر من كده
+    // نصه الكامل موجود في الداتابيز أصلاً، فمش محتاج ننزّله تاني.
     return all(
       `SELECT uid FROM items
         WHERE text_status = 'done' AND COALESCE(lines, 0) > 0 AND COALESCE(corpus_at, 0) = 0
+          AND COALESCE(text_chars, 0) > 20000
         ORDER BY COALESCE(lines, 0) DESC LIMIT ?`,
       limit,
     );
   }
+  // الملفات الصغيرة: نصها الكامل موجود في text_excerpt، فبتتحط في الكوربس
+  // من غير ما ننزّل الملف تاني.
+  async function smallCorpusItems(limit = 200) {
+    return all(
+      `SELECT uid, text_excerpt, text_chars FROM items
+        WHERE text_status = 'done' AND COALESCE(corpus_at, 0) = 0
+          AND COALESCE(text_chars, 0) > 0 AND COALESCE(text_chars, 0) <= 20000
+          AND length(COALESCE(text_excerpt, '')) > 0
+        ORDER BY text_chars DESC LIMIT ?`,
+      limit,
+    );
+  }
+
   async function requeueCorpus(uids = []) {
     let n = 0;
     for (const uid of uids) {
@@ -749,7 +765,7 @@ export function createSqlStore(db, options = {}) {
     claimNext, finishItem,
     searchCandidates, recent, listRecent, listByCategory, listReview,
     takeJobs, ingestText, deferItem,
-    searchChunks, searchEntities, countMatches, markCorpus, needCorpus, requeueCorpus,
+    searchChunks, searchEntities, countMatches, markCorpus, needCorpus, requeueCorpus, smallCorpusItems,
     stats, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped, listUnsupportedSkipped, listPartSet, markPartsJoined, markJoinedPartsAll, countByFileId, scrubErrorTokens,
   };
 }

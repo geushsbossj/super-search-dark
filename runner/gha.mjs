@@ -283,6 +283,25 @@ async function main() {
     const cs = corpus.stats();
     log(`كوربس: ${cs.segments} قطعة · ${cs.items} ملف · ${(cs.bytes / 1048576).toFixed(1)} ميجا (اتحمل ${corpusLoaded.loaded}، فشل ${corpusLoaded.failed})`);
   }
+  // الملفات الصغيرة (نصها ≤ سقف المقتطف): نصها الكامل محفوظ في الداتابيز
+  // أصلاً، فبندخّلها الكوربس من غير تنزيل. ده بيوفّر جيجابايتات من إعادة القراية.
+  async function seedSmall(limit = 400) {
+    try {
+      const rows = await store.smallCorpusItems(limit);
+      let n = 0;
+      for (const r of rows) {
+        const saved = await corpus.add(r.uid, r.text_excerpt);
+        if (saved.added) { await store.markCorpus(r.uid); n += 1; }
+      }
+      if (n) log(`📥 ${n} ملف صغير دخل الكوربس من غير تنزيل`);
+      return n;
+    } catch (err) {
+      log(`⚠️ تعبئة الصغيرة فشلت: ${String(err?.message || err).slice(0, 100)}`);
+      return 0;
+    }
+  }
+  await seedSmall(600);
+
   // الملفات اللي اتستخرجت والنص الكامل بتاعها مش محفوظ: بترجع للطابور شوية
   // بشوية كل تشغيل، لحد ما الكوربس يبقى فيه نص كل حاجة.
   try {
@@ -441,6 +460,7 @@ async function main() {
         if (n) log(`♻️ ${n} ملف رجع للطابور عشان نصه الكامل يتحفظ`);
       }
     } catch { /* مش قاتل */ }
+    await seedSmall(400);
     // نص اتجمع من غير ما يتثبت؟ بنقفل القطعة وبنرفعها لو عدّت 20 ميجا
     try { await corpus.flush(20 * 1024 * 1024); } catch { /* الرفع الجاي هياخده */ }
   };
