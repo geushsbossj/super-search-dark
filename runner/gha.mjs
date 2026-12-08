@@ -232,6 +232,31 @@ async function chainNextRun() {
 }
 
 
+// ── مصالحة السطور كل 12 ساعة: إعادة جمع كاملة + رسالة واحدة للمالك ──
+async function reconcileIfDue(ctx) {
+  const { store, messenger, env, log } = ctx || {};
+  try {
+    const every = Number(env.RECONCILE_HOURS || 12) * 3600;
+    const last = Number(await store.getSetting('last_reconcile_at')) || 0;
+    const t = Math.floor(Date.now() / 1000);
+    if (last && t - last < every) return;
+    const r = await store.reconcileLines();
+    await store.setSetting('last_reconcile_at', String(t));
+    const fmt = (x) => Number(x || 0).toLocaleString('en-US');
+    const delta = r.delta >= 0 ? `+${fmt(r.delta)}` : fmt(r.delta);
+    const owner = await store.getSetting('owner_id');
+    if (owner && messenger) {
+      await messenger.sendText(
+        owner,
+        `تقرير السطور:\nإجمالي السطور: ${fmt(r.total)}\nمن ${fmt(r.files)} ملف.\nالفرق من آخر تقرير: ${delta} سطر.`,
+      );
+    }
+    log(`مصالحة السطور: ${r.total} (كان ${r.before})`);
+  } catch (err) {
+    log(`مصالحة السطور فشلت: ${String(err?.message || err).slice(0, 160)}`);
+  }
+}
+
 async function main() {
   // الداتابيز بترجع من الفرع **قبل** ما نفتحها، عشان نفتح النسخة الصح.
   const dbPath = process.env.DB_PATH || join(ROOT, 'data', 'reven.db');
@@ -315,8 +340,8 @@ async function main() {
   }
 
   setInterval(workCycle, cycleEvery);
-  await reconcileIfDue();
-  setInterval(reconcileIfDue, 30 * 60 * 1000);
+  await reconcileIfDue(rt);
+  setInterval(() => reconcileIfDue(rt), 30 * 60 * 1000);
   // كل 5 دقايق: نبضة بالطابور، عشان أي وقفة تبان في اللوج بدل ما تكون صامتة
   setInterval(async () => {
     try {
