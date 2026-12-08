@@ -144,6 +144,27 @@ export function createRuntime(envIn) {
     let done = 0;
     const triesByUid = new Map(); // محاولات الملفات المؤقتة في اللفة الواحدة
     const queue = [...jobs];
+    // ملف كبير واحد في المرة. مساحة الـ runner (~14 جيجا) ما بتستحملش اتنين
+    // 4 جيجا مع بعض: السيرفر المحلي بيحتفظ بنسخته + نسختنا + فك الضغط.
+    // لما اتنين كبار نزلوا مع بعض، الديسك اتملى والتحميل فشل بـ
+    // "wrong file_id or the file is temporarily unavailable".
+    let bigLock = Promise.resolve();
+    const withBigLock = async (fn) => {
+      const prev = bigLock;
+      let release;
+      bigLock = new Promise((r) => { release = r; });
+      await prev;
+      try { return await fn(); } finally { release(); }
+    };
+    // مفيش مساحة = حالة مؤقتة، مش عيب في الملف. بيرجع الطابور (بس بعد 3 محاولات
+    // بنسجّله فشل بسبب واضح بدل ما يفضل يلف للأبد).
+    const spaceHold = async (job, label, reason) => {
+      const tries = (triesByUid.get(job.uid) || 0) + 1;
+      triesByUid.set(job.uid, tries);
+      const keep = tries < 3;
+      log(`  ⏭ ${label} — ${reason}${keep ? ' — هرجّعه الطابور' : ' — سجّلته فشل'}`);
+      await store.ingestText(job.uid, { status: keep ? 'queued' : 'failed', error: reason, extracted_at: now() });
+    };
     const work = async (job) => {
       const label = `${job.uid} · ${job.clean_title || job.title}`;
       // ⚠️ لازم برّه الـ try: الـ finally تحت بيقرا joinDir، ولو عرّفناه جوّه
@@ -157,8 +178,7 @@ export function createRuntime(envIn) {
         const needBytes = Number(job.size || 0) * 2.2 + 300 * 1024 * 1024;
         const freeB = freeDiskBytes('/tmp');
         if (Number.isFinite(freeB) && freeB < needBytes) {
-          log(`  ⏭ ${label} — مفيش مساحة: محتاج ${Math.ceil(needBytes / 1048576)} ميجا وفاضي ${Math.floor(freeB / 1048576)}`);
-          await store.ingestText(job.uid, { status: 'skipped', error: 'مفيش مساحة كفاية على الديسك', extracted_at: now() });
+          await spaceHold(job, label, `مفيش مساحة: محتاج ${Math.ceil(needBytes / 1048576)} ميجا وفاضي ${Math.floor(freeB / 1048576)}`);
           return;
         }
         // جزء أرشيف؟ لازم نتأكد إن المجموعة كاملة قبل أي تنزيل
@@ -217,14 +237,12 @@ export function createRuntime(envIn) {
           const mb = (Number(job.size || 0) / 1e6).toFixed(0);
           const freeB = freeDiskBytes('/tmp');
           if (Number.isFinite(freeB) && freeB < Number(job.size) * 1.3 + 300 * 1024 * 1024) {
-            const reason = `مفيش مساحة كفاية لملف ${mb} ميجا (فاضي ${Math.floor(freeB / 1048576)} ميجا)`;
-            log(`  ⏭ ${label} — ${reason}`);
-            await store.ingestText(job.uid, { status: 'skipped', error: reason, extracted_at: now() });
+            await spaceHold(job, label, `مفيش مساحة كفاية لملف ${mb} ميجا (فاضي ${Math.floor(freeB / 1048576)} ميجا)`);
             return;
           }
           joinDir = mkdtempSync(join(tmpdir(), 'reven-big-'));
           const dest = join(joinDir, `file.${job.ext || 'bin'}`);
-          log(`  💾 ${label} — ملف ${mb} ميجا: بننزّله على الديسك`);
+          log(`  💾 ${label} — ملف ${mb} ميجا: بننزّله على الديسك (فاضي ${Math.floor(freeB / 1048576)} ميجا)`);
           // الملف الكبير: السيرفر المحلي ممكن يقول "مش متاح دلوقتي" وهو بينزّله
           // من داتا سنتر تيليجرام. بنستنى لحد 6 دقايق قبل ما نسيب الملف.
           await withRetry(() => downloadFileToPath({
@@ -312,7 +330,8 @@ export function createRuntime(envIn) {
         for (;;) {
           const job = queue.shift();
           if (!job) return;
-          await work(job);
+          if (Number(job.size || 0) > DISK_SINGLE_MIN) await withBigLock(() => work(job));
+          else await work(job);
         }
       }),
     );
