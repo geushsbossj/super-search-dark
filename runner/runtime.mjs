@@ -217,9 +217,11 @@ export function createRuntime(envIn) {
             const paths = [];
             for (const p of st.parts) {
               const f = join(joinDir, `p${String(p.index).padStart(3, '0')}`);
+              // الجزء الواحد ممكن يكون 4 جيجا: السيرفر المحلي بيقعد دقايق
+              // بينزّله من تيليجرام قبل ما يخدمه، فلازم صبر طويل زي الملف الكبير.
               const got = await withRetry(() => downloadFileToPath({
                 api: apiBase, token: env.TELEGRAM_BOT_TOKEN, fileId: p.file_id, dest: f,
-              }));
+              }), { attempts: Number(env.BIG_RETRY_ATTEMPTS || 24), delayMs: 15000, fixedDelay: true });
               log(`  ⬇️ ${label} — الجزء ${p.index}: ${(got / 1e6).toFixed(1)} ميجا`);
               paths.push(f);
             }

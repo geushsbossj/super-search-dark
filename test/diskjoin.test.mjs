@@ -105,3 +105,4 @@ if (!has('zip') || !has('7z') || !has('split')) {
 rmSync(dir, { recursive: true, force: true });
 console.log(`\nالنتيجة: ${pass} نجح، ${fail} فشل`);
 process.exit(fail ? 1 : 0);
+

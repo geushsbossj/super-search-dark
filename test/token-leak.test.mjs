@@ -40,3 +40,12 @@ test('سطر التقدّم مربوط بنبضة الحياة', () => {
   assert.match(beat.slice(0, 400), /progressTick\(\)/, 'مش متنادى من النبضة');
   assert.match(gha, /queued > 50 \? 2 \* 3600 : 12 \* 3600/, 'الفترة مش 2 ساعة/12 ساعة');
 });
+
+test('صبر الأجزاء زي الملف الكبير (6 دقايق مش 90 ثانية)', () => {
+  const src = readFileSync(new URL('../runner/runtime.mjs', import.meta.url), 'utf8');
+  const at = src.indexOf('الجزء الواحد ممكن يكون 4 جيجا');
+  assert.ok(at > 0, 'التعليق مش موجود');
+  const block = src.slice(at, at + 700);
+  assert.match(block, /BIG_RETRY_ATTEMPTS \|\| 24/, block.slice(0, 200));
+  assert.match(block, /fixedDelay: true/);
+});
