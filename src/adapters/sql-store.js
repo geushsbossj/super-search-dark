@@ -731,6 +731,25 @@ export function createSqlStore(db, options = {}) {
       limit,
     );
   }
+  // دفعة كانت اترجعت للطابور عشان نصها الكامل يتحفظ، بس نصها أصلاً كامل في
+  // الداتابيز (أصغر من سقف المقتطف). بنرجّعها "خلصت" من غير تنزيل.
+  async function unqueueSmallForCorpus() {
+    const row = await first(
+      `SELECT COUNT(*) AS n FROM items
+        WHERE text_status = 'queued' AND COALESCE(corpus_at, 0) = 0
+          AND COALESCE(text_chars, 0) > 0 AND COALESCE(text_chars, 0) <= 20000`,
+    );
+    const n = Number(row?.n || 0);
+    if (!n) return 0;
+    await run(
+      `UPDATE items SET text_status = 'done', updated_at = ?
+        WHERE text_status = 'queued' AND COALESCE(corpus_at, 0) = 0
+          AND COALESCE(text_chars, 0) > 0 AND COALESCE(text_chars, 0) <= 20000`,
+      now(),
+    );
+    return n;
+  }
+
   // الملفات الصغيرة: نصها الكامل موجود في text_excerpt، فبتتحط في الكوربس
   // من غير ما ننزّل الملف تاني.
   async function smallCorpusItems(limit = 200) {
@@ -765,7 +784,7 @@ export function createSqlStore(db, options = {}) {
     claimNext, finishItem,
     searchCandidates, recent, listRecent, listByCategory, listReview,
     takeJobs, ingestText, deferItem,
-    searchChunks, searchEntities, countMatches, markCorpus, needCorpus, requeueCorpus, smallCorpusItems,
+    searchChunks, searchEntities, countMatches, markCorpus, needCorpus, requeueCorpus, smallCorpusItems, unqueueSmallForCorpus,
     stats, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped, listUnsupportedSkipped, listPartSet, markPartsJoined, markJoinedPartsAll, countByFileId, scrubErrorTokens,
   };
 }

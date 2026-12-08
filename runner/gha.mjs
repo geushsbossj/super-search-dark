@@ -300,6 +300,11 @@ async function main() {
       return 0;
     }
   }
+  // اللي كان اترجع للطابور وهو نصه كامل أصلاً: مش محتاج تنزيل، بنرجّعه خلص
+  try {
+    const freed = await store.unqueueSmallForCorpus();
+    if (freed) log(`⏭️ ${freed} ملف كان هيتنزّل تاني وهو نصه كامل عندنا — رجع خلص`);
+  } catch { /* مش قاتل */ }
   await seedSmall(600);
 
   // الملفات اللي اتستخرجت والنص الكامل بتاعها مش محفوظ: بترجع للطابور شوية
