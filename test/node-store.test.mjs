@@ -87,6 +87,14 @@ sent.length = 0;
 await app.handleUpdate(msg('/help'));
 check('/help lists the typed commands', ['/s', '/domain', '/user', '/email', '/phone', '/ip', '/cookie', '/pass'].every((c) => sent[0].text.includes(c)), sent[0]?.text?.slice(0, 80));
 
+// ── ملف أكبر من حد تيليجرام: البوت بيقوله صريح ──
+sent.length = 0;
+await app.handleUpdate({ update_id: id++, message: { message_id: id, from: { id: OWNER, first_name: 'T' }, chat: { id: OWNER, type: 'private' }, date: 1,
+  document: { file_id: 'FILEBIG', file_unique_id: 'UBIG', file_name: 'huge corpus.rar', mime_type: 'application/x-rar-compressed', file_size: 25 * 1024 * 1024 } } });
+const bigText = sent.map((x) => String(x.text || '')).join('\n');
+check('الملف الكبير بيتبعت معاه تحذير الحجم', /20 ميجا/.test(bigText), bigText.slice(0, 200));
+check('التحذير بيقول إن البحث جواه مش شغال', /مش هيشتغل/.test(bigText), bigText.slice(0, 200));
+
 // ── المقتطف: لازم يبان الكلام اللي جوه الملف وموضعه ──
 sent.length = 0;
 await app.handleUpdate(msg('/s routers'));

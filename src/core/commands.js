@@ -436,6 +436,10 @@ async function indexFile({ store, messenger }, msg, file) {
 
   const row = await store.getItem(res.uid);
   await messenger.sendText(chatId, T.added(row || { ...file, uid: res.uid }));
+  const LIMIT = 20 * 1024 * 1024;
+  if (Number(file.size || 0) > LIMIT) {
+    await messenger.sendText(chatId, T.tooBig(file.title || '', (Number(file.size) / 1048576).toFixed(1)));
+  }
 }
 
 // ── القناة ──

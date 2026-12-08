@@ -74,6 +74,11 @@ export const retried = (uid) => `رجّعته للطابور من أول وجد�
 
 export const renamed = (uid, title) => `الاسم اتغيّر وبقى:\n${title}\nالكود: ${uid}`;
 
+// ملف أكبر من حد تيليجرام للتنزيل
+export const tooBig = (name, mb) =>
+  `الملف "${short(name, 50)}" حجمه ${mb} ميجا، وتيليجرام مش بتسمحلي أنزّل أكتر من 20 ميجا من البوت.\n` +
+  'فهرسته بالاسم والكود بس، والبحث جواه مش هيشتغل. الملف نفسه محفوظ عندك في تيليجرام زي ما هو.';
+
 export const needArg = (usage) => `محتاج كلمة مع الأمر.\nمثال: ${usage}`;
 
 // رسالة فورية قبل نتيجة البحث — عشان ما يفضلش ساكت
@@ -98,6 +103,10 @@ export const found = (it) => {
   if (it.snippet) {
     const pos = Number(it.char_start) > 0 ? ` (عند الحرف ${Number(it.char_start).toLocaleString('en-US')})` : '';
     return `${head}\n   جوه الملف${pos}: ${short(it.snippet, 90)}`;
+  }
+  if (it.text_status === 'skipped') {
+    const why = it.extract_error ? ` (${short(String(it.extract_error), 60)})` : '';
+    return `${head}\n   المحتوى مش مقروء${why} — النتيجة دي من الاسم بس`;
   }
   if (it.text_status && it.text_status !== 'done') {
     return `${head}\n   المحتوى لسه بيتفكّ (طابور الاستخراج) — النتيجة دي من الاسم بس`;

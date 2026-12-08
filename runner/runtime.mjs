@@ -14,8 +14,12 @@ import { installCommands as coreInstallCommands } from '../src/core/commands.js'
 import { readConfig } from '../src/core/ports.js';
 import { createSqliteStore, ensureSchema } from '../src/adapters/node/store-sqlite.mjs';
 import { createTelegramMessenger } from '../src/adapters/telegram-api.js';
+import { extractInWorker } from './extract-pool.mjs';
 import { extractText } from '../extractor/extract-text.mjs';
 import { applyExtractedText } from '../src/core/extract.js';
+
+// فوق الحجم ده بنفكّ في worker لوحده (القياس في bench/extract-throughput.mjs)
+const WORKER_MIN_BYTES = Number(process.env.EXTRACT_WORKER_MIN_BYTES || 1048576);
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -136,9 +140,13 @@ export function createRuntime(envIn) {
       const label = `${job.uid} · ${job.clean_title || job.title}`;
       try {
         const buffer = await downloadFile(job.file_id);
-        const { text, method, files } = extractText({
-          buffer, ext: job.ext, mime: job.mime_type, passwords,
-        });
+        // الملفات الصغيرة: الاستخراج فيها أسرع من تكلفة فتح worker (القياس في bench).
+        // الكبيرة: في worker لوحدها عشان pdftotext/7z ما يمسكوش الـ thread الرئيسي
+        // ويسيبوا البوت مش قادر يرد.
+        const payload = { buffer, ext: job.ext, mime: job.mime_type, passwords };
+        const { text, method, files } = buffer.length > WORKER_MIN_BYTES
+          ? await extractInWorker(payload)
+          : extractText(payload);
         const applied = applyExtractedText(job, text, config.extractMaxChars);
         // كل ملف جوه الأرشيف بيتسجل: نجح ولا فشل وليه (مفيش حاجة بتضيع في صمت)
         const detail = files ? { result: JSON.stringify(files).slice(0, 900) } : {};

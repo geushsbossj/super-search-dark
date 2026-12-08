@@ -13,7 +13,7 @@ import { normalizeForSearch } from '../core/normalize.js';
 const ROW_FIELDS =
   'i.uid, i.clean_title, i.title, i.size, i.status, i.category, i.ext, i.tags, ' +
   'i.search_text, i.confidence, i.added_at, i.kind, i.needs_review, ' +
-  'i.text_status, i.text_excerpt, i.text_chars';
+  'i.text_status, i.text_excerpt, i.text_chars, i.extract_error';
 
 const ALLOWED_PATCH = [
   'title', 'clean_title', 'ext', 'category', 'tags', 'search_text',
