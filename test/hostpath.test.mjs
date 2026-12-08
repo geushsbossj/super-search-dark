@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, statSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { hostPathFor, downloadFileToPath, redactToken } from '../src/adapters/tg-download.mjs';
+import { hostPathFor, downloadFileToPath, redactToken, copyFromContainer } from '../src/adapters/tg-download.mjs';
 
 const root = mkdtempSync(join(tmpdir(), 'hp-'));
 const host = join(root, 'tba');
@@ -36,16 +36,33 @@ test('downloadFileToPath بيلينك الملف بدل ما ينسخه (مفي�
   rmSync(dest);
 });
 
-test('لو المسار مش موجود بيرجع للـ HTTP', async () => {
+test('لو الملف مش موجود: بيجرّب الرابط بالتيل، وبعدين الكونتينر، وبعدين يفشل', async () => {
   const dest = join(root, 'out2.bin');
-  let called = 0;
+  const urls = [];
   const fetchImpl = async (url) => {
-    if (String(url).includes('getFile')) return { json: async () => ({ ok: true, result: { file_path: '/data/documents/gone.zip' } }) };
-    called++;
+    urls.push(String(url));
+    if (String(url).includes('getFile')) return { json: async () => ({ ok: true, result: { file_path: '/var/lib/telegram-bot-api/1:fakefakefake/documents/gone.zip' } }) };
     return { ok: false, status: 404 };
   };
-  await assert.rejects(() => downloadFileToPath({ api: 'http://127.0.0.1:9', token: 't', fileId: 'x', dest, fetchImpl }), /404/);
-  assert.equal(called, 1);
+  const execCalls = [];
+  const exec = (cmd, args) => { execCalls.push([cmd, ...args].join(' ')); throw new Error('docker مش موجود'); };
+  await assert.rejects(
+    () => downloadFileToPath({ api: 'http://127.0.0.1:9', token: 't', fileId: 'x', dest, fetchImpl, exec }),
+    /404/,
+  );
+  // مرتين: المسار الكامل، وبعده documents/gone.zip
+  assert.equal(urls.filter((u) => u.includes('/file/')).length, 2);
+  assert.ok(urls.some((u) => u.endsWith('/documents/gone.zip')), urls.join('\n'));
+  assert.equal(execCalls.length, 1);
+  assert.match(execCalls[0], /^docker cp tba:\/var\/lib/);
+});
+
+test('copyFromContainer بينسخ من جوّه الكونتينر', () => {
+  const dest = join(root, 'frombox.bin');
+  const exec = (cmd, args) => { writeFileSync(dest, 'boxed'); return Buffer.alloc(0); };
+  const size = copyFromContainer('tba', '/var/lib/telegram-bot-api/1:f/documents/x.zip', dest, exec);
+  assert.equal(size, 5);
+  assert.equal(readFileSync(dest, 'utf8'), 'boxed');
 });
 
 test('مسار السيرفر اللي فيه توكن البوت بيتلاقى من آخر جزئين', () => {

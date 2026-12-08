@@ -4,6 +4,7 @@
 // فمفيش تنزيل تاني ومفيش حد 20 ميجا. الملف بيتقري من الديسك وبعدين بيتشال.
 import { readFileSync, unlinkSync, statfsSync, copyFileSync, createWriteStream, statSync, existsSync, linkSync } from 'node:fs';
 import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
@@ -32,6 +33,23 @@ export function hostPathFor(filePath, env = process.env) {
     if (existsSync(cand)) return cand;
   }
   return null;
+}
+
+/** آخر جزئين من المسار: documents/file_x — الشكل اللي السيرفر بيخدم بيه. */
+export function relTail(p) {
+  return String(p || '').split('/').filter(Boolean).slice(-2).join('/');
+}
+
+/**
+ * آخر حل: ننسخ الملف من الكونتينر نفسه بالمسار اللي السيرفر قاله.
+ * السيرفر المحلي بيعمل ملفاته جوّه كونتينر اسمه tba، ومش مضمون إن الدليل
+ * مربوط عندنا، فبناخد الملف من جوّه الكونتينر.
+ * @returns {number} الحجم بالبايت
+ */
+export function copyFromContainer(container, containerPath, dest, exec = execFileSync) {
+  if (!container || !String(containerPath || '').startsWith('/')) throw new Error('مفيش كونتينر أو مسار');
+  exec('docker', ['cp', `${container}:${containerPath}`, dest], { stdio: 'pipe', timeout: 600000 });
+  return statSync(dest).size;
 }
 
 /** التوكن بيمشي جوّه المسار اللي السيرفر بيرجّعه — مش بنكتبه في أي لوج. */
@@ -84,7 +102,7 @@ export async function downloadFile({ api, token, fileId, fetchImpl = fetch }) {
  * مع السيرفر المحلي الملف على الديسك أصلاً، فبننسخه بدل ما نقراه كله.
  * @returns {Promise<number>} حجم الملف الناتج بالبايت
  */
-export async function downloadFileToPath({ api, token, fileId, dest, fetchImpl = fetch }) {
+export async function downloadFileToPath({ api, token, fileId, dest, fetchImpl = fetch, exec = execFileSync }) {
   const base = String(api || 'https://api.telegram.org').replace(/\/+$/, '');
   const info = await (
     await fetchImpl(`${base}/bot${token}/getFile`, {
@@ -107,8 +125,20 @@ export async function downloadFileToPath({ api, token, fileId, dest, fetchImpl =
     }
     return statSync(dest).size;
   }
-  const dl = await fetchImpl(`${base}/file/bot${token}/${path}`);
-  if (!dl.ok) throw new Error(`تحميل الملف رجّع ${dl.status} (${redactToken(path).slice(0, 70)})`);
+  let dl = await fetchImpl(`${base}/file/bot${token}/${path}`);
+  // المسار المطلق مش دايماً مقبول في الرابط؛ الشكل اللي السيرفر بيخدم بيه
+  // هو آخر جزئين (documents/file_x). بنجرّبه قبل ما نستسلم.
+  const tail = relTail(path);
+  if (!dl.ok && tail) dl = await fetchImpl(`${base}/file/bot${token}/${tail}`);
+  if (!dl.ok) {
+    // آخر حل: من جوّه الكونتينر نفسه
+    const box = process.env.TBA_CONTAINER || 'tba';
+    try {
+      return copyFromContainer(box, path, dest, exec);
+    } catch (err) {
+      throw new Error(`تحميل الملف فشل ${dl.status} · ${redactToken(String(err?.message || err)).slice(0, 60)}`);
+    }
+  }
   await pipeline(Readable.fromWeb(dl.body), createWriteStream(dest));
   return statSync(dest).size;
 }
