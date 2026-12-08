@@ -259,8 +259,13 @@ export function createRuntime(envIn) {
             await store.setSetting('tg_offset', offset);
           }
         } else if (!r.ok) {
-          log(`getUpdates: ${r.description || 'فشل'}`);
-          await new Promise((res) => setTimeout(res, 5000));
+          const desc = String(r.description || 'فشل');
+          log(`getUpdates: ${desc}`);
+          // 429 من تيليجرام: بنستنى المدة اللي طلبها بالظبط بدل ما نلف كل 5 ثواني
+          const m = desc.match(/retry after (\d+)/i);
+          const wait = m ? Math.min(300, Math.max(5, Number(m[1]))) : 5;
+          if (m) log(`السحب واقف ${wait} ثانية (تيليجرام طلب كده)`);
+          await new Promise((res) => setTimeout(res, wait * 1000));
         }
       } catch (err) {
         log(`خطأ في السحب: ${err.message}`);
