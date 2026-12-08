@@ -10,6 +10,7 @@ import { readFileSync, mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/app.js';
+import { installCommands as coreInstallCommands } from '../src/core/commands.js';
 import { readConfig } from '../src/core/ports.js';
 import { createSqliteStore, ensureSchema } from '../src/adapters/node/store-sqlite.mjs';
 import { createTelegramMessenger } from '../src/adapters/telegram-api.js';
@@ -80,6 +81,9 @@ export function createRuntime(envIn) {
   const passwords = loadPasswords();
 
   const log = (...a) => console.log(`[${new Date().toISOString()}]`, ...a);
+
+  // منيو الأوامر في تيليجرام — بتتظبط في كل تشغيل
+  const installCommands = () => coreInstallCommands(messenger, log);
   const now = () => Math.floor(Date.now() / 1000);
 
   // ── تنزيل ملف من تيليجرام (نفس حد الـ 20 ميجا على أي استضافة) ──
@@ -176,6 +180,6 @@ export function createRuntime(envIn) {
 
   return {
     env, DB_PATH, store, config, messenger, app, passwords,
-    log, now, downloadFile, extractionPass, pollLoop, requestStop,
+    log, now, downloadFile, extractionPass, pollLoop, requestStop, installCommands,
   };
 }

@@ -6,6 +6,7 @@ import { normalizeAr, searchTokens, stripTashkeel } from '../src/core/normalize.
 import { classify } from '../src/core/classify.js';
 import { parseQuery, editDistance, scoreRow, expandVariants, smartSearch } from '../src/core/search.js';
 import { createMemoryStore } from './memory-store.mjs';
+import { BOT_COMMANDS, installCommands } from '../src/core/commands.js';
 
 let pass = 0;
 const failures = [];
@@ -202,6 +203,28 @@ check('مفيش تطابق → بيرجّع أقرب حاجة مش رسالة ف
 
 r = await smartSearch(store, 'zzzzzzzz');
 check('كلام ملهوش أي علاقة → مفيش نتايج', r.items.length === 0 && r.kind === 'none', r.kind);
+
+// ── منيو الأوامر في تيليجرام ──
+const WANT = ['s', 'domain', 'user', 'email', 'phone', 'ip', 'cookie', 'pass', 'help'];
+check('منيو الأوامر فيها كل الأوامر المطلوبة', WANT.every((c) => BOT_COMMANDS.some((x) => x.command === c)), JSON.stringify(BOT_COMMANDS.map((x) => x.command)));
+check('كل أمر بصيغة تيليجرام وبوصف عربي قصير', BOT_COMMANDS.every((c) => /^[a-z0-9_]{1,32}$/.test(c.command) && c.description.length > 0 && c.description.length <= 64), JSON.stringify(BOT_COMMANDS));
+check('مفيش أمر مكرر', new Set(BOT_COMMANDS.map((c) => c.command)).size === BOT_COMMANDS.length);
+
+const calls = [];
+const fakeMessenger = {
+  async setMyCommands(list) { calls.push(['menu', list.length]); return { ok: true }; },
+  async setChatMenuButton() { calls.push(['button']); return { ok: true }; },
+};
+const menuRes = await installCommands(fakeMessenger);
+check('installCommands بينادي setMyCommands وsetChatMenuButton', menuRes.menu && menuRes.button && calls.length === 2, JSON.stringify(calls));
+check('بيبعت الأوامر كلها', calls[0] && calls[0][1] === BOT_COMMANDS.length, JSON.stringify(calls));
+
+const brokenMessenger = {
+  async setMyCommands() { return { ok: false, description: 'nope' }; },
+  async setChatMenuButton() { throw new Error('boom'); },
+};
+const brokenRes = await installCommands(brokenMessenger, () => {});
+check('فشل المنيو مش بيوقف البوت', brokenRes.menu === false && brokenRes.button === false, JSON.stringify(brokenRes));
 
 console.log(`\n${'─'.repeat(50)}`);
 console.log(`النتيجة: ${pass} نجح، ${failures.length} فشل`);

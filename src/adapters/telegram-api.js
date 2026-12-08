@@ -78,6 +78,15 @@ export function createTelegramMessenger(env) {
       });
     },
 
+    // قايمة الأوامر اللي بتظهر في زرار المنيو جنب خانة الكتابة
+    setMyCommands(commands) {
+      return call('setMyCommands', { commands });
+    },
+
+    setChatMenuButton() {
+      return call('setChatMenuButton', { menu_button: { type: 'commands' } });
+    },
+
     async getMe() {
       const r = await call('getMe', {});
       return { ok: Boolean(r.ok), username: r.result?.username, description: r.description };

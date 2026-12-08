@@ -10,7 +10,7 @@
     "db:local": "wrangler d1 execute reven_archive --local --file=schema.sql -y",
     "db:remote": "wrangler d1 execute reven_archive --remote --file=schema.sql -y",
     "bundle": "wrangler deploy --dry-run --outdir=dist",
-    "test": "node test/unit.test.mjs && node test/entities.test.mjs && node test/archive.test.mjs && node test/extract.test.mjs && node test/find-file.test.mjs && node test/node-store.test.mjs",
+    "test": "node test/unit.test.mjs && node test/entities.test.mjs && node test/archive.test.mjs && node test/extract.test.mjs && node test/find-file.test.mjs && node test/node-store.test.mjs && node test/state-save.test.mjs",
     "test:unit": "node test/unit.test.mjs",
     "test:extract": "node test/extract.test.mjs",
     "test:local": "node test/local.test.mjs",

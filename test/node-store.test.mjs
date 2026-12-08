@@ -84,7 +84,7 @@ await app.handleUpdate(msg('routers'));
 check('free text searches too', sent.length > 0, JSON.stringify(sent.map((s) => s.kind)));
 sent.length = 0;
 await app.handleUpdate(msg('/help'));
-check('/help lists the typed commands', ['/s', '/domain', '/user', '/phone', '/ip', '/cookie'].every((c) => sent[0].text.includes(c)), sent[0]?.text?.slice(0, 80));
+check('/help lists the typed commands', ['/s', '/domain', '/user', '/email', '/phone', '/ip', '/cookie', '/pass'].every((c) => sent[0].text.includes(c)), sent[0]?.text?.slice(0, 80));
 
 rmSync(DB, { force: true });
 console.log(`\nRESULT: ${pass} passed, ${fail} failed`);

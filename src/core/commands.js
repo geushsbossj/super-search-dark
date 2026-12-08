@@ -12,6 +12,43 @@ const WEBHOOK_PATH = '/tg';
 
 export { WEBHOOK_PATH };
 
+// أوامر المنيو اللي بتظهر في تيليجرام. الأسماء إنجليزي (تيليجرام بيفرض كده)
+// والوصف عربي قصير.
+export const BOT_COMMANDS = [
+  { command: 's', description: 'بحث في كل حاجة' },
+  { command: 'domain', description: 'بحث بدومين' },
+  { command: 'user', description: 'بحث بيوزرنيم' },
+  { command: 'email', description: 'بحث بإيميل' },
+  { command: 'phone', description: 'بحث برقم تليفون' },
+  { command: 'ip', description: 'بحث بـ IP' },
+  { command: 'cookie', description: 'بحث بكوكيز' },
+  { command: 'pass', description: 'بحث بباسورد أو user:pass' },
+  { command: 'help', description: 'كل الأوامر والشرح' },
+];
+
+/**
+ * بيتنادى في كل تشغيل، عشان المنيو تفضل موجودة لو حد شالها من إعدادات
+ * البوت في تيليجرام. الفشل مش قاتل: البوت بيشتغل عادي من غير منيو.
+ */
+export async function installCommands(messenger, log = () => {}) {
+  const out = { menu: false, button: false };
+  try {
+    const r = await messenger.setMyCommands(BOT_COMMANDS);
+    out.menu = Boolean(r?.ok);
+    if (!out.menu) log(`منيو الأوامر: ${r?.description || 'فشلت'}`);
+  } catch (err) {
+    log(`منيو الأوامر: ${err.message}`);
+  }
+  try {
+    const r = await messenger.setChatMenuButton();
+    out.button = Boolean(r?.ok);
+    if (!out.button) log(`زرار المنيو: ${r?.description || 'فشل'}`);
+  } catch (err) {
+    log(`زرار المنيو: ${err.message}`);
+  }
+  return out;
+}
+
 export async function handleUpdate({ store, messenger, config, origin }, update) {
   // قناة: كل بوست جديد بيتفهرس لوحده، من غير أي أمر ومن غير رد
   if (update?.channel_post) {
@@ -90,6 +127,7 @@ export async function handleUpdate({ store, messenger, config, origin }, update)
     case '/find':
     case '/s':
     case '/domain':
+    case '/email':
     case '/user':
     case '/phone':
     case '/ip':
@@ -99,7 +137,7 @@ export async function handleUpdate({ store, messenger, config, origin }, update)
         await messenger.sendText(chatId, T.needArg(`${cmd} مثال`));
         return;
       }
-      const kinds = { '/domain': ['domain'], '/user': ['handle'], '/phone': ['phone'], '/ip': ['ip'], '/cookie': ['cookie'], '/pass': ['password'] };
+      const kinds = { '/domain': ['domain'], '/email': ['email'], '/user': ['handle'], '/phone': ['phone'], '/ip': ['ip'], '/cookie': ['cookie'], '/pass': ['password'] };
       await searchAndReply({ store, messenger, chatId }, arg, kinds[cmd] || null);
       return;
     }

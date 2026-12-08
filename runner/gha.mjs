@@ -13,12 +13,16 @@
 // ═══════════════════════════════════════════════════════════════════════
 
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, rmSync, statSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createRuntime, ROOT } from './runtime.mjs';
 
-const STATE_DIR = '/tmp/reven-state';
+const STATE_DIR = process.env.STATE_DIR || '/tmp/reven-state';
 const STATE_FILE = 'reven.db';
+const LOG_PATH = '/tmp/reven-run.log';
+// كل قد إيه بنحفظ الداتابيز على فرع الحالة أثناء التشغيل.
+// 15 دقيقة = أسوأ حالة بنخسرها لو الـ job اتقتل.
+const SAVE_EVERY_SECONDS = Number(process.env.SAVE_EVERY_SECONDS || 900);
 // سقف الـ job 6 ساعات. بنسيب ربع ساعة عشان الحفظ والتنظيف.
 const LOOP_SECONDS = Number(process.env.LOOP_SECONDS || 20_700); // 5س 45د
 const HARD_CAP_SECONDS = 20_400; // 5س 40د — ما نتعداش الـ 6 ساعات أبداً
@@ -27,11 +31,24 @@ const repo = process.env.GITHUB_REPOSITORY || '';
 const token = process.env.GITHUB_TOKEN || '';
 const branch = process.env.STATE_BRANCH || 'state';
 
+// كل اللي بيتطبع بيتكتب كمان في ملف، عشان آخر سطوره تتحفظ مع الحالة
+// وأقدر أشوف من بره البوت رد على مين وإمتى.
+for (const level of ['log', 'error']) {
+  const orig = console[level].bind(console);
+  console[level] = (...parts) => {
+    const line = parts.map((x) => (typeof x === 'string' ? x : String(x))).join(' ');
+    orig(line);
+    try { appendFileSync(LOG_PATH, `${new Date().toISOString()} ${line}\n`); } catch { /* مش مهم */ }
+  };
+}
+
 function git(args, cwd) {
   return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
 function remoteUrl() {
+  // في الاختبار المحلي بنوجّه الـ push لمستودع محلي بدل GitHub
+  if (process.env.STATE_REMOTE) return process.env.STATE_REMOTE;
   if (!repo || !token) return null;
   return `https://x-access-token:${token}@github.com/${repo}.git`;
 }
@@ -67,7 +84,27 @@ function restoreState(dbPath) {
 }
 
 // ── 2) احفظ الداتابيز على فرع الحالة (commit واحد، force push) ──
-function saveState(dbPath) {
+// نسخة متسقة من الداتابيز وهي شغالة (VACUUM INTO مش بيسيب WAL وراه)
+export function snapshotDb(store, dbPath) {
+  const snap = '/tmp/reven-snapshot.db';
+  try {
+    rmSync(snap, { force: true });
+    store._db.raw.exec(`VACUUM INTO '${snap}'`);
+    return snap;
+  } catch {
+    return dbPath;
+  }
+}
+
+// آخر 200 سطر من اللوج بتتحفظ مع الحالة، عشان أقدر أتابع من غير ما أستنى نهاية الـ job
+export function saveLogTail() {
+  try {
+    const lines = readFileSync(LOG_PATH, 'utf8').split('\n');
+    writeFileSync(join(STATE_DIR, 'log.txt'), lines.slice(-200).join('\n'));
+  } catch { /* أول تشغيل: مفيش لوج لسه */ }
+}
+
+export function saveState(dbPath) {
   const url = remoteUrl();
   if (!url) {
     console.log('مفيش توكن — الداتابيز هتضيع مع نهاية الـ job.');
@@ -85,9 +122,10 @@ function saveState(dbPath) {
       console.log(`⚠️ الداتابيز ${mb.toFixed(1)} ميجا — GitHub بيرفض أي ملف فوق 100 ميجا.`);
     }
     copyFileSync(dbPath, join(STATE_DIR, STATE_FILE));
+    saveLogTail();
     git(['config', 'user.email', 'bot@users.noreply.github.com'], STATE_DIR);
     git(['config', 'user.name', 'reven archive bot'], STATE_DIR);
-    git(['add', '-f', STATE_FILE], STATE_DIR);
+    git(['add', '-f', STATE_FILE, 'log.txt'], STATE_DIR);
     try {
       git(['commit', '-q', '--amend', '--no-edit'], STATE_DIR);
     } catch {
@@ -130,11 +168,29 @@ async function main() {
   restoreState(dbPath);
 
   const rt = createRuntime();
-  const { app, env, log, extractionPass, pollLoop, requestStop, DB_PATH, store } = rt;
+  const { app, env, log, extractionPass, pollLoop, requestStop, DB_PATH, store, installCommands } = rt;
+
+  // منيو الأوامر بتتظبط في كل تشغيل، مش مرة واحدة
+  const menu = await installCommands();
+  log(`منيو الأوامر: ${menu.menu ? 'اتظبطت' : 'فشلت'} · الزرار: ${menu.button ? 'اتظبط' : 'فشل'}`);
 
   const seconds = Math.min(LOOP_SECONDS, HARD_CAP_SECONDS);
   const until = Date.now() + seconds * 1000;
   log(`هشتغل ${(seconds / 3600).toFixed(1)} ساعة، وبعدها أحفظ وأكمّل.`);
+
+  // حفظ دوري: الـ job ممكن يتقتل في أي لحظة، وأسوأ حاجة نخسرها 15 دقيقة مش 6 ساعات.
+  let saving = false;
+  const saveTimer = setInterval(() => {
+    if (saving) return;
+    saving = true;
+    try {
+      saveState(snapshotDb(store, DB_PATH));
+    } catch (err) {
+      log(`حفظ دوري فشل: ${err.message}`);
+    } finally {
+      saving = false;
+    }
+  }, SAVE_EVERY_SECONDS * 1000);
 
   setInterval(() => app.handleTick().catch((e) => log(`tick: ${e.message}`)), 60_000);
   setInterval(() => extractionPass(Number(env.EXTRACT_LIMIT || 3)).catch(() => {}), 90_000);
@@ -144,17 +200,22 @@ async function main() {
   process.on('SIGINT', requestStop);
 
   await pollLoop({ until });
+  clearInterval(saveTimer);
 
   try {
     store._db.raw.exec('PRAGMA wal_checkpoint(TRUNCATE)');
     store._db.raw.exec('VACUUM');
   } catch { /* مش مهم */ }
-  saveState(DB_PATH);
+  saveState(snapshotDb(store, DB_PATH));
   await chainNextRun();
   process.exit(0);
 }
 
-main().catch((err) => {
-  console.error('CRASH', err);
-  process.exit(1);
-});
+// بيتشغّل لو اتنفّذ كسكربت، مش لما حد يعمله import في الاختبارات
+const isDirectRun = process.argv[1] && import.meta.url === `file://${process.argv[1]}`;
+if (isDirectRun) {
+  main().catch((err) => {
+    console.error('CRASH', err);
+    process.exit(1);
+  });
+}

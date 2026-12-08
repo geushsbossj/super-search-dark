@@ -30,7 +30,7 @@ try {
   console.error(err.message);
   process.exit(1);
 }
-const { app, env, log, extractionPass, pollLoop, DB_PATH, requestStop } = rt;
+const { app, env, log, extractionPass, pollLoop, DB_PATH, requestStop, installCommands } = rt;
 
 function serveHttp() {
   const server = http.createServer(async (req, res) => {
@@ -54,6 +54,8 @@ function serveHttp() {
 
 async function main() {
   log(`البوت شغال محلياً · الداتابيز: ${DB_PATH}`);
+  const menu = await installCommands();
+  log(`منيو الأوامر: ${menu.menu ? 'اتظبطت' : 'فشلت'} · الزرار: ${menu.button ? 'اتظبط' : 'فشل'}`);
 
   if (ONCE) {
     const tick = await app.handleTick();
