@@ -16,6 +16,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createRuntime, ROOT } from './runtime.mjs';
+import { keyFromEnv, encryptBuffer, decryptBuffer } from './state-crypto.mjs';
 
 const STATE_DIR = process.env.STATE_DIR || '/tmp/reven-state';
 const STATE_FILE = 'reven.db';
