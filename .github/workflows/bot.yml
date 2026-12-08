@@ -59,8 +59,7 @@ jobs:
           done
           if [ "$ok" = "1" ]; then
             echo "TELEGRAM_API_BASE=http://127.0.0.1:8081" >> "$GITHUB_ENV"
-            echo "MAX_DOWNLOAD_MB=2000" >> "$GITHUB_ENV"
-            echo "السيرفر المحلي شغال — حد التحميل 2000 ميجا"
+            echo "السيرفر المحلي شغال — مفيش حد حجم خالص"
           else
             echo "::warning::السيرفر المحلي ما قامش — هنشتغل على السيرفر الرسمي (حد 20 ميجا)"
             docker logs tba 2>&1 | tail -20

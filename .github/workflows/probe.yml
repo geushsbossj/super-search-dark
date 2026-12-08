@@ -1,0 +1,56 @@
+name: probe
+# إثبات إن السيرفر المحلي بيتخطى حد الـ 20 ميجا: بينزّل ملف بـ file_id وبيقيس الوقت والمساحة.
+on:
+  workflow_dispatch:
+    inputs:
+      file_id:
+        description: 'file_id الملف اللي عايزين نقيس تحميله'
+        required: true
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+      TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      FILE_ID: ${{ inputs.file_id }}
+    steps:
+      - name: مساحة قبل
+        run: df -h / /tmp; free -g
+      - name: سيرفر تيليجرام المحلي
+        run: |
+          set -e
+          docker run -d --name tba -p 8081:8081 \
+            -v "$RUNNER_TEMP/tba:/data" \
+            -e TELEGRAM_API_ID -e TELEGRAM_API_HASH \
+            aiogram/telegram-bot-api:latest --local --http-port=8081 --dir=/data
+          for i in $(seq 1 60); do
+            if curl -sf "http://127.0.0.1:8081/bot${TELEGRAM_BOT_TOKEN}/getMe" >/dev/null; then break; fi
+            sleep 2
+          done
+          curl -s "http://127.0.0.1:8081/bot${TELEGRAM_BOT_TOKEN}/getMe" | head -c 200; echo
+      - name: getFile + تنزيل
+        run: |
+          set -o pipefail
+          echo "== getFile =="
+          curl -s "http://127.0.0.1:8081/bot${TELEGRAM_BOT_TOKEN}/getFile?file_id=${FILE_ID}" | tee /tmp/gf.json | head -c 400; echo
+          P=$(python3 -c "import json;print(json.load(open('/tmp/gf.json'))['result']['file_path'])" 2>/dev/null || true)
+          S=$(python3 -c "import json;print(json.load(open('/tmp/gf.json')).get('result',{}).get('file_size','?'))" 2>/dev/null || true)
+          echo "file_path=$P file_size=$S"
+          [ -n "$P" ] || { echo "getFile فشل"; exit 1; }
+          echo "== تنزيل =="
+          START=$(date +%s)
+          curl -s -o /tmp/big.bin -w "http=%{http_code} bytes=%{size_download} speed=%{speed_download}B/s time=%{time_total}s\n" \
+            "http://127.0.0.1:8081/file/bot${TELEGRAM_BOT_TOKEN}/${P}"
+          END=$(date +%s)
+          echo "elapsed=$((END-START))s"
+          ls -l /tmp/big.bin
+          sha256sum /tmp/big.bin | cut -c1-24
+          rm -f /tmp/big.bin
+      - name: مساحة بعد
+        run: df -h / /tmp
+      - name: لوج السيرفر
+        if: always()
+        run: docker logs tba 2>&1 | tail -15
