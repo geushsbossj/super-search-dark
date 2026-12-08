@@ -74,6 +74,32 @@ export function freeDiskBytes(dir = '/tmp') {
 }
 
 /**
+ * بيمسح نسخة السيرفر المحلي بعد ما الملف يخلص خالص. السيرفر بيفضل محتفظ
+ * بنسخة من كل ملف نزّله، والمساحة بتقل مع كل ملف كبير. بنمسح بس للملف اللي
+ * خلص ومسجّل done ومفيش ملف تاني بيستخدم نفس الـ file_id — عشان ما نكسرش
+ * محاولة جاية لمحتاجة. ما بترميش أبدًا: لو المسح فشل، الحاجة ماشية عادي.
+ * @returns {boolean} اتمسحت ولا لأ
+ */
+export function dropCachedCopy(filePath, { exec = execFileSync, env = process.env } = {}) {
+  const p = String(filePath || '');
+  if (!p.startsWith('/')) return false;
+  let gone = false;
+  try {
+    const box = String(env.TBA_CONTAINER || 'tba');
+    exec('docker', ['exec', box, 'rm', '-f', p], { stdio: 'pipe', timeout: 120000 });
+    gone = true;
+  } catch { /* الكونتينر مش موجود أو المسار مش جواه */ }
+  try {
+    const host = hostPathFor(p, env);
+    if (host) {
+      unlinkSync(host);
+      gone = true;
+    }
+  } catch { /* الملف مش موجود خلاص */ }
+  return gone;
+}
+
+/**
  * @param {{api?:string, token:string, fileId:string, fetchImpl?:Function}} o
  * @returns {Promise<Buffer>}
  */
@@ -118,7 +144,7 @@ export async function downloadFile({ api, token, fileId, fetchImpl = fetch }) {
  * مع السيرفر المحلي الملف على الديسك أصلاً، فبننسخه بدل ما نقراه كله.
  * @returns {Promise<number>} حجم الملف الناتج بالبايت
  */
-export async function downloadFileToPath({ api, token, fileId, dest, fetchImpl = fetch, exec = execFileSync }) {
+export async function downloadFileToPath({ api, token, fileId, dest, fetchImpl = fetch, exec = execFileSync, onPath = null }) {
   const base = String(api || 'https://api.telegram.org').replace(/\/+$/, '');
   const info = await (
     await fetchImpl(`${base}/bot${token}/getFile`, {
@@ -130,6 +156,8 @@ export async function downloadFileToPath({ api, token, fileId, dest, fetchImpl =
   if (!info?.ok) throw new Error(info?.description || 'getFile فشل');
 
   const path = String(info.result?.file_path || '');
+  // بنقول للمتصل مسار النسخة على السيرفر عشان يقدر يشيلها بعد ما يخلص
+  try { if (onPath && path) onPath(path); } catch { /* مش مشكلة */ }
   const host = hostPathFor(path);
   if (host) {
     // لينك مش نسخة: الملف الكبير (4 جيجا) مش محتاج يتكرر على الديسك.

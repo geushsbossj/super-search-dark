@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/app.js';
-import { downloadFile as downloadFileCore, freeDiskBytes, downloadFileToPath, withRetry, redactToken } from '../src/adapters/tg-download.mjs';
+import { downloadFile as downloadFileCore, freeDiskBytes, downloadFileToPath, withRetry, redactToken, dropCachedCopy } from '../src/adapters/tg-download.mjs';
 import { concatToFile } from '../src/adapters/disk-join.mjs';
 import { guessPasswords, variants, sourceOf } from '../src/core/password-guess.mjs';
 import { installCommands as coreInstallCommands } from '../src/core/commands.js';
@@ -177,6 +177,11 @@ export function createRuntime(envIn) {
       let joinedPath = null;
       let joinedExt = '';
       let joinDir = null;
+      // مسارات نسخ السيرفر المحلي اللي نزّلناها للشغل ده، وخلص ولا لأ.
+      // لازم برّه الـ try كمان: الـ finally بيقراهم.
+      const cachePaths = [];
+      let okDone = false;
+      const notePath = (p) => { if (p) cachePaths.push(p); };
       try {
         // ملف كبير على سيرفر محلي: لازم نتأكد إن فيه مساحة قبل ما ننزّله
         const needBytes = Number(job.size || 0) * 2.2 + 300 * 1024 * 1024;
@@ -220,7 +225,7 @@ export function createRuntime(envIn) {
               // الجزء الواحد ممكن يكون 4 جيجا: السيرفر المحلي بيقعد دقايق
               // بينزّله من تيليجرام قبل ما يخدمه، فلازم صبر طويل زي الملف الكبير.
               const got = await withRetry(() => downloadFileToPath({
-                api: apiBase, token: env.TELEGRAM_BOT_TOKEN, fileId: p.file_id, dest: f,
+                api: apiBase, token: env.TELEGRAM_BOT_TOKEN, fileId: p.file_id, dest: f, onPath: notePath,
               }), { attempts: Number(env.BIG_RETRY_ATTEMPTS || 24), delayMs: 15000, fixedDelay: true });
               log(`  ⬇️ ${label} — الجزء ${p.index}: ${(got / 1e6).toFixed(1)} ميجا`);
               paths.push(f);
@@ -255,7 +260,7 @@ export function createRuntime(envIn) {
           // الملف الكبير: السيرفر المحلي ممكن يقول "مش متاح دلوقتي" وهو بينزّله
           // من داتا سنتر تيليجرام. بنستنى لحد 6 دقايق قبل ما نسيب الملف.
           await withRetry(() => downloadFileToPath({
-            api: apiBase, token: env.TELEGRAM_BOT_TOKEN, fileId: job.file_id, dest,
+            api: apiBase, token: env.TELEGRAM_BOT_TOKEN, fileId: job.file_id, dest, onPath: notePath,
           }), { attempts: Number(env.BIG_RETRY_ATTEMPTS || 24), delayMs: 15000, fixedDelay: true });
           joinedPath = dest;
           joinedExt = job.ext;
@@ -294,6 +299,7 @@ export function createRuntime(envIn) {
         if (applied.status === 'done') {
           log(`  ✅ ${label} — ${applied.text_chars} حرف (${method})`);
           done += 1;
+          okDone = true;
           // مجموعة أجزاء: النص اتفتح من المجموعة كلها، فباقي الأجزاء ما تتنزّلش
           // وما تتحسبش تاني — كل قطعة كانت بتنزّل المجموعة كلها وتضاعف العدّاد.
           if (part) {
@@ -337,6 +343,18 @@ export function createRuntime(envIn) {
         // ملفات المجموعة على الديسك بتتشال مهما حصل
         if (joinDir) {
           try { rmSync(joinDir, { recursive: true, force: true }); } catch { /* مش مشكلة */ }
+        }
+        // نسخة السيرفر المحلي بتفضل على الديسك بعد ما الشغل يخلص، فالمساحة
+        // بتقل مع كل ملف كبير. بنمسحها بس للملف اللي خلص خلاص (done) وبس لو
+        // مفيش ملف تاني بيستخدم نفس الـ file_id — اللي لسه في الطابور أو فشل
+        // بيسيب نسخته عشان المحاولة الجاية تلاقيها.
+        if (okDone && cachePaths.length) {
+          for (const cp of cachePaths) {
+            try {
+              if (Number(await store.countByFileId(job.file_id)) > 1) continue;
+              if (dropCachedCopy(cp)) log(`  🧹 ${label} — نسخة السيرفر اتشالت بعد ما الملف خلص`);
+            } catch { /* المسح مش مشكلة توقّف شغل */ }
+          }
         }
       }
     };

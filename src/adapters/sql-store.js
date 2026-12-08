@@ -568,6 +568,12 @@ export function createSqlStore(db, options = {}) {
     );
   }
 
+  /** كام صف في الفهرس بيستخدم نفس الـ file_id (نسخة مكررة أو جزء من مجموعة) */
+  async function countByFileId(fileId) {
+    const row = await first('SELECT COUNT(*) AS n FROM items WHERE file_id = ?', String(fileId || ''));
+    return Number(row?.n || 0);
+  }
+
   /**
    * بعد ما مجموعة أجزاء اتضمت واتفتحت: باقي الأجزاء ما تتنزّلش تاني ولا تتحسب
    * تاني. كانت كل قطعة بتتعامل كملف لوحدها، فبتنزّل المجموعة كلها من أول وجديد
@@ -695,7 +701,7 @@ export function createSqlStore(db, options = {}) {
     searchCandidates, recent, listRecent, listByCategory, listReview,
     takeJobs, ingestText,
     searchChunks, searchEntities, countMatches,
-    stats, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped, listUnsupportedSkipped, listPartSet, markPartsJoined, markJoinedPartsAll, scrubErrorTokens,
+    stats, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped, listUnsupportedSkipped, listPartSet, markPartsJoined, markJoinedPartsAll, countByFileId, scrubErrorTokens,
   };
 }
 

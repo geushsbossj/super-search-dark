@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, statSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { hostPathFor, downloadFileToPath, redactToken, copyFromContainer } from '../src/adapters/tg-download.mjs';
+import { hostPathFor, downloadFileToPath, redactToken, copyFromContainer, dropCachedCopy } from '../src/adapters/tg-download.mjs';
 
 const root = mkdtempSync(join(tmpdir(), 'hp-'));
 const host = join(root, 'tba');
@@ -75,6 +75,31 @@ test('التوكن ما بيتكتبش في رسالة الخطأ', () => {
   const msg = redactToken('/var/lib/telegram-bot-api/123456789:AAFfakefakefakefakefakefakefake/documents/x.zip');
   assert.ok(!msg.includes('AAFfake'), msg);
   assert.ok(msg.includes('documents/x.zip'), msg);
+});
+
+test('نسخة السيرفر بتتشال بعد ما الملف يخلص', () => {
+  writeFileSync(join(host, 'documents', 'file_2.zip'), 'x');
+  const ok = dropCachedCopy('/data/documents/file_2.zip', { exec: () => {}, env });
+  assert.equal(ok, true);
+  assert.equal(hostPathFor('/data/documents/file_2.zip', env), null);
+});
+
+test('المسح ما بيرميش لو الملف مش موجود ولا الكونتينر', () => {
+  const boom = () => { throw new Error('no container'); };
+  assert.equal(dropCachedCopy('/data/documents/ghost.zip', { exec: boom, env }), false);
+});
+
+test('مسار مش مطلق ما يتمسحش خالص', () => {
+  assert.equal(dropCachedCopy('documents/file_2.zip', { exec: () => {}, env }), false);
+});
+
+test('runtime بيتعامل مع نسخة السيرفر بعد done بس، والتعريف برّه الـ try', () => {
+  const src = readFileSync(new URL('../runner/runtime.mjs', import.meta.url), 'utf8');
+  assert.ok(src.includes('okDone && cachePaths.length'));
+  const workAt = src.indexOf('const work = async');
+  const declAt = src.indexOf('let okDone = false;');
+  const firstTry = src.indexOf('try {', workAt);
+  assert.ok(declAt > workAt && declAt < firstTry, 'التعريف لازم يكون قبل الـ try');
 });
 
 test.after(() => rmSync(root, { recursive: true, force: true }));
