@@ -41,17 +41,21 @@ export function isArchive(ext) {
 
 function which(bin) {
   try {
-    execFileSync('sh', ['-c', `command -v ${bin}`], { stdio: 'ignore' });
-    return true;
+    const out = execFileSync('sh', ['-c', `command -v ${bin}`], { stdio: ['ignore', 'pipe', 'ignore'] });
+    return String(out).trim() || null;
   } catch {
-    return false;
+    return null;
   }
 }
 
-let sevenZip = null;
-function has7z() {
-  if (sevenZip === null) sevenZip = which('7z') || which('7zz') || which('7za');
+let sevenZip;
+/** اسم الأداة اللي لقيناها فعلاً (7z أو 7zz أو 7za) — مش اسم ثابت */
+function sevenZipBin() {
+  if (sevenZip === undefined) sevenZip = which('7z') || which('7zz') || which('7za') || null;
   return sevenZip;
+}
+function has7z() {
+  return Boolean(sevenZipBin());
 }
 
 function tryExtract(file, outDir, password) {
@@ -61,7 +65,7 @@ function tryExtract(file, outDir, password) {
     if (password) args.push(`-p${password}`);
     else args.push('-p');
     args.push(file);
-    const out = execFileSync(has7z() ? '7z' : '7z', args, {
+    const out = execFileSync(sevenZipBin() || '7z', args, {
       timeout: TIMEOUT_MS,
       stdio: ['ignore', 'pipe', 'pipe'],
       maxBuffer: 8 * 1024 * 1024,
@@ -79,7 +83,7 @@ function tryExtract(file, outDir, password) {
         ? 'الأرشيف خد وقت أطول من الحد'
         : wrongPassword
           ? 'باسورد غلط'
-          : `فشل الفتح: ${msg.split('\n').filter(Boolean).slice(-2).join(' / ').slice(0, 160)}`,
+          : `فشل الفتح: ${msg.split('\n').filter(Boolean).slice(-6).join(' / ').slice(0, 400)}`,
       wrongPassword,
       timeout,
     };
@@ -92,7 +96,7 @@ function tryExtract(file, outDir, password) {
  */
 function listEntries(file, password = '') {
   const args = ['l', '-slt', '-y', password ? `-p${password}` : '-p', file];
-  const out = execFileSync(has7z() ? '7z' : '7z', args, {
+  const out = execFileSync(sevenZipBin() || '7z', args, {
     timeout: TIMEOUT_MS,
     stdio: ['ignore', 'pipe', 'pipe'],
     maxBuffer: 64 * 1024 * 1024,
@@ -142,7 +146,7 @@ function tryExtractSome(file, outDir, password, names) {
     args.push(password ? `-p${password}` : '-p');
     args.push(file);
     for (const n of names) args.push(n);
-    const out = execFileSync(has7z() ? '7z' : '7z', args, {
+    const out = execFileSync(sevenZipBin() || '7z', args, {
       timeout: TIMEOUT_MS * 4,
       stdio: ['ignore', 'pipe', 'pipe'],
       maxBuffer: 8 * 1024 * 1024,
@@ -158,7 +162,7 @@ function tryExtractSome(file, outDir, password, names) {
         ? 'الأرشيف خد وقت أطول من الحد'
         : wrongPassword
           ? 'باسورد غلط'
-          : `فشل الفتح: ${msg.split('\n').filter(Boolean).slice(-2).join(' / ').slice(0, 160)}`,
+          : `فشل الفتح: ${msg.split('\n').filter(Boolean).slice(-6).join(' / ').slice(0, 400)}`,
       wrongPassword,
       timeout,
     };
@@ -234,6 +238,7 @@ export function extractArchiveAtPath({ path: zipPath, ext, passwords = [], depth
     const tries = [''].concat(passwords.filter((p) => p && p.length));
     let opened = null;
     let lastReason = '';
+    let partial = '';
     let attempts = 0;
     for (const pw of tries) {
       attempts += 1;
@@ -246,6 +251,35 @@ export function extractArchiveAtPath({ path: zipPath, ext, passwords = [], depth
         break;
       }
       lastReason = r.reason;
+      // 7z بيرجّع خطأ لو ملف واحد جوه الأرشيف باظ (اسم طويل، مسار غريب، لينك)
+      // وبيسيب الباقي مستخرج على الديسك. اللي طلع بنستخدمه بدل ما نرمي الأرشيف.
+      if (!r.wrongPassword && !r.timeout) {
+        let got = 0;
+        try { got = walk(outDir).length; } catch { got = 0; }
+        if (got > 0) {
+          opened = pw;
+          partial = r.reason;
+          break;
+        }
+      }
+      // الفتح الكامل فشل بسبب ملف واحد جوّه الأرشيف (مسار غريب، لينك، اسم
+      // مش قانوني): بنجرّب نقرا الملفات النصية بس، عشان الأرشيف ما يضيعش كله
+      // بسبب ملف واحد. ده بيشتغل لوحده من غير ما حد يتدخل.
+      if (!r.wrongPassword && !r.timeout && !pick) {
+        try {
+          const sel = pickEntries(listEntries(zipPath));
+          if (sel && sel.count) {
+            rmSync(outDir, { recursive: true, force: true });
+            const r2 = tryExtractSome(zipPath, outDir, pw, sel.names);
+            if (r2.ok) {
+              pick = sel;
+              opened = pw;
+              break;
+            }
+            lastReason = `${lastReason} · انتقائي: ${r2.reason || 'فشل'}`.slice(0, 400);
+          }
+        } catch { /* القايمة نفسها مش مقروءة */ }
+      }
       if (!r.wrongPassword) break; // مش مشكلة باسورد → بلاش نجرّب الباقي
     }
 
@@ -255,6 +289,7 @@ export function extractArchiveAtPath({ path: zipPath, ext, passwords = [], depth
 
     // 2) امشي على اللي طلع: أرشيف جوه أرشيف، أو مستند عادي
     const entries = walk(outDir).slice(0, MAX_FILES);
+    if (partial) files.push({ name: '⚠️', status: 'partial', reason: String(partial).slice(0, 200) });
     const parts = [];
     let bytes = 0;
     for (const f of entries) {
