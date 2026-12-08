@@ -294,6 +294,12 @@ export function createRuntime(envIn) {
         if (applied.status === 'done') {
           log(`  ✅ ${label} — ${applied.text_chars} حرف (${method})`);
           done += 1;
+          // مجموعة أجزاء: النص اتفتح من المجموعة كلها، فباقي الأجزاء ما تتنزّلش
+          // وما تتحسبش تاني — كل قطعة كانت بتنزّل المجموعة كلها وتضاعف العدّاد.
+          if (part) {
+            const marked = await store.markPartsJoined(part.base, job.uid);
+            if (marked) log(`  🧩 ${label} — ${marked} جزء تاني اتعلّم كمضموم (مش هيتنزّل تاني)`);
+          }
         } else {
           log(`  ⚠️ ${label} — ${applied.error}`);
         }

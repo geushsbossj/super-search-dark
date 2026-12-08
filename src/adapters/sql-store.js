@@ -568,6 +568,49 @@ export function createSqlStore(db, options = {}) {
     );
   }
 
+  /**
+   * بعد ما مجموعة أجزاء اتضمت واتفتحت: باقي الأجزاء ما تتنزّلش تاني ولا تتحسب
+   * تاني. كانت كل قطعة بتتعامل كملف لوحدها، فبتنزّل المجموعة كلها من أول وجديد
+   * وبتضيف نفس السطور للعدّاد (6 جيجا تنزل 3 مرات لـ 3 أجزاء).
+   */
+  async function markPartsJoined(base, exceptUid) {
+    const b = String(base || '');
+    if (!b) return 0;
+    const res = await run(
+      `UPDATE items SET text_status = 'skipped', text_chars = 0, lines = 0, updated_at = ?,
+              extract_error = ?
+        WHERE title GLOB ? AND uid <> ? AND text_status IN ('queued','failed','skipped','none')
+          AND COALESCE(extract_error, '') NOT LIKE 'اتضم مع مجموعة الأجزاء%'`,
+      now(),
+      `اتضم مع مجموعة الأجزاء (${String(exceptUid || '')}) — النص اتحسب مرة واحدة`,
+      `${b}.[0-9][0-9][0-9]`,
+      String(exceptUid || ''),
+    );
+    return Number(res?.meta?.changes ?? res?.changes ?? 0);
+  }
+
+  /**
+   * نفس الحاجة بس على كل الداتابيز: أي مجموعة أجزاء فيها جزء خلص، باقي أجزائها
+   * بتتعلّم مضمومة. بتتنادى مرة عند بداية التشغيل عشان تصلّح الحالة القديمة كمان.
+   */
+  async function markJoinedPartsAll() {
+    const res = await run(
+      `UPDATE items SET text_status = 'skipped', text_chars = 0, lines = 0, updated_at = ?,
+              extract_error = 'اتضم مع مجموعة الأجزاء — النص اتحسب مرة واحدة'
+        WHERE text_status IN ('queued','failed','skipped','none')
+          AND COALESCE(extract_error, '') NOT LIKE 'اتضم مع مجموعة الأجزاء%'
+          AND title GLOB '*.[0-9][0-9][0-9]'
+          AND EXISTS (
+            SELECT 1 FROM items d
+             WHERE d.text_status = 'done'
+               AND d.title GLOB '*.[0-9][0-9][0-9]'
+               AND substr(d.title, 1, length(d.title) - 4) = substr(items.title, 1, length(items.title) - 4)
+          )`,
+      now(),
+    );
+    return Number(res?.meta?.changes ?? res?.changes ?? 0);
+  }
+
   /** إعادة استخراج كل الملفات اللي عندها نص (بعد تغيير شكل النص) */
   async function queueAllDone() {
     const res = await run(
@@ -652,7 +695,7 @@ export function createSqlStore(db, options = {}) {
     searchCandidates, recent, listRecent, listByCategory, listReview,
     takeJobs, ingestText,
     searchChunks, searchEntities, countMatches,
-    stats, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped, listUnsupportedSkipped, listPartSet, scrubErrorTokens,
+    stats, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped, listUnsupportedSkipped, listPartSet, markPartsJoined, markJoinedPartsAll, scrubErrorTokens,
   };
 }
 
