@@ -23,7 +23,9 @@ on:
 
 # كل شريحة ليها مجموعة لوحدها، وإلا جيت هَب كان هيسطّر الشغلانات ورا بعض.
 concurrency:
-  group: reven-bot-${{ github.event.inputs.slice || 'main' }}
+  # من غير شريحة الاسم يفضل reven-bot بالظبط، عشان التشغيلات القديمة والجديدة
+  # ما يشتغلوش في نفس الوقت كنسختين بيردّوا على نفس الرسايل.
+  group: reven-bot${{ github.event.inputs.slice != '' && format('-{0}', github.event.inputs.slice) || '' }}
   cancel-in-progress: false
 
 permissions:
