@@ -60,7 +60,36 @@ export function extractText({ buffer, ext, mime = '', passwords = [] }) {
   if (VIDEO_EXT.includes(e) || m.startsWith('video/')) {
     return { text: videoSubtitles(buffer, e), method: 'ffmpeg' };
   }
+  // ⚠️ أي امتداد تاني (أو ملف من غير امتداد خالص): قبل كده كان بيرمي
+  // "نوع مش مدعوم" والنص بيتضيع في صمت — ده اللي كان بيخلي أرشيف فيه 2826
+  // مدخل يرجع بـ 23 حرف. دلوقتي بنقرا البايتات كنص خام لو شكلها نص فعلاً.
+  const raw = decodeText(buffer);
+  if (looksLikeText(buffer, raw)) return { text: raw, method: 'raw-text' };
   throw new Error(`نوع مش مدعوم للاستخراج: ${e || m || 'غير معروف'}`);
+}
+
+/**
+ * البايتات دي نص ولا بايناري؟ بنشترط: مفيش بايت صفر، ونسبة الأحرف
+ * الغريبة (تحكّم غير المسموح) صغيرة جدًا، ومفيش بدائل كتير من UTF-8.
+ * الملفات المضغوطة والبرامج بتفشل في التلاتة، فالضجيج ما بيدخلش الفهرس.
+ */
+export function looksLikeText(buffer, decoded) {
+  const b = Buffer.from(buffer || []);
+  if (!b.length) return false;
+  const head = b.subarray(0, Math.min(b.length, 8192));
+  for (let i = 0; i < head.length; i += 1) if (head[i] === 0) return false;
+  const s = String(decoded || '');
+  if (s.length < 8) return false;
+  const sample = s.slice(0, 8192);
+  let odd = 0;
+  let bad = 0;
+  for (const ch of sample) {
+    const c = ch.codePointAt(0);
+    if (c === 0xfffd) bad += 1;
+    else if (c < 32 && c !== 9 && c !== 10 && c !== 13 && c !== 12) odd += 1;
+  }
+  if (bad / sample.length > 0.01) return false;
+  return odd / sample.length <= 0.005;
 }
 
 /**
