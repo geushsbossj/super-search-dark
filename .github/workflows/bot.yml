@@ -52,7 +52,10 @@ concurrency:
   # التشغيل العادي (والكرون) في reven-bot، كل شريحة في مجموعة لوحدها،
   # والسبليتر في مجموعة لوحده عشان ما يستناش الشغلانة الأساسية تخلص.
   group: reven-bot${{ github.event.inputs.slice != '' && format('-{0}', github.event.inputs.slice) || (github.event.inputs.workers != '' && github.event.inputs.workers != '1' && format('-split-{0}', github.event.inputs.kind || 'all') || '') }}
-  cancel-in-progress: false
+  # تشغيل جديد بيلغي القديم: التشغيل المعلّق مش بيرد على الإلغاء العادي
+  # (اتقفل جوه خطوة كتابة) وبيفضل ماسك القفل ساعات، فأي تشغيل جديد كان
+  # بيقف "مستني" للأبد. الإلغاء هنا بيفك القفل وبيخلي الجديد يبدأ.
+  cancel-in-progress: true
 
 permissions:
   contents: write   # حفظ الداتابيز على فرع state
