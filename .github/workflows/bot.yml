@@ -182,7 +182,7 @@ jobs:
           SETUP_CODE: ${{ secrets.SETUP_CODE }}
           ALLOWED_CHANNELS: ${{ vars.ALLOWED_CHANNELS }}
           OWNER_IDS: ${{ vars.OWNER_IDS }}
-      OWNER_IDS_EXTRA: ${{ inputs.extra_owner }}
+          OWNER_IDS_EXTRA: ${{ inputs.extra_owner }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           STATE_KEY: ${{ secrets.STATE_KEY }}
           LOOP_SECONDS: ${{ inputs.loop_seconds || '20700' }}
