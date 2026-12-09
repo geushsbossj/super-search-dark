@@ -615,7 +615,23 @@ async function main() {
         headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' },
       });
       const list = await res.json();
-      on = (Array.isArray(list) ? list : []).some((b) => /^state-slice-/.test(b.name));
+      const names = (Array.isArray(list) ? list : [])
+        .map((b) => b.name)
+        .filter((n) => /^state-slice-/.test(n))
+        .slice(0, 25);
+      // وجود الفرع مش دليل إن الشريحة شغالة: الشرائح بتسيب فروعها وراها،
+      // والبوابة كانت بتفضل مقفولة بعد ما كل الشرائح تموت (استخراج الشغلانة
+      // الأساسية واقف للأبد). بنسأل عن عمر آخر كوميت على الفرع.
+      for (const n of names) {
+        try {
+          const r2 = await fetch(`https://api.github.com/repos/${repo}/commits?sha=${encodeURIComponent(n)}&per_page=1`, {
+            headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' },
+          });
+          const c = await r2.json();
+          const when = Date.parse(c?.[0]?.commit?.committer?.date || 0);
+          if (when && Date.now() - when < 8 * 60 * 1000) { on = true; break; }
+        } catch { /* الفرع ده ما نعرفش — بنكمّل */ }
+      }
     } catch { on = slicesCache.on; }
     slicesCache = { at: Date.now(), on };
     return on;

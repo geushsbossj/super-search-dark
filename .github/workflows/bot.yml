@@ -23,6 +23,9 @@ on:
       kind:
         description: 'normal أو ocr (فاضي = الاتنين)'
         required: false
+      parallel:
+        description: 'كام ملف بيتنزّل ويتفك في نفس الوقت جوه الشغلانة الواحدة (فاضي = 20)'
+        required: false
 
 # كل شريحة ليها مجموعة لوحدها، وإلا جيت هَب كان هيسطّر الشغلانات ورا بعض.
 concurrency:
@@ -82,8 +85,8 @@ jobs:
           timeout 180 sudo apt-get update -qq || echo "apt update اتأخر — بنكمل"
           timeout 240 sudo apt-get install -y -qq poppler-utils ffmpeg || echo "poppler/ffmpeg مش متاحين — بنكمل"
           # أرشيفات zip/rar/7z محتاجة 7z. p7zip-rar مش دايماً متاح، فبنحاول وبنكمل.
-          # OCR للممسوح: عربي + إنجليزي
-          timeout 300 sudo apt-get install -y -qq tesseract-ocr tesseract-ocr-ara || echo "tesseract مش متاح — الـ OCR هيقف"
+          # OCR متوقف بأمر صاحب البوت، فمفيش داعي ننزّل tesseract (بياخد ~20 ثانية
+          # من إقلاع كل تشغيل، ومن غير فايدة وهو مقفول).
           timeout 180 sudo apt-get install -y -qq p7zip-full || true
           timeout 180 sudo apt-get install -y -qq p7zip-rar || true
           command -v 7z || command -v 7zz || echo "7z مش متاح" 
@@ -150,7 +153,10 @@ jobs:
           EXTRACT_LIMIT: '100'
           EXTRACT_INTERVAL_SECONDS: '30'
           EXTRACT_BUDGET_SECONDS: '240'
-          EXTRACT_CONCURRENCY: '2'
+          # 20 ملف في نفس الوقت جوه الشغلانة الواحدة: تشغيل واحد طويل أرخص من
+          # 20 تشغيل قصير، لأن كل تشغيل بيدفع دقيقتين إقلاع.
+          EXTRACT_CONCURRENCY: ${{ inputs.parallel || '20' }}
+          BIG_PARALLEL: '3'
           BATCH_SIZE: '500'
           # ملف واحد ممكن يطلع 5 مليون سطر؛ الافتراضي 4 جيجا كان بيوقع العملية
           NODE_OPTIONS: --max-old-space-size=8192

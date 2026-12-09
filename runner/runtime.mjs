@@ -238,13 +238,21 @@ export function createRuntime(envIn) {
     // 4 جيجا مع بعض: السيرفر المحلي بيحتفظ بنسخته + نسختنا + فك الضغط.
     // لما اتنين كبار نزلوا مع بعض، الديسك اتملى والتحميل فشل بـ
     // "wrong file_id or the file is temporarily unavailable".
-    let bigLock = Promise.resolve();
+    // ملفات كبيرة (أكثر من 256 ميجا) كانت واحدة في المرة، والكتب كلها كبيرة،
+    // فالشغلانة كانت بتمشي ملف واحد مهما رفعنا التزامن — يعني السقف الحقيقي
+    // للسرعة كان 1. دلوقتي BIG_PARALLEL (افتراضي 3) بسقف ديسك.
+    const BIG_PARALLEL = Math.max(1, Number(env.BIG_PARALLEL || 3));
+    let bigActive = 0;
+    const bigWaiters = [];
     const withBigLock = async (fn) => {
-      const prev = bigLock;
-      let release;
-      bigLock = new Promise((r) => { release = r; });
-      await prev;
-      try { return await fn(); } finally { release(); }
+      if (bigActive >= BIG_PARALLEL) await new Promise((r) => bigWaiters.push(r));
+      bigActive += 1;
+      try { return await fn(); }
+      finally {
+        bigActive -= 1;
+        const next = bigWaiters.shift();
+        if (next) next();
+      }
     };
     // مفيش مساحة = حالة مؤقتة، مش عيب في الملف. بيرجع الطابور (بس بعد 3 محاولات
     // بنسجّله فشل بسبب واضح بدل ما يفضل يلف للأبد).
