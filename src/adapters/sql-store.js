@@ -1008,6 +1008,33 @@ export function createSqlStore(db, options = {}) {
     return Number(res?.meta?.changes ?? res?.changes ?? 0);
   }
 
+  // أرشيف كبير طلع منه نص شبه فاضي: الحروف كانت بتتعدّ ونص الأرشيف المتداخل
+  // بيضيع قبل ما يتكتب على الديسك. بيرجع الطابور تاني بالمسار اللي بيكتب كل
+  // النص في ملف. بحد زمني عشان اللي اتقرا بعد التصليح ما يرجعش تاني — يعني
+  // كل أرشيف بيترجع مرة واحدة بس، والدفعة محدودة عشان التنزيل ما ياكلش التشغيل.
+  async function requeueThinText(before = 0, limit = 3) {
+    if (!Number(before)) return { n: 0, uids: [] };
+    const rows = await all(
+      `SELECT uid FROM items
+        WHERE text_status = 'done' AND COALESCE(size, 0) > 10485760
+          AND COALESCE(text_chars, 0) < 20000
+          AND COALESCE(updated_at, 0) > 0 AND updated_at < ?
+        ORDER BY COALESCE(size, 0) DESC LIMIT ?`,
+      Number(before), Number(limit),
+    );
+    let n = 0;
+    for (const r of rows) {
+      const res = await run(
+        `UPDATE items SET text_status = 'queued', corpus_at = 0, extract_error = NULL,
+           retry_after = 0, attempts = 0, updated_at = ?
+         WHERE uid = ?`,
+        now(), String(r.uid),
+      );
+      n += Number(res?.meta?.changes ?? res?.changes ?? 0);
+    }
+    return { n, uids: rows.map((r) => String(r.uid)) };
+  }
+
   // كام حرف المفروض يكون مفهرس لكل كتاب (من سجل الاستخراج)
   async function textCharsByUid() {
     const rows = await all('SELECT uid, text_chars FROM items WHERE COALESCE(text_chars, 0) > 0');
@@ -1061,7 +1088,7 @@ export function createSqlStore(db, options = {}) {
     addItem, getItem, itemByUniqueId, requeueExtract, doneSince, applySliceDone, archiveLeftovers, markOcr, markOcrSweep, ocrPending, saveClassification, deleteByUid, retryByUid,
     claimNext, finishItem,
     searchCandidates, recent, listRecent, listByCategory, listReview,
-    takeJobs, ingestText, deferItem, setFileId, requeueTruncated, requeueArchiveFormatErrors, requeueCapped, corpusMarked, unmarkCorpus, textCharsByUid,
+    takeJobs, ingestText, deferItem, setFileId, requeueTruncated, requeueArchiveFormatErrors, requeueCapped, requeueThinText, corpusMarked, unmarkCorpus, textCharsByUid,
     searchChunks, searchEntities, countMatches, markCorpus, needCorpus, requeueCorpus, smallCorpusItems, unqueueSmallForCorpus,
     stats, extBreakdown, charStats, realQueue, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped, listUnsupportedSkipped, listPartSet, markPartsJoined, markJoinedPartsAll, countByFileId, scrubErrorTokens,
   };
