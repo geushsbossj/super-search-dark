@@ -37,6 +37,10 @@ export function githubReleaseStore({ repo, token, tag = 'corpus', api = 'https:/
     return releaseId;
   }
 
+  // سقف زمني صريح للرفع: الجسم لما يقف عن الإرسال بيفضل ماسك الاتصال،
+  // والتشغيل كله بيقف معاه. دلوقتي الرفع بيتقطع ويرجع خطأ، واللي فوقه
+  // بيعيد المحاولة.
+  const UPLOAD_TIMEOUT_MS = Number(process.env.REVEN_UPLOAD_TIMEOUT_MS || 8 * 60 * 1000);
   async function upload(name, buffer) {
     const id = await ensureRelease();
     const url = `${uploadApi}/repos/${repo}/releases/${id}/assets?name=${encodeURIComponent(name)}`;
@@ -44,6 +48,7 @@ export function githubReleaseStore({ repo, token, tag = 'corpus', api = 'https:/
       method: 'POST',
       headers: { ...headers, 'Content-Type': 'application/octet-stream' },
       body: buffer,
+      signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
     });
     if (!res.ok) {
       const t = await res.text().catch(() => '');

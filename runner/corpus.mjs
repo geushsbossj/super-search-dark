@@ -328,14 +328,26 @@ export function createCorpus({
             seg.n = nextN++;
             continue;
           }
+          // خطأ عابر (408/5xx/اتصال قطع/مهلة) مش سبب نضيّع بيه الكتابة:
+          // بنعيد المحاولة باتصال جديد. قبل كده كانت محاولة واحدة بس، وأي
+          // 408 من GitHub كان بيسقّط نص الملف كله ويرجّعه للطابور.
+          const transient = /408|429|\b5\d\d\b|fetch failed|ETIMEDOUT|ECONNRESET|ECONNREFUSED|socket hang up|aborted|timeout|EAI_AGAIN/i.test(msg);
+          if (transient && attempt < 4) {
+            const wait = Math.min(8000, 500 * (2 ** attempt));
+            log(`↻ رفع القطعة ${seg.n}: ${msg.slice(0, 80)} — محاولة ${attempt + 2}/5 بعد ${wait} مللي`);
+            await new Promise((r) => setTimeout(r, wait));
+            continue;
+          }
           log(`⚠️ رفع القطعة ${seg.n} فشل: ${msg.slice(0, 120)}`);
           break;
         }
       }
     }
     // الكتاب ما يتعلّمش "محفوظ" لو القطعة ما وصلتش الريلز: العلامة من غير
-    // القطعة معناها نص ضايع في البحث للأبد.
-    if (mustUpload && upload && !asset) {
+    // القطعة معناها نص ضايع في البحث للأبد. الشرط ده كان على مسار الشتات
+    // بس، فمسار البافر كان بيسجل قطعة من غير أصل ويفضل نصها مش موجود في
+    // البحث وهو محسوب مفهرس. دلوقتي الاتنين زي بعض.
+    if (upload && !asset) {
       throw new Error(`القطعة ${seg.n} ما اترفعتش`);
     }
     const meta = { n: seg.n, asset, items: seg.items, bytes, raw_bytes: raw.length };
