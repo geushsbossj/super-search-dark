@@ -220,7 +220,11 @@ function tryExtractSome(file, outDir, password, names) {
 
 function walk(dir, base = '') {
   const out = [];
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+  // مجلد الخروج مش موجود معناه إن 7z ما طلّعش حاجة — مش خطأ في الأرشيف.
+  // من غير السطرين دول الخطأ بيطلع ENOENT ويغطّي على السبب الحقيقي.
+  let entries = [];
+  try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return out; }
+  for (const entry of entries) {
     const full = join(dir, entry.name);
     const rel = base ? `${base}/${entry.name}` : entry.name;
     if (entry.isDirectory()) out.push(...walk(full, rel));
