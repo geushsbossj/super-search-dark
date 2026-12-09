@@ -412,9 +412,13 @@ export function createRuntime(envIn) {
                   // قبل كده كنا بنضم الجزء الفاضي وبنفتح أرشيف ناقص، والقراية
                   // تقعد تلف على الفاضي وتقفل الطابور. بنشيل النسخة الفاضية
                   // وبنطلب الجزء تاني من تيليجرام.
-                  if (!n) {
+                  // جزء ناقص مش صفر بالظبط: النسخة اللي على السيرفر المحلي
+                  // بتوصل كام كيلو بايت وبتتحسب نجاح، فبنضم أرشيف ناقص.
+                  // بنقارن بالحجم اللي في الداتابيز ونرمي أي جزء أقل من نصه.
+                  const want = Number(p.size || 0);
+                  if (!n || (want > 0 && n < want * 0.5)) {
                     if (sp) { try { dropCachedCopy(sp); } catch { /* مش قاتل */ } }
-                    throw new Error(`الجزء ${p.index} نزل فاضي EMPTY_PART`);
+                    throw new Error(`الجزء ${p.index} نزل ${(n / 1e6).toFixed(1)} من ${(want / 1e6).toFixed(0)} ميجا EMPTY_PART`);
                   }
                   return n;
                 }, { attempts: Number(env.PART_RETRY_ATTEMPTS || 48), delayMs: 15000, fixedDelay: true });
