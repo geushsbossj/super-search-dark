@@ -142,7 +142,13 @@ async function getFileInfo(base, token, fileId, fetchImpl) {
       body: JSON.stringify({ file_id: fileId }),
     })).json();
   }
-  return requestJson(url, { method: 'POST', body: JSON.stringify({ file_id: fileId }) });
+  // سقف وقت حتى لـ getFile: الطلب من غير سقف كان ممكن يعلّق الشغلانة كلها
+  // (السيرفر المحلي بيقعد دقايق قبل ما يرد) من غير أي سطر في اللوج.
+  return requestJson(url, {
+    method: 'POST',
+    body: JSON.stringify({ file_id: fileId }),
+    timeoutMs: Number(process.env.TG_GETFILE_TIMEOUT_MS || 900000),
+  });
 }
 
 /**
@@ -162,9 +168,9 @@ export async function downloadFile({ api, token, fileId, fetchImpl = fetch }) {
   // بيفضل يرجّع مسار مش موجود لنفس الـ file_id.
   const host = hostPathFor(path);
   if (host) return readFileSync(host);
-  let dl = await fetchImpl(`${base}/file/bot${token}/${path}`);
+  let dl = await fetchImpl(`${base}/file/bot${token}/${path}`, { signal: AbortSignal.timeout(Number(process.env.TG_DL_TIMEOUT_MS || 1200000)) });
   const tail = relTail(path);
-  if (!dl.ok && tail) dl = await fetchImpl(`${base}/file/bot${token}/${tail}`);
+  if (!dl.ok && tail) dl = await fetchImpl(`${base}/file/bot${token}/${tail}`, { signal: AbortSignal.timeout(Number(process.env.TG_DL_TIMEOUT_MS || 1200000)) });
   if (!dl.ok) {
     const tmp = join(tmpdir(), `tg-dl-${process.pid}-${Date.now()}.bin`);
     try {
@@ -216,11 +222,15 @@ export async function downloadFileToPath({ api, token, fileId, dest, fetchImpl =
     }
     return statSync(dest).size;
   }
-  let dl = await fetchImpl(`${base}/file/bot${token}/${path}`);
+  // سقف وقت على جسم التنزيل نفسه: الاتصال اللي بيسكت بيفضل ماسك الشغلانة
+  // للأبد، والملف بيتحسب شغال وهو مش شغال. مع السقف ده القطع بيترمي والـ
+  // withRetry بيجرّب من جديد بدل ما الملف يعلّق الطابور.
+  const dlSignal = () => AbortSignal.timeout(Number(process.env.TG_DL_TIMEOUT_MS || 1200000));
+  let dl = await fetchImpl(`${base}/file/bot${token}/${path}`, { signal: dlSignal() });
   // المسار المطلق مش دايماً مقبول في الرابط؛ الشكل اللي السيرفر بيخدم بيه
   // هو آخر جزئين (documents/file_x). بنجرّبه قبل ما نستسلم.
   const tail = relTail(path);
-  if (!dl.ok && tail) dl = await fetchImpl(`${base}/file/bot${token}/${tail}`);
+  if (!dl.ok && tail) dl = await fetchImpl(`${base}/file/bot${token}/${tail}`, { signal: dlSignal() });
   if (!dl.ok) {
     // آخر حل: من جوّه الكونتينر نفسه
     const box = process.env.TBA_CONTAINER || 'tba';
