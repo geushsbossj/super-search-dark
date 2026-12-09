@@ -315,7 +315,13 @@ export function createSqlStore(db, options = {}) {
     const scope = chatId ? ' AND chat_id = ?' : '';
     return all(
       `SELECT uid, chat_id, file_id, title, clean_title, mime_type, size, ext, kind, tags, attempts
-         FROM items WHERE text_status = 'queued' AND COALESCE(retry_after, 0) <= ?${scope}
+         FROM items WHERE text_status IN ('queued', 'coverage')
+           AND COALESCE(retry_after, 0) <= ?${scope}
+           -- ملف طلع منه نص خلاص ما يتنزّلش وما يتقريش تاني. المرور التاني
+           -- (تغطية كل مدخلات الأرشيف) بيعلّمه 'coverage' وهو اللي بيعدي.
+           -- إلا لو النص موجود بس لسه ما اترفعش للكوربس (محتاج يترفع عشان يبقى
+           -- قابل للبحث)، أو ده مرور تغطية معلّم.
+           AND (COALESCE(text_chars, 0) = 0 OR text_status = 'coverage' OR COALESCE(corpus_at, 0) = 0)
         ORDER BY (CASE WHEN COALESCE(lines, 0) > 0 AND COALESCE(corpus_at, 0) = 0 THEN 0 ELSE 1 END),
                  (CASE WHEN COALESCE(lines, 0) > 0 AND COALESCE(corpus_at, 0) = 0 THEN COALESCE(lines, 0) ELSE 0 END) DESC,
                  id ASC
@@ -831,6 +837,39 @@ export function createSqlStore(db, options = {}) {
     return { byExt, top };
   }
 
+  // الطابور الحقيقي: اللي لسه ما طلعش منه نص خالص. ده الرقم اللي يتقال
+  // للمالك، مش عدد الصفوف المعلّمة 'queued' (اللي بيشمل ملفات متنزّلة خلاص).
+  async function realQueue(chatId = null) {
+    const scope = chatId ? 'AND chat_id = ?' : '';
+    const args = chatId ? [Number(chatId)] : [];
+    const pend = await all(
+      `SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM items
+        WHERE COALESCE(text_chars, 0) = 0 AND COALESCE(text_status, '') != 'skipped' ${scope}`,
+      ...args,
+    );
+    const skip = await all(
+      `SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM items
+        WHERE COALESCE(text_chars, 0) = 0 AND COALESCE(text_status, '') = 'skipped' ${scope}`,
+      ...args,
+    );
+    const mid = await all(
+      `SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM items
+        WHERE COALESCE(text_chars, 0) > 0 AND COALESCE(corpus_at, 0) = 0 ${scope}`,
+      ...args,
+    );
+    const inCorpus = await all(
+      `SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM items
+        WHERE COALESCE(text_chars, 0) > 0 AND COALESCE(corpus_at, 0) > 0 ${scope}`,
+      ...args,
+    );
+    return {
+      pending: pend[0] || { n: 0, bytes: 0 },
+      skipped: skip[0] || { n: 0, bytes: 0 },
+      textNotInCorpus: mid[0] || { n: 0, bytes: 0 },
+      inCorpus: inCorpus[0] || { n: 0, bytes: 0 },
+    };
+  }
+
   async function stats() {
     const byStatus = await all(
       'SELECT status, COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM items GROUP BY status',
@@ -926,13 +965,15 @@ export function createSqlStore(db, options = {}) {
     );
   }
 
-  async function requeueCorpus(uids = []) {
+  async function requeueCorpus(uids = [], { coverage = false } = {}) {
+    const status = coverage ? 'coverage' : 'queued';
     let n = 0;
     for (const uid of uids) {
       await run(
-        `UPDATE items SET text_status = 'queued', extract_error = NULL, retry_after = 0,
+        `UPDATE items SET text_status = ?, extract_error = NULL, retry_after = 0,
            attempts = 0, extract_tries = 0, updated_at = ?
          WHERE uid = ?`,
+        status,
         now(),
         String(uid),
       );
@@ -948,7 +989,7 @@ export function createSqlStore(db, options = {}) {
     searchCandidates, recent, listRecent, listByCategory, listReview,
     takeJobs, ingestText, deferItem,
     searchChunks, searchEntities, countMatches, markCorpus, needCorpus, requeueCorpus, smallCorpusItems, unqueueSmallForCorpus,
-    stats, extBreakdown, charStats, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped, listUnsupportedSkipped, listPartSet, markPartsJoined, markJoinedPartsAll, countByFileId, scrubErrorTokens,
+    stats, extBreakdown, charStats, realQueue, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped, listUnsupportedSkipped, listPartSet, markPartsJoined, markJoinedPartsAll, countByFileId, scrubErrorTokens,
   };
 }
 

@@ -592,6 +592,9 @@ async function main() {
     const tn = cs.byExt.reduce((a, r) => a + Number(r.n || 0), 0);
     log(`إجمالي النص: ${tn} ملف · ${mb(tb)} ميجا مصدر · ${tc} حرف · ${rate(tb, tc)} حرف/جيجا`);
     log(`عينة كبار: ${cs.top.map((r) => `${r.uid} ${mb(r.size)}ميجا ${r.chars}حرف`).join(' · ')}`);
+    const rq = await store.realQueue(scope);
+    log(`طابور حقيقي: ${rq.pending.n} ملف · ${mb(rq.pending.bytes)} ميجا لسه ما اتقروش · متخطى: ${rq.skipped.n} ملف · ${mb(rq.skipped.bytes)} ميجا`);
+    log(`نص بره الكوربس: ${rq.textNotInCorpus.n} ملف · ${mb(rq.textNotInCorpus.bytes)} ميجا · في الكوربس: ${rq.inCorpus.n} ملف · ${mb(rq.inCorpus.bytes)} ميجا`);
   } catch (err) {
     log(`عيّنة النص فشلت: ${String(err?.message || err).slice(0, 120)}`);
   }
@@ -750,7 +753,7 @@ async function main() {
             const arch = await store.archiveLeftovers(20, scope);
             if (arch.length) {
               await store.setSetting('full_archive', '1');
-              const n = await store.requeueCorpus(arch);
+              const n = await store.requeueCorpus(arch, { coverage: true });
               if (n) log(`📦 مرحلة الأرشيف الكامل: ${n} أرشيف رجع الطابور`);
             } else if (String((await store.getSetting('full_archive')) || '') === '1') {
               await store.setSetting('full_archive', '0');
