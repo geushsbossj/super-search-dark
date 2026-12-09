@@ -871,6 +871,12 @@ async function main() {
         const ex = await store.extBreakdown(scope, 8);
         const kinds = ex.map((r) => `${r.ext} ${r.n}`).join(' · ');
         log(`نطاق: ${t.files} ملف بنص · ${t.lines} سطر${kinds ? ` · ${kinds}` : ''}`);
+        // توزيع الحجم بالميجا على الأنواع: ده اللي بيحدد التكلفة الحقيقية،
+        // مش عدد الملفات. (أسماء مفيش، أرقام بس)
+        const mb = (b) => Math.round(Number(b || 0) / 1048576);
+        const sizes = ex.map((r) => `${r.ext} ${mb(r.bytes)}`).join(' · ');
+        log(`حجم بالميجا: ${sizes}`);
+        log(`إجمالي الحجم: ${(Number(st.bytes || 0) / 1073741824).toFixed(1)} جيجا`);
       }
     } catch (err) {
       log(`النبضة فشلت: ${err.message}`);

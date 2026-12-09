@@ -802,8 +802,9 @@ export function createSqlStore(db, options = {}) {
   async function extBreakdown(chatId = null, limit = 12) {
     const scope = chatId ? 'WHERE chat_id = ?' : '';
     return all(
-      `SELECT COALESCE(NULLIF(ext, ''), '?') AS ext, COUNT(*) AS n
-         FROM items ${scope} GROUP BY 1 ORDER BY n DESC LIMIT ?`,
+      `SELECT COALESCE(NULLIF(ext, ''), '?') AS ext, COUNT(*) AS n,
+              COALESCE(SUM(size), 0) AS bytes
+         FROM items ${scope} GROUP BY 1 ORDER BY bytes DESC LIMIT ?`,
       ...(chatId ? [Number(chatId)] : []),
       limit,
     );
