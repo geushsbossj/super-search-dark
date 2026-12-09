@@ -1027,8 +1027,10 @@ export function createSqlStore(db, options = {}) {
     let n = 0;
     for (const r of rows) {
       const res = await run(
+        // text_chars = 0 مقصودة: غير كده مسار الملفات الصغيرة بيفهرس المقتطف
+        // القديم (23 حرف) ويعتبره خلص، والكتاب ما يتنزّلش تاني أبداً
         `UPDATE items SET text_status = 'queued', corpus_at = 0, extract_error = NULL,
-           retry_after = 0, attempts = 0, updated_at = ?
+           retry_after = 0, attempts = 0, text_chars = 0, updated_at = ?
          WHERE uid = ?`,
         now(), String(r.uid),
       );
