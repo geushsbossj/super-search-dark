@@ -894,6 +894,12 @@ async function main() {
 
   await workCycle();
   if (polling) await polling;
+  else {
+    // ⚠️ الشريحة ما بتسحبش، فمفيش pollLoop يخليها عايشة: من غيره العملية كانت
+    // بتقفل بعد أول دورة، فكل شغلانة كانت بتعمل دورة واحدة وتخرج.
+    // setInterval(workCycle) فوق شغال، فبنفضل مستنيين لحد آخر الوقت.
+    await new Promise((r) => setTimeout(r, Math.max(0, until - Date.now())));
+  }
   clearInterval(saveTimer);
 
   try {
