@@ -198,7 +198,7 @@ jobs:
           # ("الملف مش متاح"): 9 محاولات، صفر نجاح في 13 دقيقة. توكن واحد
           # بيستحمل 2-3 متزامنين بس.
           EXTRACT_CONCURRENCY: ${{ inputs.parallel || '2' }}
-          BIG_PARALLEL: '2'
+          BIG_PARALLEL: '6'
           BATCH_SIZE: '500'
           # ملف واحد ممكن يطلع 5 مليون سطر؛ الافتراضي 4 جيجا كان بيوقع العملية
           NODE_OPTIONS: --max-old-space-size=8192

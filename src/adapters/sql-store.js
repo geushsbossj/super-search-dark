@@ -199,7 +199,9 @@ export function createSqlStore(db, options = {}) {
           SELECT id FROM items
            WHERE status = 'pending'
               OR (status = 'working' AND COALESCE(locked_at, 0) < ?)
-           ORDER BY id ASC
+           -- الأصغر الأول: العدّاد بيطلع بسرعة والأرشيف الضخم ما يقفش قدام
+           -- كل حاجة. الملفات الكبيرة بتتقرا في الآخر بدل ما تمسك الصف كله.
+           ORDER BY COALESCE(size, 0) ASC, id ASC
            LIMIT 1
         )
         RETURNING *`,
