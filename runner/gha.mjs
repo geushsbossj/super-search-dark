@@ -100,12 +100,14 @@ async function mergeSliceBranches() {
     rmSync(dir, { recursive: true, force: true });
     mkdirSync(dir, { recursive: true });
     let rows = [];
+    let readOk = false;
     try {
       git(['init', '-q'], dir);
       git(['remote', 'add', 'origin', remoteUrl()], dir);
       git(['fetch', '-q', '--depth=1', 'origin', name], dir);
       git(['checkout', '-q', '-B', name, 'FETCH_HEAD'], dir);
       const f = join(dir, `done-${name}.jsonl`);
+      readOk = true;
       if (existsSync(f)) {
         rows = readFileSync(f, 'utf8').split('\n').filter(Boolean)
           .map((l) => { try { return JSON.parse(l); } catch { return null; } })
@@ -115,7 +117,9 @@ async function mergeSliceBranches() {
     for (const r of rows) {
       try { if (await store.applySliceDone(r)) merged += 1; } catch { /* سطر وحش ما يوقفش الدمج */ }
     }
-    // اتقرأ خلاص: بنمسح فرع الشريحة
+    // ⚠️ بنمسح فرع الشريحة بس لما نكون قارين الملف فعلاً. قبل كده كنا بندمسه
+    // حتى لو الشريحة لسه ما كتبتش نتيجتها، فالملفات اللي خلصتها كانت بتضيع.
+    if (!readOk) continue;
     try {
       await fetch(`https://api.github.com/repos/${repo}/git/refs/heads/${name}`, {
         method: 'DELETE',
