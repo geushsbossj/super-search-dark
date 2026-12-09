@@ -5,6 +5,9 @@ on:
       fid:
         description: 'file_id'
         required: true
+      small:
+        description: 'small file_id'
+        required: true
 jobs:
   probe:
     runs-on: ubuntu-latest
@@ -16,7 +19,6 @@ jobs:
       - name: سيرفر تيليجرام المحلي
         run: |
           set +e
-          df -h / | tail -1
           docker run -d --name tba -p 8081:8081 \
             -v "$RUNNER_TEMP/tba:/data" \
             -v "$RUNNER_TEMP/tba:/var/lib/telegram-bot-api" \
@@ -27,19 +29,20 @@ jobs:
             if [ -n "$code" ] && [ "$code" != "000" ]; then echo "server up after ${i}"; break; fi
             sleep 2
           done
-          docker ps -a
-      - name: getFile على ملف 4 جيجا
+      - name: getFile صغير وكبير
         env:
           T: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          FID: ${{ inputs.fid }}
+          SMALL: ${{ inputs.small }}
         run: |
-          set +e
-          echo "--- getFile ---"
-          curl -s -m 60 "http://127.0.0.1:8081/bot$T/getFile?file_id=${{ inputs.fid }}" -o /tmp/g.json
-          cat /tmp/g.json | head -c 400; echo
-          echo "--- retry after 30s ---"
-          sleep 30
-          curl -s -m 60 "http://127.0.0.1:8081/bot$T/getFile?file_id=${{ inputs.fid }}" -o /tmp/g2.json
-          cat /tmp/g2.json | head -c 400; echo
+          set -x
+          echo "=== small ==="
+          curl -sS -m 90 -w '\nHTTP %{http_code}\n' "http://127.0.0.1:8081/bot${T}/getFile?file_id=${SMALL}"; echo "exit=$?"
+          echo "=== big ==="
+          curl -sS -m 90 -w '\nHTTP %{http_code}\n' "http://127.0.0.1:8081/bot${T}/getFile?file_id=${FID}"; echo "exit=$?"
+          echo "=== big again after 20s ==="
+          sleep 20
+          curl -sS -m 90 -w '\nHTTP %{http_code}\n' "http://127.0.0.1:8081/bot${T}/getFile?file_id=${FID}"; echo "exit=$?"
       - name: سجل السيرفر
         if: always()
-        run: docker logs tba 2>&1 | tail -40
+        run: docker logs tba 2>&1 | tail -50
