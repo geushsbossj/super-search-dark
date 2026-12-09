@@ -537,6 +537,7 @@ export function createCorpus({
       total += Number(r.lines) || 0;
     }
     try { rmSync(tmp, { recursive: true, force: true }); } catch { /* مش قاتل */ }
+    log(`📐 ${uid}: ملف ${size} بايت · حدود ${bounds.length - 1} · سطور كل جزء ${results.map((r) => r.lines).join('/')}`);
     log(`🧩 ${uid}: ${total} سطر على ${made.length} قطعة في ${((Date.now() - t0) / 1000).toFixed(1)} ث`);
     return { added: true, lines: total, segments: made.length };
   }
