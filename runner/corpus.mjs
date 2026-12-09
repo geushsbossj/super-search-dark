@@ -385,54 +385,95 @@ export function createCorpus({
     return sealSegment(seg);
   }
 
-  // ── البحث: كل القطع، وكل نتيجة بترجع السطر اللي فوقه واللي تحته ──
+  // ── البحث: كل القطع، وكل نتيجة بترجع السطر اللي فيه الكلمة واللي حواليه ──
+  // سطور مش محتوى: روابط لوحدها، قوايم لوجين (URL/يوزر/باسورد)، إيميل+باسورد،
+  // base64/هاش، JSON خام. السطور دي بتطابق أي كلمة تقريبًا وبتملأ النتايج
+  // بضجيج مالوش علاقة باللي المستخدم كتبه.
+  function isJunkLine(text) {
+    const s = String(text || '').trim();
+    if (s.length < 4) return true;
+    if (/^https?:\/\/\S+$/i.test(s)) return true;
+    if (/^https?:\/\/\S+[\t|,;]\s*\S+[\t|,;]\s*\S+/i.test(s)) return true;
+    if (/^[\w.+-]+@[\w.-]+\.[a-z]{2,}\s*[:\t|,;]\s*\S{4,}$/i.test(s)) return true;
+    if (/^[A-Za-z0-9+/=_-]{40,}$/.test(s)) return true;
+    if (/^[{\[]/.test(s) && /[:"]/.test(s) && s.length > 40) return true;
+    const parts = s.split(/\t|\s{2,}|\s*[|;,]\s*/).filter(Boolean);
+    if (parts.length >= 3 && parts.every((p2) => p2.length <= 40) && /\d/.test(s) && /[A-Za-z]/.test(s) && parts.length >= 3 && s.includes('@') === false) {
+      // تلات أعمدة قصيرة فيهم أرقام وحروف = شكل قايمة بيانات، مش جملة
+      if (/^(https?:|[\w.+-]+@)/i.test(parts[0])) return true;
+    }
+    return false;
+  }
+
   function search(tokens = [], { limit = 8, perSegment = 5 } = {}) {
     const clean = tokens
       .filter(Boolean)
       .map((t) => String(t).replace(/["*()]/g, ' ').trim())
       .filter(Boolean);
     if (!clean.length) return [];
-    const expr = clean.map((t) => `"${t}"*`).join(' AND ');
+    // الأول: العبارة كاملة زي ما المستخدم كتبها (أدق بكتير لاسم مادة أو دكتور).
+    // لو مفيش ولا نتيجة، بنرجع لـ AND على الكلمات.
+    const exprs = [];
+    if (clean.length > 1) exprs.push(`"${clean.join(' ')}"`);
+    exprs.push(clean.map((t) => `"${t}"*`).join(' AND '));
     const hits = [];
-    for (const seg of segments) {
-      let rows = [];
-      try {
-        rows = seg.db
-          .prepare(`SELECT l.uid, l.lineno, l.text, COALESCE(fi.title, '') AS title, COALESCE(fi.ext, '') AS ext
-                      FROM lines_fts
-                      JOIN lines l ON l.id = lines_fts.rowid
-                 LEFT JOIN files fi ON fi.uid = l.uid
-                     WHERE lines_fts MATCH ? ORDER BY rank LIMIT ?`)
-          .all(expr, perSegment);
-      } catch { continue; }
-      if (!rows.length) continue;
-      const ctx = seg.db.prepare('SELECT lineno, text FROM lines WHERE uid = ? AND lineno BETWEEN ? AND ? ORDER BY lineno');
-      for (const r of rows) {
-        let around = [];
-        try { around = ctx.all(r.uid, r.lineno - 1, r.lineno + 1); } catch { around = []; }
-        const before = around.find((x) => x.lineno === r.lineno - 1);
-        const after = around.find((x) => x.lineno === r.lineno + 1);
-        hits.push({
-          uid: r.uid,
-          title: r.title || '',
-          ext: r.ext || '',
-          lineno: r.lineno,
-          line: r.text,
-          before: before ? before.text : null,
-          after: after ? after.text : null,
-          segment: seg.n,
-        });
+    for (const expr of exprs) {
+      for (const seg of segments) {
+        let rows = [];
+        try {
+          rows = seg.db
+            .prepare(`SELECT l.uid, l.lineno, l.text, COALESCE(fi.title, '') AS title, COALESCE(fi.ext, '') AS ext,
+                             bm25(lines_fts) AS rank
+                        FROM lines_fts
+                        JOIN lines l ON l.id = lines_fts.rowid
+                   LEFT JOIN files fi ON fi.uid = l.uid
+                       WHERE lines_fts MATCH ? ORDER BY rank LIMIT ?`)
+            .all(expr, perSegment);
+        } catch { continue; }
+        for (const r of rows) {
+          if (isJunkLine(r.text)) continue;
+          hits.push({
+            uid: r.uid,
+            title: r.title || '',
+            ext: r.ext || '',
+            lineno: r.lineno,
+            line: r.text,
+            segment: seg.n,
+            score: -Number(r.rank || 0),
+          });
+        }
       }
+      if (hits.length) break; // العبارة الكاملة لقت حاجة: مش محتاجين الأوسع
     }
-    // نفس الكتاب ممكن يكون في أكتر من قطعة (نسخة قديمة ناقصة ونسخة كاملة).
-    // بنرجّع الأحدث بس، عشان البحث ما يكرّرش الكتاب.
+    if (!hits.length) return [];
+    // الترتيب عالمي على كل القطع: قبل كده كان بيتراكم بالترتيب اللي القطع
+    // اتقريت بيه، فأحسن مطابقة ممكن تتشال وأي مطابقة تانية تتعرض.
+    hits.sort((a, b) => b.score - a.score);
+    const best = hits[0].score || 0;
+    // العتبة النسبية بتتطبق لما النتايج كتير (ضجيج)، مش لما فيه مطابقتين
+    // لملفين: القطع الصغيرة كانت بتتشال من غير داعي.
+    const floor = hits.length > 20 && best > 0 ? best * 0.35 : 0;
     const byUid = new Map();
     for (const h of hits) {
+      if (floor && h.score < floor) continue;
       const k = String(h.uid);
       const prev = byUid.get(k);
-      if (!prev || Number(h.segment) >= Number(prev.segment)) byUid.set(k, h);
+      if (!prev || h.score > prev.score) byUid.set(k, h);
     }
-    return [...byUid.values()].slice(0, limit);
+    const out = [...byUid.values()].sort((a, b) => b.score - a.score).slice(0, limit);
+    // السياق: السطر اللي قبله واللي بعده من نفس القطعة
+    for (const h of out) {
+      try {
+        const seg = segments.find((x) => Number(x.n) === Number(h.segment));
+        if (!seg) continue;
+        const around = seg.db.prepare('SELECT lineno, text FROM lines WHERE uid = ? AND lineno BETWEEN ? AND ? ORDER BY lineno').all(h.uid, h.lineno - 1, h.lineno + 1);
+        const before = around.find((x) => x.lineno === h.lineno - 1);
+        const after = around.find((x) => x.lineno === h.lineno + 1);
+        h.before = before ? before.text : null;
+        h.after = after ? after.text : null;
+      } catch { h.before = null; h.after = null; }
+    }
+    return out;
   }
 
   // الحقيقة من جوّه القطع نفسها: كام كتاب وكام حرف متسجّلين فعلاً في الفهرس.
