@@ -304,6 +304,16 @@ export function createCorpus({
     if (!current) return null;
     const seg = current;
     current = null;
+    // قطعة فاضية ما تترفعش: كانت بتعمل ملف 0 ميجا على الريلز كل دورة
+    let items = 0;
+    try { items = Number(seg.db.prepare('SELECT COUNT(*) AS n FROM files').get()?.n) || 0; } catch { items = 0; }
+    if (!items) {
+      try { seg.db.close(); } catch { /* مقفولة */ }
+      try { rmSync(seg.path, { force: true }); } catch { /* مش مشكلة */ }
+      const i = segments.indexOf(seg);
+      if (i >= 0) segments.splice(i, 1);
+      return null;
+    }
     return sealSegment(seg);
   }
 
