@@ -567,7 +567,11 @@ export function createCorpus({
   // بالكامل والردود بتستنى: اتقاس رد استنى 27 ثانية والملف بيتبني في نفس
   // اللحظة. فبنحدد عدد البنائين المتزامنين، وبنشغّل العمليات بـ nice عشان
   // الردود والسحب ياخدوا الأولوية على الفهرسة.
-  const BUILD_SLOTS = Math.max(1, Number(process.env.CORPUS_BUILD_SLOTS || 2));
+  // صاحب البوت طلب سرعة أكبر وهو مستحمل إن الردود تبطأ لحد ما القراية تخلص،
+  // فالسقف بقى 3 بنائين. القياس قبل الزيادة: ملفين في نفس الوقت = حوالي 7
+  // ملفات في الساعة، وكل ملف بياخد 17 دقيقة (6 تنزيل وفك + 6 بناء + استنى
+  // فتحة). الزيادة بتضاعف الشغل اللي ماشي في نفس الوقت.
+  const BUILD_SLOTS = Math.max(1, Number(process.env.CORPUS_BUILD_SLOTS || 3));
   let buildsRunning = 0;
   const buildWaiters = [];
   async function withBuildSlot(fn) {
