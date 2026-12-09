@@ -517,8 +517,19 @@ export function createRuntime(envIn) {
         // مفيش ملف تاني بيستخدم نفس الـ file_id — اللي لسه في الطابور أو فشل
         // بيسيب نسخته عشان المحاولة الجاية تلاقيها.
         if (okDone && cachePaths.length) {
+          // الأرشيف ليه مرور تاني (تغطية كل المدخلات) بعد ما الطابور يفضى.
+          // لو مسحنا نسخة السيرفر دلوقتي، المرور ده بينزّل نفس الملف كله من
+          // تيليجرام تاني — نفس البايتات اللي كانت على الديسك. فبنسيبها،
+          // وبنسقطها بس لو المساحة ضاقت.
+          const isArch = /^(zip|rar|7z|tar|gz|tgz|bz2|xz|cbz|cbr)$/i.test(String(job.ext || ''));
+          const freeB = freeDiskBytes('/tmp');
+          const tight = Number.isFinite(freeB) && freeB < 25 * 1024 * 1024 * 1024;
           for (const cp of cachePaths) {
             try {
+              if (isArch && !tight) {
+                log(`  ♻️ ${label} — نسخة السيرفر محفوظة لمرور التغطية (مفيش تنزيل تاني)`);
+                continue;
+              }
               if (Number(await store.countByFileId(job.file_id)) > 1) continue;
               if (dropCachedCopy(cp)) log(`  🧹 ${label} — نسخة السيرفر اتشالت بعد ما الملف خلص`);
             } catch { /* المسح مش مشكلة توقّف شغل */ }
