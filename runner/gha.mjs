@@ -47,7 +47,9 @@ const HARD_CAP_SECONDS = 20_400; // 5س 40د — ما نتعداش الـ 6 سا
 // يتدخل ومن غير أي مؤقت برّه GitHub.
 const STALL_MINUTES = Number(process.env.STALL_MINUTES || 25);
 const STALL_CHECK_SECONDS = Number(process.env.STALL_CHECK_SECONDS || 60);
-const NO_PROGRESS = /نبضة|heartbeat|اتحفظت على فرع state|⚠️ قطعة|ExperimentalWarning|trace-warnings/;
+// ردود الرسائل مش تقدّم في القراية: البوت بيرد على تيليجرام وهو واقف عن
+// الفهرسة، فلازم الردود ما تجدّدش المؤقت وإلا الحارس ما بيشتغلش أبداً.
+const NO_PROGRESS = /نبضة|heartbeat|اتحفظت على فرع state|⚠️ قطعة|ExperimentalWarning|trace-warnings|بحث ·|رد →|تحديث \d|ملف →|getUpdates/;
 let lastProgressLine = '';
 let lastProgressAt = Date.now();
 
