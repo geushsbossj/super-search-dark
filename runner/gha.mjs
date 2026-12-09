@@ -43,6 +43,21 @@ const token = process.env.GITHUB_TOKEN || '';
 // ── شريحة الشغل: k/N. كل شريحة بتاخد ملفات مختلفة، وبتكتب على فرعها لوحدها
 // عشان ما يحصلش تعارض في الحالة بين الشغلانات المتوازية.
 const WORK_KIND = String(process.env.WORK_KIND || '').trim(); // '' | normal | ocr
+
+// ── توكن تاني (اختياري) ──
+// كل بوت عنده ميزانية تيليجرام لوحده، فتوكنين = ضعف سقف التنزيل. الشغل
+// بيتقسم بالـ uid بنفس تقسيم الشرائح، وكل تشغيل بياخد توكنه من TOKEN_INDEX.
+// لو التوكن التاني مش موجود، كل حاجة بتفضل على الأول — مفيش كسر.
+{
+  const idx = Number(process.env.TOKEN_INDEX || 0);
+  const extra = String(process.env.TELEGRAM_BOT_TOKEN_2 || '').trim();
+  if (idx > 0 && extra) {
+    process.env.TELEGRAM_BOT_TOKEN = extra;
+    // eslint-disable-next-line no-console
+    console.log(new Date().toISOString(), `توكن رقم ${idx} مستخدم للتنزيل`);
+  }
+}
+const POLL = String(process.env.POLL || '') === '1'; // شريحة مسموح لها تسحب كمان
 const SLICE = (() => {
   const m = String(process.env.SLICE || '').trim().match(/^(\d+)\s*\/\s*(\d+)$/);
   if (!m) return null;
@@ -982,7 +997,7 @@ async function main() {
   // السحب بيبدأ قبل أول دورة شغل، عشان الرد ما يستناش فهرسة ولا تحميل كوربس.
   // ⚠️ شريحة الشغل ما بتسحبش أبداً: كذا شغلانة بتسحب في نفس الوقت = تعارض
   // 409 وردود مكررة. الشريحة بتفهرس بس، والسحب للشغلانة الأساسية وحدها.
-  const polling = SLICE ? null : pollLoop({ until, durable: true });
+  const polling = (SLICE && !POLL) ? null : pollLoop({ until, durable: true });
 
   await workCycle();
   if (polling) await polling;

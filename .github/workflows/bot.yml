@@ -26,6 +26,18 @@ on:
       parallel:
         description: 'كام ملف بيتنزّل ويتفك في نفس الوقت جوه الشغلانة الواحدة (فاضي = 20)'
         required: false
+      tokens:
+        description: 'عدد توكنات البوت المستخدمة (فاضي أو 1 = توكن واحد). 2 = ضعف ميزانية التنزيل.'
+        required: false
+      token_index:
+        description: 'أنهي توكن يستخدمه التشغيل ده (0 أو 1)'
+        required: false
+      poll:
+        description: '1 = التشغيل ده هو اللي بيسحب رسايل تيليجرام'
+        required: false
+      state_branch:
+        description: 'فرع الحالة (فاضي = حسب الشريحة)'
+        required: false
 
 # كل شريحة ليها مجموعة لوحدها، وإلا جيت هَب كان هيسطّر الشغلانات ورا بعض.
 concurrency:
@@ -59,20 +71,35 @@ jobs:
       # مختلفة. بيشتغل بس لما workers > 1 ومن غير slice، وبعد ما يوزّع بيقف.
       - name: سبليتر
         id: split
-        if: inputs.slice == '' && inputs.workers != '' && inputs.workers != '1'
+        if: inputs.slice == '' && ((inputs.workers != '' && inputs.workers != '1') || (inputs.tokens != '' && inputs.tokens != '1'))
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           WORKERS: ${{ inputs.workers }}
           KIND: ${{ inputs.kind }}
+          TOKENS: ${{ inputs.tokens || '1' }}
+          HAS2: ${{ secrets.TELEGRAM_BOT_TOKEN_2 != '' }}
         run: |
           set -e
-          for k in $(seq 1 "$WORKERS"); do
+          # توكنين: كل توكن بياخد نص الطابور بنفس تقسيم الشرائح بالـ uid.
+          # التشغيل الأول هو اللي بيسحب الرسايل وبيكتب على فرع state، والتاني
+          # بيفهرس بس بتوكنه. توكن واحد: السلوك القديم بالظبط.
+          N="$TOKENS"
+          if [ "$N" -lt 2 ]; then N="$WORKERS"; fi
+          # توكنين من غير توكن تاني محفوظ = تشغيلين على نفس التوكن = حظر مضاعف.
+          # فبنرجع لتوكن واحد بدل ما نكسر البوت.
+          if [ "$N" -gt 1 ] && [ "$HAS2" != "true" ]; then
+            echo "التوكن التاني مش محفوظ — هرجع لتوكن واحد"
+            N=1
+          fi
+          for k in $(seq 1 "$N"); do
+            poll=""; sb=""
+            if [ "$N" -gt 1 ] && [ "$k" -eq 1 ]; then poll=1; sb=state; fi
             code=$(curl -s -o /dev/null -w '%{http_code}' -X POST \
               -H "Authorization: Bearer $GH_TOKEN" \
               -H 'accept: application/vnd.github+json' \
               "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/workflows/bot.yml/dispatches" \
-              -d "{\"ref\":\"main\",\"inputs\":{\"slice\":\"$k/$WORKERS\",\"kind\":\"$KIND\"}}")
-            echo "شريحة $k/$WORKERS → $code"
+              -d "{\"ref\":\"main\",\"inputs\":{\"slice\":\"$k/$N\",\"kind\":\"$KIND\",\"token_index\":\"$((k-1))\",\"tokens\":\"$N\",\"poll\":\"$poll\",\"state_branch\":\"$sb\"}}")
+            echo "شغلانة $k/$N (توكن $((k-1))) → $code"
           done
           echo "split=1" >> "$GITHUB_OUTPUT"
 
@@ -109,7 +136,7 @@ jobs:
       - name: سيرفر تيليجرام المحلي
         if: env.TELEGRAM_API_ID != '' && steps.split.outputs.split != '1'
         env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ inputs.token_index == '1' && secrets.TELEGRAM_BOT_TOKEN_2 || secrets.TELEGRAM_BOT_TOKEN }}
         run: |
           set +e
           # بنربط الدليلين: السيرفر بيحط ملفاته تحت دليل فيه توكن البوت،
@@ -140,7 +167,11 @@ jobs:
       - name: تشغيل
         if: steps.split.outputs.split != '1'
         env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ inputs.token_index == '1' && secrets.TELEGRAM_BOT_TOKEN_2 || secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_BOT_TOKEN_2: ${{ secrets.TELEGRAM_BOT_TOKEN_2 }}
+          TOKEN_INDEX: ${{ inputs.token_index || '0' }}
+          POLL: ${{ inputs.poll || '' }}
+          STATE_BRANCH: ${{ inputs.state_branch || '' }}
           SETUP_CODE: ${{ secrets.SETUP_CODE }}
           ALLOWED_CHANNELS: ${{ vars.ALLOWED_CHANNELS }}
           OWNER_IDS: ${{ vars.OWNER_IDS }}
