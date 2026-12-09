@@ -1014,13 +1014,15 @@ export function createSqlStore(db, options = {}) {
   // كل أرشيف بيترجع مرة واحدة بس، والدفعة محدودة عشان التنزيل ما ياكلش التشغيل.
   async function requeueThinText(before = 0, limit = 3) {
     if (!Number(before)) return { n: 0, uids: [] };
+    // العمود بالثواني: لو جالي مللي بنقسّمه، عشان ما يفضلش يطابق كل حاجة للأبد
+    const cut = Number(before) > 1e11 ? Math.floor(Number(before) / 1000) : Number(before);
     const rows = await all(
       `SELECT uid FROM items
         WHERE text_status = 'done' AND COALESCE(size, 0) > 10485760
           AND COALESCE(text_chars, 0) < 20000
-          AND COALESCE(updated_at, 0) > 0 AND updated_at < ?
+          AND COALESCE(updated_at, 0) < ?
         ORDER BY COALESCE(size, 0) DESC LIMIT ?`,
-      Number(before), Number(limit),
+      cut, Number(limit),
     );
     let n = 0;
     for (const r of rows) {
