@@ -810,6 +810,27 @@ export function createSqlStore(db, options = {}) {
     );
   }
 
+  // عيّنة النص: كام حرف بيرجع من كل جيجا مصدر، لكل نوع ولكل ملف كبير.
+  // أرقام بس (مفيش أسماء ولا عناوين).
+  async function charStats(chatId = null, limit = 10) {
+    const scope = chatId ? 'AND chat_id = ?' : '';
+    const byExt = await all(
+      `SELECT COALESCE(NULLIF(ext, ''), '?') AS ext, COUNT(*) AS n,
+              COALESCE(SUM(size), 0) AS bytes, COALESCE(SUM(text_chars), 0) AS chars
+         FROM items WHERE COALESCE(text_chars, 0) > 0 ${scope}
+        GROUP BY 1 ORDER BY bytes DESC`,
+      ...(chatId ? [Number(chatId)] : []),
+    );
+    const top = await all(
+      `SELECT uid, size, COALESCE(text_chars, 0) AS chars, COALESCE(NULLIF(ext, ''), '?') AS ext
+         FROM items WHERE COALESCE(text_chars, 0) > 0 ${scope}
+        ORDER BY size DESC LIMIT ?`,
+      ...(chatId ? [Number(chatId)] : []),
+      limit,
+    );
+    return { byExt, top };
+  }
+
   async function stats() {
     const byStatus = await all(
       'SELECT status, COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM items GROUP BY status',
@@ -927,7 +948,7 @@ export function createSqlStore(db, options = {}) {
     searchCandidates, recent, listRecent, listByCategory, listReview,
     takeJobs, ingestText, deferItem,
     searchChunks, searchEntities, countMatches, markCorpus, needCorpus, requeueCorpus, smallCorpusItems, unqueueSmallForCorpus,
-    stats, extBreakdown, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped, listUnsupportedSkipped, listPartSet, markPartsJoined, markJoinedPartsAll, countByFileId, scrubErrorTokens,
+    stats, extBreakdown, charStats, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped, listUnsupportedSkipped, listPartSet, markPartsJoined, markJoinedPartsAll, countByFileId, scrubErrorTokens,
   };
 }
 

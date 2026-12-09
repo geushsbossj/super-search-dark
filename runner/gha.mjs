@@ -576,6 +576,25 @@ async function main() {
     }
   }
 
+  // ── عيّنة النص: كام حرف بيرجع من كل جيجا مصدر ──
+  // ده اللي بيقول إذا كانت الـ 262 جيجا نص حقيقي ولا صور ممسوحة. أرقام بس.
+  try {
+    const cs = await store.charStats(scope, 10);
+    const mb = (b) => Math.round(Number(b || 0) / 1048576);
+    const rate = (bytes, chars) => {
+      const gb = Number(bytes || 0) / 1073741824;
+      return gb > 0 ? Math.round(Number(chars || 0) / gb) : 0;
+    };
+    log(`نص/جيجا: ${cs.byExt.map((r) => `${r.ext} ${rate(r.bytes, r.chars)}`).join(' · ')}`);
+    const tb = cs.byExt.reduce((a, r) => a + Number(r.bytes || 0), 0);
+    const tc = cs.byExt.reduce((a, r) => a + Number(r.chars || 0), 0);
+    const tn = cs.byExt.reduce((a, r) => a + Number(r.n || 0), 0);
+    log(`إجمالي النص: ${tn} ملف · ${mb(tb)} ميجا مصدر · ${tc} حرف · ${rate(tb, tc)} حرف/جيجا`);
+    log(`عينة كبار: ${cs.top.map((r) => `${r.uid} ${mb(r.size)}ميجا ${r.chars}حرف`).join(' · ')}`);
+  } catch (err) {
+    log(`عيّنة النص فشلت: ${String(err?.message || err).slice(0, 120)}`);
+  }
+
   const seconds = Math.min(LOOP_SECONDS, HARD_CAP_SECONDS);
   const until = Date.now() + seconds * 1000;
   log(`هشتغل ${(seconds / 3600).toFixed(1)} ساعة، وبعدها أحفظ وأكمّل.`);
