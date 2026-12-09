@@ -167,6 +167,41 @@ export function createRuntime(envIn) {
   const downloadFile = (fileId) =>
     withRetry(() => downloadFileCore({ api: apiBase, token: env.TELEGRAM_BOT_TOKEN, fileId }));
 
+  // ── مرجع الملف بوظ؟ نقرا الرسالة الأصلية تاني ──
+  // تيليجرام بيحط جوه الـ file_id مرجع (file_reference) بيبوظ مع الوقت. الملف
+  // نفسه موجود في القناة، بس المرجع القديم بيترفض فورًا ("الملف مش متاح" في
+  // ثواني). الحل زي الاسترجاع: بنحوّل الرسالة لنفس القناة، بناخد المرجع
+  // الجديد من النسخة، وبنمسح النسخة على طول. مفيش أي حاجة بتتساب في القناة.
+  const refreshFileId = async (chatId, messageId) => {
+    if (!chatId || !messageId) return null;
+    const base = `${apiBase}/bot${env.TELEGRAM_BOT_TOKEN}`;
+    const post = async (method, body) => {
+      const res = await fetch(`${base}/${method}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(60000),
+      });
+      return res.json().catch(() => null);
+    };
+    const fw = await post('forwardMessage', { chat_id: chatId, from_chat_id: chatId, message_id: Number(messageId) });
+    if (!fw?.ok) return null;
+    const m = fw.result || {};
+    try { await post('deleteMessage', { chat_id: chatId, message_id: m.message_id }); } catch { /* مش قاتل */ }
+    const doc = m.document || m.video || m.audio || m.voice || null;
+    return doc?.file_id || null;
+  };
+
+  // مرجع جديد لملف واحد: بيرجّع الـ file_id الجديد أو null
+  const refreshJob = async (job, label) => {
+    const fresh = await refreshFileId(job.chat_id, job.message_id);
+    if (!fresh || fresh === job.file_id) return null;
+    await store.setFileId(job.uid, fresh);
+    job.file_id = fresh;
+    log(`  ♻️ ${label} — مرجع الملف اتجدد من الرسالة الأصلية`);
+    return fresh;
+  };
+
   // ── استخراج النص: في نفس العملية، مفيش حد 10 مللي ثانية ──
   // استخراج بمجموعة عمّال: كذا ملف في نفس الوقت، والطابور بيتفضّى باستمرار.
   // كل ملف بيتحفظ لوحده أول ما يخلص، فإعادة التشغيل بتكمّل من مكانها.
@@ -322,11 +357,20 @@ export function createRuntime(envIn) {
             // ربع ساعة تنزيل على الفاضي في كل محاولة، والمجموعة دي بتفضل في
             // أول الطابور.
             for (const p of st.parts) {
+              const mb = (Number(p.size || 0) / 1e6).toFixed(0);
               try {
                 await probeFile({ api: apiBase, token: env.TELEGRAM_BOT_TOKEN, fileId: p.file_id });
               } catch (err) {
-                const mb = (Number(p.size || 0) / 1e6).toFixed(0);
-                throw new Error(`الجزء ${p.index} (${mb} ميجا) مش متاح: ${String(err?.message || err).slice(0, 120)}`);
+                // مرجع بوظ: بنجيب واحد جديد من الرسالة الأصلية وبنحاول تاني مرة
+                const fresh = await refreshFileId(p.chat_id || job.chat_id, p.message_id);
+                if (!fresh) {
+                  throw new Error(`الجزء ${p.index} (${mb} ميجا) مش متاح: ${String(err?.message || err).slice(0, 120)}`);
+                }
+                await store.setFileId(p.uid, fresh);
+                p.file_id = fresh;
+                log(`  ♻️ ${label} — الجزء ${p.index} (${mb} ميجا): مرجع جديد، بنحاول تاني`);
+                await probeFile({ api: apiBase, token: env.TELEGRAM_BOT_TOKEN, fileId: p.file_id });
+                log(`  ✅ ${label} — الجزء ${p.index}: المرجع الجديد اشتغل`);
               }
             }
             joinDir = mkdtempSync(join(tmpdir(), 'reven-join-'));
@@ -378,13 +422,30 @@ export function createRuntime(envIn) {
           log(`  💾 ${label} — ملف ${mb} ميجا: بننزّله على الديسك (فاضي ${Math.floor(freeB / 1048576)} ميجا)`);
           // الملف الكبير: السيرفر المحلي ممكن يقول "مش متاح دلوقتي" وهو بينزّله
           // من داتا سنتر تيليجرام. بنستنى لحد 6 دقايق قبل ما نسيب الملف.
-          await withRetry(() => downloadFileToPath({
+          const bigTry = () => withRetry(() => downloadFileToPath({
             api: apiBase, token: env.TELEGRAM_BOT_TOKEN, fileId: job.file_id, dest, onPath: notePath,
           }), { attempts: Number(env.BIG_RETRY_ATTEMPTS || 24), delayMs: 15000, fixedDelay: true });
+          try {
+            await bigTry();
+          } catch (err) {
+            // مرجع الملف ممكن يكون بوظ: بنجيب واحد جديد ونحاول مرة واحدة كمان
+            const fresh = await refreshJob(job, label);
+            if (!fresh) throw err;
+            await bigTry();
+          }
           joinedPath = dest;
           joinedExt = job.ext;
         }
-        const buffer = joinedPath ? null : joinedBuffer || (await downloadFile(job.file_id));
+        let buffer = joinedPath ? null : joinedBuffer;
+        if (!buffer) {
+          try {
+            buffer = await downloadFile(job.file_id);
+          } catch (err) {
+            const fresh = await refreshJob(job, label);
+            if (!fresh) throw err;
+            buffer = await downloadFile(job.file_id);
+          }
+        }
         // الملفات الصغيرة: الاستخراج فيها أسرع من تكلفة فتح worker (القياس في bench).
         // الكبيرة: في worker لوحدها عشان pdftotext/7z ما يمسكوش الـ thread الرئيسي
         // ويسيبوا البوت مش قادر يرد.

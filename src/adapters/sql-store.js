@@ -314,7 +314,7 @@ export function createSqlStore(db, options = {}) {
     // طابور الاستخراج أصلاً، فما بتتحمّلش وما بتتحفظش في الكوربس.
     const scope = chatId ? ' AND chat_id = ?' : '';
     return all(
-      `SELECT uid, chat_id, file_id, title, clean_title, mime_type, size, ext, kind, tags, attempts
+      `SELECT uid, chat_id, message_id, file_id, title, clean_title, mime_type, size, ext, kind, tags, attempts
          FROM items WHERE text_status IN ('queued', 'coverage')
            AND COALESCE(retry_after, 0) <= ?${scope}
            -- ملف طلع منه نص خلاص ما يتنزّلش وما يتقريش تاني. المرور التاني
@@ -715,7 +715,7 @@ export function createSqlStore(db, options = {}) {
     const b = String(base || '');
     if (!b) return [];
     return all(
-      `SELECT uid, title, size, file_id FROM items WHERE title GLOB ? ORDER BY title`,
+      `SELECT uid, title, size, file_id, message_id, chat_id FROM items WHERE title GLOB ? ORDER BY title`,
       `${b}.[0-9][0-9][0-9]`,
     );
   }
@@ -970,6 +970,14 @@ export function createSqlStore(db, options = {}) {
     );
   }
 
+  // مرجع الملف في تيليجرام بيبوظ مع الوقت. بنحفظ المرجع الجديد بعد ما نقرا
+  // الرسالة الأصلية تاني.
+  async function setFileId(uid, fileId) {
+    if (!uid || !fileId) return false;
+    await run('UPDATE items SET file_id = ?, updated_at = ? WHERE uid = ?', String(fileId), now(), String(uid));
+    return true;
+  }
+
   async function requeueCorpus(uids = [], { coverage = false } = {}) {
     const status = coverage ? 'coverage' : 'queued';
     let n = 0;
@@ -992,7 +1000,7 @@ export function createSqlStore(db, options = {}) {
     addItem, getItem, itemByUniqueId, requeueExtract, doneSince, applySliceDone, archiveLeftovers, markOcr, markOcrSweep, ocrPending, saveClassification, deleteByUid, retryByUid,
     claimNext, finishItem,
     searchCandidates, recent, listRecent, listByCategory, listReview,
-    takeJobs, ingestText, deferItem,
+    takeJobs, ingestText, deferItem, setFileId,
     searchChunks, searchEntities, countMatches, markCorpus, needCorpus, requeueCorpus, smallCorpusItems, unqueueSmallForCorpus,
     stats, extBreakdown, charStats, realQueue, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped, listUnsupportedSkipped, listPartSet, markPartsJoined, markJoinedPartsAll, countByFileId, scrubErrorTokens,
   };
