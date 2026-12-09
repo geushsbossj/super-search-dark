@@ -402,9 +402,22 @@ export function createRuntime(envIn) {
               // لو الجزء فشل، الخطأ لازم يقول أنهي جزء — عشان نعرف نصلّح إيه.
               let got;
               try {
-                got = await withRetry(() => downloadFileToPath({
-                  api: apiBase, token: env.TELEGRAM_BOT_TOKEN, fileId: p.file_id, dest: f, onPath: notePath,
-                }), { attempts: Number(env.PART_RETRY_ATTEMPTS || 48), delayMs: 15000, fixedDelay: true });
+                got = await withRetry(async () => {
+                  let sp = null;
+                  const n = await downloadFileToPath({
+                    api: apiBase, token: env.TELEGRAM_BOT_TOKEN, fileId: p.file_id, dest: f,
+                    onPath: (x) => { sp = x; notePath(x); },
+                  });
+                  // جزء نزل صفر بايت: النسخة اللي على السيرفر المحلي فاضية.
+                  // قبل كده كنا بنضم الجزء الفاضي وبنفتح أرشيف ناقص، والقراية
+                  // تقعد تلف على الفاضي وتقفل الطابور. بنشيل النسخة الفاضية
+                  // وبنطلب الجزء تاني من تيليجرام.
+                  if (!n) {
+                    if (sp) { try { dropCachedCopy(sp); } catch { /* مش قاتل */ } }
+                    throw new Error(`الجزء ${p.index} نزل فاضي EMPTY_PART`);
+                  }
+                  return n;
+                }, { attempts: Number(env.PART_RETRY_ATTEMPTS || 48), delayMs: 15000, fixedDelay: true });
               } catch (err) {
                 const mb = (Number(p.size || 0) / 1e6).toFixed(0);
                 throw new Error(`الجزء ${p.index} (${mb} ميجا) فشل تنزيله: ${String(err?.message || err).slice(0, 140)}`);

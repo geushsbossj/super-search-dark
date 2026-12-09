@@ -257,7 +257,7 @@ export async function downloadFileToPath({ api, token, fileId, dest, fetchImpl =
 // "fetch failed" هو اللي undici بيرميه لما الاتصال بيتقطع في نص التنزيل.
 // الملف الكبير بياخد دقايق، والقطعة اللي بتفشل في الآخر بتخلي السيرفر
 // محتفظ بالملف، فالمحاولة اللي بعدها بتيجي من الكاش على طول.
-const TRANSIENT = /ENOENT|temporarily unavailable|wrong file_id|ETIMEDOUT|ECONNRESET|socket hang up|fetch failed|UND_ERR|other side closed|aborted|SHORT/i;
+const TRANSIENT = /ENOENT|temporarily unavailable|wrong file_id|ETIMEDOUT|ECONNRESET|socket hang up|fetch failed|UND_ERR|other side closed|aborted|SHORT|EMPTY_PART/i;
 
 export async function withRetry(fn, { attempts = 10, delayMs = 3000, fixedDelay = false } = {}) {
   let lastErr = null;
