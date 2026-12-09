@@ -14,7 +14,7 @@
 import { inflateRawSync } from 'node:zlib';
 import { extractArchive, extractArchiveAtPath, ARCHIVE_EXT } from './archive.mjs';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, rmSync, openSync, readSync, closeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isOcrMode, pdfToTextOcr, OCR_LANGS } from './ocr.mjs';
@@ -96,8 +96,34 @@ export function looksLikeText(buffer, decoded) {
  * نفس الاستخراج، بس من ملف على الديسك: للأرشيفات الكبيرة اللي بتتضم هناك.
  * الأرشيف بيتفتح من المسار على طول (مفيش بافر)، وغير الأرشيف بيتقري عادي.
  */
+// بايتات أول الملف بتقول نوعه الحقيقي. المجموعات اللي بتتضم من أجزاء بتاخد
+// الامتداد من اسم الجزء الأول، وساعات الاسم بيبقى .zip والجوه rar — و7z بيرفض
+// يفتحه لو قُلناله zip. بنقرا أول بايتات ونصدّقها بدل الاسم.
+export function sniffArchiveExt(path) {
+  let head;
+  try {
+    const fd = openSync(path, 'r');
+    try {
+      head = Buffer.alloc(512);
+      head = head.subarray(0, readSync(fd, head, 0, 512, 0));
+    } finally { closeSync(fd); }
+  } catch { return ''; }
+  const at = (sig, off = 0) => head.length >= off + sig.length && sig.every((b, i) => head[off + i] === b);
+  if (at([0x50, 0x4b, 0x03, 0x04]) || at([0x50, 0x4b, 0x05, 0x06]) || at([0x50, 0x4b, 0x07, 0x08])) return 'zip';
+  if (at([0x52, 0x61, 0x72, 0x21, 0x1a, 0x07])) return 'rar';
+  if (at([0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c])) return '7z';
+  if (at([0x1f, 0x8b])) return 'gz';
+  if (at([0x42, 0x5a, 0x68])) return 'bz2';
+  if (at([0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00])) return 'xz';
+  if (head.length >= 262 && head.subarray(257, 262).toString('latin1') === 'ustar') return 'tar';
+  return '';
+}
+
 export function extractTextFromPath({ path, ext, mime = '', passwords = [], selective = false, textPath = null }) {
-  const e = String(ext || '').toLowerCase();
+  const named = String(ext || '').toLowerCase();
+  // النوع الحقيقي من البايتات بيكسب لما الاتنين أرشيفات مختلفة (اسم .zip وجوه rar)
+  const sniffed = sniffArchiveExt(path);
+  const e = ARCHIVE_EXT.includes(named) && sniffed && sniffed !== named ? sniffed : named;
   if (ARCHIVE_EXT.includes(e)) {
     const arc = extractArchiveAtPath({ path, ext: e, passwords, selective, textPath });
     // وضع الملف: النص اتكتب على الديسك على طول (مفيش سلسلة واحدة كبيرة)

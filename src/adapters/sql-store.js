@@ -984,6 +984,18 @@ export function createSqlStore(db, options = {}) {
     return Number(res?.meta?.changes ?? res?.changes ?? 0);
   }
 
+  // مجموعات اتضمّت باسم امتداد غلط (اسم .zip والجوه rar) فـ7z رفض يفتحها.
+  // بعد ما الاستخراج بقى يقرا النوع من البايتات، بنرجّعها الطابور مرة واحدة.
+  async function requeueArchiveFormatErrors() {
+    const res = await run(
+      `UPDATE items SET text_status = 'queued', extract_error = NULL, retry_after = 0,
+         attempts = 0, extract_tries = 0, corpus_at = 0, updated_at = ?
+       WHERE text_status = 'failed' AND extract_error LIKE '%Is not archive%'`,
+      now(),
+    );
+    return Number(res?.meta?.changes ?? res?.changes ?? 0);
+  }
+
   async function setFileId(uid, fileId) {
     if (!uid || !fileId) return false;
     await run('UPDATE items SET file_id = ?, updated_at = ? WHERE uid = ?', String(fileId), now(), String(uid));
@@ -1012,7 +1024,7 @@ export function createSqlStore(db, options = {}) {
     addItem, getItem, itemByUniqueId, requeueExtract, doneSince, applySliceDone, archiveLeftovers, markOcr, markOcrSweep, ocrPending, saveClassification, deleteByUid, retryByUid,
     claimNext, finishItem,
     searchCandidates, recent, listRecent, listByCategory, listReview,
-    takeJobs, ingestText, deferItem, setFileId, requeueTruncated,
+    takeJobs, ingestText, deferItem, setFileId, requeueTruncated, requeueArchiveFormatErrors,
     searchChunks, searchEntities, countMatches, markCorpus, needCorpus, requeueCorpus, smallCorpusItems, unqueueSmallForCorpus,
     stats, extBreakdown, charStats, realQueue, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped, listUnsupportedSkipped, listPartSet, markPartsJoined, markJoinedPartsAll, countByFileId, scrubErrorTokens,
   };

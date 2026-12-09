@@ -699,6 +699,14 @@ async function main() {
           if (n) log(`✂️ ${n} أرشيف كان مقصوص عند السقف رجع الطابور (قراية كاملة على الديسك)`);
         } catch { /* مش قاتل */ }
       }
+      // مرة واحدة: مجموعات كان نوعها في الاسم غلط بترجع الطابور بالنوع الحقيقي
+      try {
+        if (!(await store.getSetting('sniff_requeue_done'))) {
+          const n = await store.requeueArchiveFormatErrors?.();
+          await store.setSetting('sniff_requeue_done', '1');
+          if (n) log(`🩹 ${n} مجموعة كان نوعها غلط في الاسم رجعت الطابور`);
+        }
+      } catch { /* مش قاتل */ }
       if (!archCutover) {
         try {
           archCutover = Number((await store.getSetting('arch_v2_cutover')) || 0) || cycleStart;
