@@ -193,13 +193,21 @@ check('فلتر لوحده من غير كلمة', r.items.length > 0 && r.items.
 r = await smartSearch(store, 'كتاب');
 check('بحث بكلمة عادية', r.items.length >= 1 && r.items[0].category === 'book', r.kind);
 
-// أقرب المرشحين لما مفيش تطابق
+// مفيش تطابق حقيقي: مفيش "أقرب حاجة" تتعرض كأنها نتيجة
 const oddStore = createMemoryStore();
 await oddStore.addItem({ title: 'xyz.txt', file_id: 'f1', file_unique_id: 'u1', kind: 'document' });
 const odd = await oddStore.getItem((await oddStore.searchCandidates({ tokens: [], mode: 'all' }))[0].uid);
 await oddStore.saveClassification(odd.id, { search_text: 'xyz', category: 'document', confidence: 80 });
-r = await smartSearch(oddStore, 'xqz');
-check('مفيش تطابق → بيرجّع أقرب حاجة مش رسالة فاضية', r.items.length === 1 && r.kind === 'nearest', r.kind);
+r = await smartSearch(oddStore, 'qqqq');
+check('كلمة مش موجودة خالص → مفيش نتايج، مش أقرب ملف', r.items.length === 0 && r.kind === 'none', r.kind);
+
+// كلمة واحدة من كويري من كلمتين مش كفاية: الملف مش نتيجة
+r = await smartSearch(oddStore, 'xyz محاسبة');
+check('كلمة واحدة بس من الكويري → مفيش نتايج', r.items.length === 0 && r.kind === 'none', r.kind);
+
+// الغلطة الحقيقية لسه بتتطابق (تحمّل الغلطات شغال)
+r = await smartSearch(oddStore, 'xyq');
+check('غلطة حرف واحد لسه بتلاقي الملف', r.items.length === 1 && r.kind === 'fuzzy', r.kind);
 
 r = await smartSearch(store, 'zzzzzzzz');
 check('كلام ملهوش أي علاقة → مفيش نتايج', r.items.length === 0 && r.kind === 'none', r.kind);

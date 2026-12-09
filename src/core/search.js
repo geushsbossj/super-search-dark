@@ -116,16 +116,27 @@ export function editDistance(a, b, max = 2) {
 function tokenScore(docTokens, q) {
   const maxDist = q.length >= 6 ? 2 : 1;
   let best = 0;
-  for (const d of docTokens) {
+  const scoreOne = (d) => {
     if (d === q) return 100;
-    if (d.startsWith(q)) { if (best < 70) best = 70; continue; }
-    if (q.length >= 3 && d.includes(q)) { if (best < 45) best = 45; continue; }
+    if (d.startsWith(q)) return 70;
+    if (q.length >= 3 && d.includes(q)) return 45;
     if (q.length >= 3) {
       const dist = editDistance(q, d, maxDist);
-      if (dist <= maxDist) {
-        const sc = dist === 1 ? 35 : 18;
-        if (best < sc) best = sc;
-      }
+      if (dist <= maxDist) return dist === 1 ? 35 : 18;
+    }
+    return 0;
+  };
+  for (const d of docTokens) {
+    const sc = scoreOne(d);
+    if (sc > best) best = sc;
+    if (best === 100) return 100;
+    // كلمة الملف ممكن تكون بـ"ال" في الأول و"ال" دي بتتشال من كلمة البحث،
+    // فبنقارنها من غيرها كمان: من غير كده "استسمار" ما كانتش تلاقي
+    // "الاستثمار" غير عن طريق مرحلة أول حرفين اللي كانت بتملّي الرد بضجيج.
+    if (d.length > 4 && d.startsWith('\u0627\u0644')) {
+      const s2 = scoreOne(d.slice(2));
+      if (s2 > best) best = s2;
+      if (best === 100) return 100;
     }
   }
   return best;
@@ -204,24 +215,29 @@ function mergeScored(a, b) {
  */
 const VOWELS = ['\u0627', '\u0648', '\u064A', '\u0647']; // ا و ي ه
 
-export function expandVariants(tokens, perToken = 44, totalCap = 140) {
+export function expandVariants(tokens, perToken = 64, totalCap = 140) {
   const out = new Set();
   for (const t of tokens) {
-    if (out.size >= totalCap) break;
     const local = new Set([t]);
-    const add = (v) => {
-      if (local.size < perToken) local.add(v);
-    };
+    const add = (v) => { if (local.size < perToken) local.add(v); };
     if (t.length >= 3) {
-      for (let i = 0; i < t.length; i += 1) add(t.slice(0, i) + t.slice(i + 1)); // حرف زيادة
-      for (let i = 0; i <= t.length; i += 1) {
-        for (const c of VOWELS) add(t.slice(0, i) + c + t.slice(i)); // حرف مد ناقص
-      }
+      // بالترتيب من الأهم للأقل: البدائل اللي بتصلّح غلطة المستخدم الفعلية
+      // الأول (حرف ناقص، حرف متلخبط، حرفين مقلوبين)، وبعدها حروف المد
+      // والحروف الزيادة اللي بتبقى غلطات نظرية أكتر منها حقيقية.
+      // قبل كده المد والزيادة كانوا بياخدوا السقف كله، فبدائل الحرف
+      // المتلخبط (زي "استسمار" → "استثمار") ما كانتش بتتولد أصلاً.
+      for (let i = 0; i < t.length; i += 1) add(t.slice(0, i) + t.slice(i + 1)); // حرف ناقص
       for (let i = 0; i < t.length; i += 1) {
-        for (const c of CONFUSABLE[t[i]] || []) add(t.slice(0, i) + c + t.slice(i + 1)); // حرف غلط
+        for (const c of CONFUSABLE[t[i]] || []) add(t.slice(0, i) + c + t.slice(i + 1)); // حرف متلخبط
+      }
+      for (let i = 0; i < t.length - 1; i += 1) {
+        add(t.slice(0, i) + t[i + 1] + t[i] + t.slice(i + 2)); // حرفين مقلوبين
       }
       for (let i = 0; i <= t.length; i += 1) {
-        for (const c of INSERT_ALPHABET) add(t.slice(0, i) + c + t.slice(i));
+        for (const c of VOWELS) add(t.slice(0, i) + c + t.slice(i)); // حرف مد
+      }
+      for (let i = 0; i <= t.length; i += 1) {
+        for (const c of INSERT_ALPHABET) add(t.slice(0, i) + c + t.slice(i)); // حرف زيادة
       }
     }
     for (const v of local) {
@@ -341,9 +357,8 @@ function build(scored, entityRows, chunkRows, tokens, filters) {
  *   1) الاسم والتاجات (تطابق تام → تطبيع → بادئة)
  *   2) الكيانات: لينك، إيميل، رقم، يوزرنيم، مبلغ، بيانات دخول
  *   3) محتوى الملفات (مقاطع النص) مع مكان الكلمة
- *   4) تحمّل الغلطات (حرف زيادة/ناقص/متلخبط)
- *   5) أول حرفين من الكلمة
- *   6) أقرب المرشحين — عشان ما نرجعش فاضي أبداً
+ *   4) تحمّل الغلطات (حرف زيادة/ناقص/متلخبط) — بشرط تطابق كل الكلمات
+ * ومفيش مرحلة "أقرب حاجة": لو مفيش تطابق حقيقي بنقول مفيش نتايج
  *
  * @param {object} store  adapter التخزين (شوف ports.js)
  * @param {string} rawQuery
@@ -386,45 +401,56 @@ export async function smartSearch(store, rawQuery, opts = {}) {
     return finish(scored0, ents, chunks);
   }
 
-  // 4) تحمّل الغلطات
+  // 4) تحمّل الغلطات — بشرط إن كل كلمات الكويري تتطابق (بغلطة أو غلطتين).
+  // البحث هنا mode:'any' بيرجّع أي صف فيه ولو كلمة واحدة من البدائل، فالملفات
+  // اللي فيها كلمة واحدة بس كانت بتطلع كأنها نتايج وهي مش عن الكويري خالص.
+  // فبنفلتر: كل كلمة لازم يكون لها تطابق في الصف، وإلا الصف مش نتيجة.
   if (tokens.length) {
     const variants = expandVariants(tokens);
-    const [more, ents2, chunks2] = await Promise.all([
+    const [moreRaw, ents2, chunks2Raw] = await Promise.all([
       store.searchCandidates({ tokens: variants, mode: 'any', filters, limit: 60 }),
       store.searchEntities({ tokens: variants, phrase, kinds, mode: 'any', limit: 40, chat_id: chatScope }),
       store.searchChunks({ tokens: variants, mode: 'any', limit: 30, chat_id: chatScope }),
     ]);
+    const more = moreRaw.filter((r) => coversAllTokens(r.search_text, tokens));
+    const chunks2 = chunks2Raw.filter((c) => coversAllTokens(c.chunk_text, tokens));
     const scored = mergeScored(scored0, rank(more, tokens));
     if (scored.length || ents2.length || chunks2.length) {
       return finish(scored, ents2, chunks2);
     }
   }
 
-  // 5) أول حرفين من كل كلمة
+  // 5) قريبة في الحروف: بنجيب مرشحين بالبادئة (أول ٣ حروف) وبنفلترهم في الكود
+  // بنفس شرط "كل الكلمات موجودة". البادئة لوحدها مش نتيجة — كانت زمان هي
+  // اللي بتملّي الرد بأي ملف فيه "ال" — لكن بعد الفلتر ده بتدّي تحمّل غلطات
+  // حقيقي: "routrs" بقت تلاقي "routers"، و"كتاب" تلاقي "كتابة".
   if (tokens.length) {
-    const prefixes = tokens.filter((t) => t.length >= 2).map((t) => t.slice(0, 2));
-    const [more, ents3, chunks3] = await Promise.all([
+    const prefixes = tokens.map((t) => (t.length > 3 ? t.slice(0, 3) : t));
+    const [moreRaw, ents3, chunks3Raw] = await Promise.all([
       store.searchCandidates({ tokens: prefixes, mode: 'any', filters, limit: 60 }),
       store.searchEntities({ tokens: prefixes, phrase, kinds, mode: 'any', limit: 40, chat_id: chatScope }),
       store.searchChunks({ tokens: prefixes, mode: 'any', limit: 30, chat_id: chatScope }),
     ]);
+    const more = moreRaw.filter((r) => coversAllTokens(r.search_text, tokens));
+    const chunks3 = chunks3Raw.filter((c) => coversAllTokens(c.chunk_text, tokens));
     const scored = mergeScored(scored0, rank(more, tokens));
     if (scored.length || ents3.length || chunks3.length) {
       return finish(scored, ents3, chunks3);
     }
   }
 
-  // 6) أقرب المرشحين
-  if (tokens.length) {
-    const recent = await store.recent(300, filters);
-    const near = rank(recent, tokens);
-    if (near.length) {
-      const res = finish(near.slice(0, 3), [], []);
-      res.kind = 'nearest';
-      return res;
-    }
-  }
-
+  // مفيش تطابق حقيقي: بنرجّع فاضي، والرد بيقول "مفيش نتايج".
+  // قبل كده كان فيه مرحلتين بيملّوا الرد بأي حاجة من غير أي تحقق:
+  //   - أول حرفين من كل كلمة (أي ملف فيه "ال" كان بيطلع)
+  //   - أقرب المرشحين (آخر ٣ ملفات اتضافوا، مهما كان الكويري)
+  // والاتنين هما سبب إن الرد كان بيطلع ملفات ملهاش علاقة بالسؤال.
   if (hasFilters && scored0.length) return finish(scored0, [], []);
   return { items: [], groups: [], kind: 'none', tokens, filters };
+}
+
+// كل كلمة في الكويري ليها تطابق في النص ده؟ (تطابق تام أو بادئة أو غلطة)
+function coversAllTokens(text, tokens) {
+  const docTokens = String(text || '').split(' ').filter(Boolean);
+  if (!docTokens.length) return false;
+  return tokens.every((q) => tokenScore(docTokens, q) > 0);
 }
