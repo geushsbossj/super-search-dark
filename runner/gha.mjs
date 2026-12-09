@@ -468,7 +468,13 @@ async function main() {
   // دقيقتين، وفي الدقيقتين دول البوت كان أصمّ ومحدش بياخد رد. التحميل بيكمل
   // في الخلفية، والسحب والرد بيبدأوا على طول.
   corpusRef.value = corpus;
-  const corpusLoading = corpus.load().then((corpusLoaded) => {
+  // ⚠️ شريحة الشغل ما بتنزّلش الكوربس خالص: هي بتضيف قطع جديدة وبتستخرج نص،
+  // مش بترد على بحث. تنزيل جيجا لكل شغلانة كان بيأكل كل مكسب التوازي.
+  const corpusLoading = (SLICE ? Promise.resolve({ loaded: 0, failed: 0, skipped: true }) : corpus.load()).then((corpusLoaded) => {
+    if (corpusLoaded && corpusLoaded.skipped) {
+      log('كوربس: الشريحة ما نزّلتش القطع — بتضيف وتستخرج بس');
+      return corpusLoaded;
+    }
     const cs = corpus.stats();
     log(`كوربس: ${cs.segments} قطعة · ${cs.items} ملف · ${(cs.bytes / 1048576).toFixed(1)} ميجا (اتحمل ${corpusLoaded.loaded}، فشل ${corpusLoaded.failed})`);
     return corpusLoaded;
@@ -577,6 +583,22 @@ async function main() {
   const extractConcurrency = Math.max(6, Number(env.EXTRACT_CONCURRENCY || 8));
   const cycleEvery = Number(env.WORK_CYCLE_SECONDS || 30) * 1000;
   let cycling = false;
+  let slicesLogged = false;
+  let slicesCache = { at: 0, on: false };
+  // فيه شرائح شغالة دلوقتي؟ (فرع state-slice-* موجود) — بنسأل كل 5 دقايق
+  async function slicesActive() {
+    if (Date.now() - slicesCache.at < 5 * 60 * 1000) return slicesCache.on;
+    let on = false;
+    try {
+      const res = await fetch(`https://api.github.com/repos/${repo}/branches?per_page=100`, {
+        headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' },
+      });
+      const list = await res.json();
+      on = (Array.isArray(list) ? list : []).some((b) => /^state-slice-\d+$/.test(b.name));
+    } catch { on = slicesCache.on; }
+    slicesCache = { at: Date.now(), on };
+    return on;
+  }
 
   async function workCycle() {
     if (cycling) return;
@@ -615,10 +637,16 @@ async function main() {
         if (Date.now() > deadline) { log(`تصنيف: وقفنا على ${total} — الباقي اللفة الجاية`); break; }
       }
       if (total) log(`تصنيف: خلّص ${total} ملف`);
-      // الاستخراج بيكمّل لحد ما الطابور يفضى (أو الوقت يخلص)، مش دفعة ويسيب
+      // ⚠️ لما يكون فيه شرائح شغالة، الشغلانة الأساسية ما بتستخرجش: هي بتسحب
+      // وترد وتمسك الحالة بس. من غير كده الشغلانة الأساسية والشرائح بيعملوا
+      // نفس الملفات مرتين، والقياس بيبقى مخلوط.
+      const slicesOn = !SLICE && await slicesActive();
+      if (slicesOn && !slicesLogged) { log('⏸ استخراج الشغلانة الأساسية واقف: الشرائح شغالة'); slicesLogged = true; }
+      if (!slicesOn && slicesLogged) { log('▶️ استخراج الشغلانة الأساسية رجع'); slicesLogged = false; }
       const exDeadline = Date.now() + Number(env.EXTRACT_BUDGET_SECONDS || 240) * 1000;
       let exTotal = 0;
       for (;;) {
+        if (slicesOn) break;
         const done = await extractionPass(extractLimit, extractConcurrency);
         exTotal += done;
         if (!done) break;
