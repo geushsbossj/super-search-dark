@@ -42,6 +42,7 @@ const repo = process.env.GITHUB_REPOSITORY || '';
 const token = process.env.GITHUB_TOKEN || '';
 // ── شريحة الشغل: k/N. كل شريحة بتاخد ملفات مختلفة، وبتكتب على فرعها لوحدها
 // عشان ما يحصلش تعارض في الحالة بين الشغلانات المتوازية.
+const WORK_KIND = String(process.env.WORK_KIND || '').trim(); // '' | normal | ocr
 const SLICE = (() => {
   const m = String(process.env.SLICE || '').trim().match(/^(\d+)\s*\/\s*(\d+)$/);
   if (!m) return null;
@@ -624,6 +625,17 @@ async function main() {
           await recoverNow();
         }
       } catch { /* الاسترجاع مش قاتل */ }
+      // شغلانة OCR: بترجّع الأرشيفات المعلّمة للطابور كل دورة، عشان تلاقي شغل
+      // بدل ما تستنى الطابور العادي يفضى.
+      if (WORK_KIND === 'ocr') {
+        try {
+          const pend = await store.ocrPending(60, scope);
+          if (pend.length) {
+            await store.setSetting('ocr_mode', '1');
+            await store.requeueCorpus(pend);
+          }
+        } catch { /* مش قاتل */ }
+      }
       // التصنيف شغل محلي بحت: بنفضّي الطابور كله في لفة واحدة. السقف القديم
       // (8 ملفات في الدقيقة، جوه الكود نفسه) هو اللي كان بيخلي كل حاجة "مستني دورها".
       const deadline = Date.now() + Number(env.CLASSIFY_BUDGET_SECONDS || 25) * 1000;
@@ -655,7 +667,7 @@ async function main() {
       if (exTotal) log(`استخراج: خلّص ${exTotal} ملف`);
       // ── المرحلة التانية: تغطية كل مدخلات الأرشيف ──
       // بتشتغل بس لما الطابور العادي يفضى، فالسرعة العادية ما بتتأثرش.
-      if (!indexReq) {
+      if (!indexReq && WORK_KIND !== 'ocr') {
         try {
           const left = await store.takeJobs(1, scope);
           if (!left.length) {

@@ -192,6 +192,14 @@ export function createRuntime(envIn) {
     }
     // من غير نطاق مفيش استخراج: ما نلمسش قنوات تانية بالغلط
     if (!scope) return 0;
+    // نوع الشغل: 'ocr' بياخد الممسوح بس، 'normal' بيستثنيه. الاتنين بيتقسّموا
+    // شرائح بنفس الهاش، فمفيش ملف بيتعمل مرتين.
+    const KIND = String(env.WORK_KIND || '').trim();
+    let kindSet = null;
+    if (KIND === 'ocr' || KIND === 'normal') {
+      try { kindSet = new Set(await store.ocrPending(5000, scope)); } catch { kindSet = new Set(); }
+      setOcrMode(KIND === 'ocr');
+    }
     // شريحة الشغل: كل شريحة بتاخد ملفات مختلفة بالهاش على الـ uid.
     // بنسحب سلة أكبر ونفلتر، عشان الشريحة ما تفضلش فاضية وهي ليها ملفات.
     let jobs;
@@ -215,6 +223,9 @@ export function createRuntime(envIn) {
         };
         jobs = wide.filter((j) => of(j.uid) === SLICE.k).slice(0, limit);
       }
+    }
+    if (kindSet) {
+      jobs = jobs.filter((j) => (KIND === 'ocr' ? kindSet.has(j.uid) : !kindSet.has(j.uid)));
     }
     if (!jobs.length) return 0;
     const workers = Math.max(1, Math.min(concurrency, jobs.length));

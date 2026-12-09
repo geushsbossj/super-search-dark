@@ -20,6 +20,9 @@ on:
       workers:
         description: 'عدد الشغلانات المتوازية (فاضي أو 1 = شغلانة واحدة)'
         required: false
+      kind:
+        description: 'normal أو ocr (فاضي = الاتنين)'
+        required: false
 
 # كل شريحة ليها مجموعة لوحدها، وإلا جيت هَب كان هيسطّر الشغلانات ورا بعض.
 concurrency:
@@ -27,7 +30,7 @@ concurrency:
   # ما يشتغلوش في نفس الوقت كنسختين بيردّوا على نفس الرسايل.
   # التشغيل العادي (والكرون) في reven-bot، كل شريحة في مجموعة لوحدها،
   # والسبليتر في مجموعة لوحده عشان ما يستناش الشغلانة الأساسية تخلص.
-  group: reven-bot${{ github.event.inputs.slice != '' && format('-{0}', github.event.inputs.slice) || (github.event.inputs.workers != '' && github.event.inputs.workers != '1' && '-split' || '') }}
+  group: reven-bot${{ github.event.inputs.slice != '' && format('-{0}', github.event.inputs.slice) || (github.event.inputs.workers != '' && github.event.inputs.workers != '1' && format('-split-{0}', github.event.inputs.kind || 'all') || '') }}
   cancel-in-progress: false
 
 permissions:
@@ -57,6 +60,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           WORKERS: ${{ inputs.workers }}
+          KIND: ${{ inputs.kind }}
         run: |
           set -e
           for k in $(seq 1 "$WORKERS"); do
@@ -64,7 +68,7 @@ jobs:
               -H "Authorization: Bearer $GH_TOKEN" \
               -H 'accept: application/vnd.github+json' \
               "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/workflows/bot.yml/dispatches" \
-              -d "{\"ref\":\"main\",\"inputs\":{\"slice\":\"$k/$WORKERS\"}}")
+              -d "{\"ref\":\"main\",\"inputs\":{\"slice\":\"$k/$WORKERS\",\"kind\":\"$KIND\"}}")
             echo "شريحة $k/$WORKERS → $code"
           done
           echo "split=1" >> "$GITHUB_OUTPUT"
@@ -142,6 +146,7 @@ jobs:
           LOOP_SECONDS: ${{ inputs.loop_seconds || '20700' }}
           REQUEUE_TEXT: ${{ inputs.requeue || '' }}
           SLICE: ${{ inputs.slice }}
+          WORK_KIND: ${{ inputs.kind }}
           EXTRACT_LIMIT: '100'
           EXTRACT_INTERVAL_SECONDS: '30'
           EXTRACT_BUDGET_SECONDS: '240'
