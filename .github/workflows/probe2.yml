@@ -1,0 +1,56 @@
+name: probe2
+on:
+  workflow_dispatch:
+    inputs:
+      fid:
+        description: 'big file_id'
+        required: true
+      small:
+        description: 'small file_id'
+        required: true
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+      TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+    steps:
+      - name: سيرفر محلي
+        run: |
+          set +e
+          docker run -d --name tba -p 8081:8081 \
+            -v "$RUNNER_TEMP/tba:/data" \
+            -v "$RUNNER_TEMP/tba:/var/lib/telegram-bot-api" \
+            -e TELEGRAM_API_ID -e TELEGRAM_API_HASH -e TELEGRAM_LOCAL=1 \
+            aiogram/telegram-bot-api:latest --http-port=8081 --dir=/data
+          for i in $(seq 1 60); do
+            code=$(curl -s -o /dev/null -m 5 -w '%{http_code}' "http://127.0.0.1:8081/" 2>/dev/null)
+            if [ -n "$code" ] && [ "$code" != "000" ]; then echo "up after ${i}"; break; fi
+            sleep 2
+          done
+      - name: سحب التحديثات من السيرفر المحلي
+        env:
+          T: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          set +e
+          curl -sS -m 60 -w '\nHTTP %{http_code}\n' "http://127.0.0.1:8081/bot${T}/getUpdates?limit=1&timeout=0" | head -c 600; echo
+      - name: تنزيل ملف صغير كامل عبر السيرفر
+        env:
+          T: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          SMALL: ${{ inputs.small }}
+        run: |
+          set +e
+          P=$(curl -sS -m 60 "http://127.0.0.1:8081/bot${T}/getFile?file_id=${SMALL}" | sed -n 's/.*"file_path":"\([^"]*\)".*/\1/p')
+          echo "path tail: $(echo "$P" | awk -F/ '{print $(NF-1)"/"$NF}')"
+          curl -sS -m 120 -o /tmp/small.bin -w 'download HTTP %{http_code} bytes %{size_download} speed %{speed_download}B/s\n' "http://127.0.0.1:8081/file/bot${T}/${P}"
+      - name: ملف 4 جيجا بمهلة طويلة
+        env:
+          T: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          FID: ${{ inputs.fid }}
+        run: |
+          set +e
+          curl -sS -m 1500 -w '\nHTTP %{http_code} in %{time_total}s\n' "http://127.0.0.1:8081/bot${T}/getFile?file_id=${FID}"; echo "exit=$?"
+      - name: سجل السيرفر
+        if: always()
+        run: docker logs tba 2>&1 | tail -60
