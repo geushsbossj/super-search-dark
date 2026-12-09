@@ -1037,6 +1037,21 @@ export function createSqlStore(db, options = {}) {
     return { n, uids: rows.map((r) => String(r.uid)) };
   }
 
+  // كتب بأعيانها: نصها اتستخرج وضاع وقت ما القطعة اتقفلت (database is not open)
+  async function requeueByUid(uids = []) {
+    let n = 0;
+    for (const uid of uids) {
+      const res = await run(
+        `UPDATE items SET text_status = 'queued', corpus_at = 0, extract_error = NULL,
+           retry_after = 0, attempts = 0, updated_at = ?
+         WHERE uid = ?`,
+        now(), String(uid),
+      );
+      n += Number(res?.meta?.changes ?? res?.changes ?? 0);
+    }
+    return n;
+  }
+
   // كام حرف المفروض يكون مفهرس لكل كتاب (من سجل الاستخراج)
   async function textCharsByUid() {
     const rows = await all('SELECT uid, text_chars FROM items WHERE COALESCE(text_chars, 0) > 0');
@@ -1090,7 +1105,7 @@ export function createSqlStore(db, options = {}) {
     addItem, getItem, itemByUniqueId, requeueExtract, doneSince, applySliceDone, archiveLeftovers, markOcr, markOcrSweep, ocrPending, saveClassification, deleteByUid, retryByUid,
     claimNext, finishItem,
     searchCandidates, recent, listRecent, listByCategory, listReview,
-    takeJobs, ingestText, deferItem, setFileId, requeueTruncated, requeueArchiveFormatErrors, requeueCapped, requeueThinText, corpusMarked, unmarkCorpus, textCharsByUid,
+    takeJobs, ingestText, deferItem, setFileId, requeueTruncated, requeueArchiveFormatErrors, requeueCapped, requeueThinText, requeueByUid, corpusMarked, unmarkCorpus, textCharsByUid,
     searchChunks, searchEntities, countMatches, markCorpus, needCorpus, requeueCorpus, smallCorpusItems, unqueueSmallForCorpus,
     stats, extBreakdown, charStats, realQueue, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped, listUnsupportedSkipped, listPartSet, markPartsJoined, markJoinedPartsAll, countByFileId, scrubErrorTokens,
   };

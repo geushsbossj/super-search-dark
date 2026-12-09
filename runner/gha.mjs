@@ -775,6 +775,14 @@ async function main() {
         const r = await store.requeueThinText?.(THIN_CUTOFF, Number(env.THIN_REQUEUE_LIMIT || 6));
         if (r?.n) log(`🔎 ${r.n} أرشيف كبير نصه شبه فاضي رجع الطابور (نص الأرشيف المتداخل): ${(r.uids || []).join(' ')}`);
       } catch { /* مش قاتل */ }
+      // مرة واحدة: كتب نصها اتستخرج وضاع وقت ما القطعة اتقفلت (database is not open)
+      try {
+        if (!(await store.getSetting('rescue_uids_done'))) {
+          const n = await store.requeueByUid?.(['3ac2582e', 'd60e1292']);
+          await store.setSetting('rescue_uids_done', '1');
+          if (n) log(`🔎 ${n} ملف نصه كان ضايع بعد قفل القطعة — رجع الطابور: 3ac2582e d60e1292`);
+        }
+      } catch { /* مش قاتل */ }
       // مرة واحدة: مجموعات كان نوعها في الاسم غلط بترجع الطابور بالنوع الحقيقي
       try {
         if (!(await store.getSetting('sniff_requeue_done'))) {
