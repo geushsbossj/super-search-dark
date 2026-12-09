@@ -524,7 +524,11 @@ export function createRuntime(envIn) {
         const corp = corpusRef.value;
         // الكتاب اللي نصه في الفهرس أصلاً مش بنضيفه تاني: كل إعادة قراية كانت
         // بتعمل نسخة جديدة، والبحث كان بيرجّع نفس الكتاب مرتين.
-        const alreadyIndexed = Boolean(corp && corp.has && corp.has(job.uid));
+        // محسوب مفهرس لو موجود وفي نفس الوقت نصه المفهرس قريب من اللي اتقرا
+        const idxMap = corp && corp.uidChars ? corp.uidChars() : null;
+        const indexedChars = idxMap ? (idxMap.get(String(job.uid)) || 0) : 0;
+        const alreadyIndexed = Boolean(corp && corp.has && corp.has(job.uid)
+          && indexedChars >= Number(applied.text_chars || 0) * 0.8);
         if (corp && applied.status === 'done' && (text || textOnDisk) && !alreadyIndexed) {
           try {
             const meta = { title: job.clean_title || job.title, ext: job.ext, lines: applied.lines };

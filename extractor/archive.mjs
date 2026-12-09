@@ -416,7 +416,10 @@ export function extractArchiveAtPath({ path: zipPath, ext, passwords = [], depth
         if (text && text.trim()) {
           if (textPath) {
             // كتابة على الديسك على طول: مفيش سلسلة واحدة كبيرة، فمفيش حد أقصى
-            appendFileSync(textPath, text.endsWith('\n') ? `${text}\n` : `${text}\n\n`);
+            // نص من غير أي سطر جديد (JSON أو HTML كله سطر واحد) كان بيتحفظ
+            // سطر واحد بملايين الحروف، والفهرس ما كانش بيوصله. بنكسره سطور.
+            const flat = text.includes('\n') ? text : text.replace(/([\s\S]{2000})/g, '$1\n');
+            appendFileSync(textPath, flat.endsWith('\n') ? `${flat}\n` : `${flat}\n\n`);
             chars += text.length;
             files.push({ name: f.rel, status: 'done', chars: text.length, method });
             continue;

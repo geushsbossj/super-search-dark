@@ -150,6 +150,7 @@ export function createCorpus({
 
   // ── إضافة نص ملف كامل ──
   async function add(rawUid, text, rawMeta = {}) {
+    uidCharsCache = null;
     const uid = cleanText(rawUid);
     const meta = { ...rawMeta, title: cleanText(rawMeta?.title), ext: cleanText(rawMeta?.ext) };
     const body = String(text || '');
@@ -214,6 +215,7 @@ export function createCorpus({
   // ── ملف كبير: كل نواة تبني قطعتها لوحدها، والكل بيدخل نفس المانيڤست ──
   // مفيش دمج: البحث أصلاً بيدوّر في كل القطع وبيجمع النتايج.
   async function addSharded(rawUid, text, rawMeta = {}, workers = 0) {
+    uidCharsCache = null;
     const uid = cleanText(rawUid);
     const meta = { ...rawMeta, title: cleanText(rawMeta?.title), ext: cleanText(rawMeta?.ext) };
     const body = String(text || '');
@@ -375,7 +377,15 @@ export function createCorpus({
         });
       }
     }
-    return hits.slice(0, limit);
+    // نفس الكتاب ممكن يكون في أكتر من قطعة (نسخة قديمة ناقصة ونسخة كاملة).
+    // بنرجّع الأحدث بس، عشان البحث ما يكرّرش الكتاب.
+    const byUid = new Map();
+    for (const h of hits) {
+      const k = String(h.uid);
+      const prev = byUid.get(k);
+      if (!prev || Number(h.segment) >= Number(prev.segment)) byUid.set(k, h);
+    }
+    return [...byUid.values()].slice(0, limit);
   }
 
   // الحقيقة من جوّه القطع نفسها: كام كتاب وكام حرف متسجّلين فعلاً في الفهرس.
@@ -394,6 +404,23 @@ export function createCorpus({
       } catch { /* قطعة مش مقروءة */ }
     }
     return { books: books.size, lines, chars };
+  }
+
+  // كام حرف مفهرس لكل كتاب، من جوّه القطع (بيتجمّع مرة ويتخزن)
+  let uidCharsCache = null;
+  function uidChars() {
+    if (uidCharsCache) return uidCharsCache;
+    const m = new Map();
+    for (const seg of segments) {
+      try {
+        for (const r of seg.db.prepare('SELECT uid, COALESCE(SUM(length(text)), 0) AS c FROM lines GROUP BY uid').all()) {
+          const k = String(r.uid);
+          m.set(k, (m.get(k) || 0) + Number(r.c));
+        }
+      } catch { /* قطعة مش مقروءة */ }
+    }
+    uidCharsCache = m;
+    return m;
   }
 
   // كل الكتب اللي نصها موجود فعلاً في القطع المحمّلة. ده اللي بيتقارن بيه
@@ -448,6 +475,7 @@ export function createCorpus({
   // تحت نفس المعرّف، والبحث بيجمعهم. مفيش سلسلة واحدة كبيرة في الذاكرة، فمفيش
   // سقف 500 مليون حرف ولا نص بيتقص.
   async function addShardedFromPath(rawUid, filePath, rawMeta = {}, workers = 0) {
+    uidCharsCache = null;
     const uid = cleanText(rawUid);
     const meta = { ...rawMeta, title: cleanText(rawMeta?.title), ext: cleanText(rawMeta?.ext) };
     const size = statSync(filePath).size;
@@ -513,5 +541,5 @@ export function createCorpus({
     return { added: true, lines: total, segments: made.length };
   }
 
-  return { load, add, addSharded, addShardedFromPath, close, flush, search, stats, totals, knownUids, files, has, _segments: segments, _dir: dir };
+  return { load, add, addSharded, addShardedFromPath, close, flush, search, stats, totals, knownUids, uidChars, files, has, _segments: segments, _dir: dir };
 }

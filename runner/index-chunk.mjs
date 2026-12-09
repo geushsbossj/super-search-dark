@@ -20,9 +20,20 @@ for await (const line of rl) {
   if (first) { first = false; continue; } // أول سطر مقطوع من نص الملف
   lineno += 1;
   if (!line.trim()) continue;
-  ins.run(uid, lineno, line.length > 4000 ? line.slice(0, 4000) : line);
-  n += 1;
-  pending += 1;
+  // السطر الطويل بيتقسّم مش بيتقصّ: القص عند 4000 حرف كان بيخلّي كتاب
+  // من 430 مليون حرف (سطر واحد من غير سطور) مفهرس منه 4000 حرف بس.
+  if (line.length > 4000) {
+    for (let i = 0; i < line.length; i += 1000) {
+      lineno += 1;
+      ins.run(uid, lineno, line.slice(i, i + 1000));
+      n += 1;
+      pending += 1;
+    }
+  } else {
+    ins.run(uid, lineno, line);
+    n += 1;
+    pending += 1;
+  }
   if (pending >= BATCH) { pending = 0; db.exec('COMMIT'); await new Promise((r) => setImmediate(r)); db.exec('BEGIN'); }
 }
 db.exec('COMMIT');

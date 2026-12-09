@@ -537,6 +537,21 @@ async function main() {
           const n = await store.unmarkCorpus(missing);
           log(`🔎 ${n} ملف كان متعلّم إنه محفوظ ونصه مش في القطع — رجع يتفهرس تاني`);
         }
+        // وفيه كتب في الفهرس بس نصها ناقص (سطر واحد طويل كان بيتقص عند 4000
+        // حرف): بنقارن اللي مفهرس فعلاً باللي اتقرا.
+        try {
+          const chars = corpus.uidChars ? corpus.uidChars() : new Map();
+          const dbChars = await store.textCharsByUid();
+          const thin = [];
+          for (const [uid, c] of chars) {
+            const want = Number(dbChars.get(String(uid)) || 0);
+            if (want > 100000 && c < want * 0.5) thin.push(uid);
+          }
+          if (thin.length) {
+            const n2 = await store.unmarkCorpus(thin);
+            log(`🔎 ${n2} كتاب في الفهرس بنص ناقص — رجع يتفهرس تاني`);
+          }
+        } catch { /* مش قاتل */ }
       }
     } catch (err) { log(`⚠️ مقارنة الكوربس فشلت: ${String(err?.message || err).slice(0, 100)}`); }
     return corpusLoaded;
