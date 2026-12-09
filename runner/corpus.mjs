@@ -84,6 +84,8 @@ export function createCorpus({
   let nextN = (manifest || []).reduce((m, s) => Math.max(m, Number(s.n) || 0), 0) + 1;
   const known = new Map((manifest || []).map((s) => [Number(s.n), s]));
 
+  // عنوان فيه بايت صفر بيكسر spawn و fs. بننضّفه بدل ما الكتاب كله يفشل.
+  const cleanText = (v) => String(v ?? '').replace(/\0/g, '');
   const pathOf = (n) => join(dir, SEG_FILE(n));
 
   async function startBuild() {
@@ -147,7 +149,9 @@ export function createCorpus({
   }
 
   // ── إضافة نص ملف كامل ──
-  async function add(uid, text, meta = {}) {
+  async function add(rawUid, text, rawMeta = {}) {
+    const uid = cleanText(rawUid);
+    const meta = { ...rawMeta, title: cleanText(rawMeta?.title), ext: cleanText(rawMeta?.ext) };
     const body = String(text || '');
     if (!body.trim()) return { added: false, lines: 0 };
     if (!current) await startBuild();
@@ -209,7 +213,9 @@ export function createCorpus({
 
   // ── ملف كبير: كل نواة تبني قطعتها لوحدها، والكل بيدخل نفس المانيڤست ──
   // مفيش دمج: البحث أصلاً بيدوّر في كل القطع وبيجمع النتايج.
-  async function addSharded(uid, text, meta = {}, workers = 0) {
+  async function addSharded(rawUid, text, rawMeta = {}, workers = 0) {
+    const uid = cleanText(rawUid);
+    const meta = { ...rawMeta, title: cleanText(rawMeta?.title), ext: cleanText(rawMeta?.ext) };
     const body = String(text || '');
     const size = Buffer.byteLength(body);
     const cores = Number(workers) || Math.max(1, Math.min(4, cpus().length));
@@ -433,7 +439,9 @@ export function createCorpus({
   // كل جزء بيبني قطعته لوحده، وكلهم بنفس الـ uid — فكتاب واحد بيبقى كذا قطعة
   // تحت نفس المعرّف، والبحث بيجمعهم. مفيش سلسلة واحدة كبيرة في الذاكرة، فمفيش
   // سقف 500 مليون حرف ولا نص بيتقص.
-  async function addShardedFromPath(uid, filePath, meta = {}, workers = 0) {
+  async function addShardedFromPath(rawUid, filePath, rawMeta = {}, workers = 0) {
+    const uid = cleanText(rawUid);
+    const meta = { ...rawMeta, title: cleanText(rawMeta?.title), ext: cleanText(rawMeta?.ext) };
     const size = statSync(filePath).size;
     if (!size) return { added: false, lines: 0, segments: 0 };
     const cores = Number(workers) || Math.max(1, Math.min(4, cpus().length));

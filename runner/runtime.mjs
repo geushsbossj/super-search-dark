@@ -531,7 +531,8 @@ export function createRuntime(envIn) {
             if (saved.added) await store.markCorpus(job.uid);
           } catch (err) {
             // السبب الحقيقي لازم يبان: اللوج هنا أيديهات ومسارات بس، مفيش أسماء
-            log(`  ⚠️ الكوربس: ${errorTag(err)} — ${String(err?.message || err).slice(0, 160)}`);
+            const where = String(err?.stack || '').split('\n').slice(1, 3).join(' | ').replace(/\s+/g, ' ').slice(0, 160);
+            log(`  ⚠️ الكوربس: ${errorTag(err)} — ${String(err?.message || err).slice(0, 160)} — ${where}`);
           }
         }
         if (applied.status === 'done') {
