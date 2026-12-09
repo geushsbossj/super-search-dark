@@ -24,7 +24,7 @@ const SUB_EXT = ['srt', 'vtt', 'ass', 'ssa'];
 const ZIP_EXT = ['docx', 'pptx', 'xlsx', 'odt', 'epub'];
 const VIDEO_EXT = ['mp4', 'mkv', 'mov', 'webm', 'avi', 'm4v'];
 
-export function extractText({ buffer, ext, mime = '', passwords = [] }) {
+export function extractText({ buffer, ext, mime = '', passwords = [], slice = false }) {
   const e = String(ext || '').toLowerCase();
   const m = String(mime || '').toLowerCase();
 
@@ -119,13 +119,13 @@ export function sniffArchiveExt(path) {
   return '';
 }
 
-export function extractTextFromPath({ path, ext, mime = '', passwords = [], selective = false, textPath = null }) {
+export function extractTextFromPath({ path, ext, mime = '', passwords = [], selective = false, textPath = null, slice = false }) {
   const named = String(ext || '').toLowerCase();
   // النوع الحقيقي من البايتات بيكسب لما الاتنين أرشيفات مختلفة (اسم .zip وجوه rar)
   const sniffed = sniffArchiveExt(path);
   const e = ARCHIVE_EXT.includes(named) && sniffed && sniffed !== named ? sniffed : named;
   if (ARCHIVE_EXT.includes(e)) {
-    const arc = extractArchiveAtPath({ path, ext: e, passwords, selective, textPath });
+    const arc = extractArchiveAtPath({ path, ext: e, passwords, selective, textPath, slice });
     // وضع الملف: النص اتكتب على الديسك على طول (مفيش سلسلة واحدة كبيرة)
     if (textPath) {
       if (!arc.chars) throw new Error(arc.reason || 'الأرشيف فاضي');

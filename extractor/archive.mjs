@@ -50,9 +50,30 @@ export function isFullArchiveMode() { return FULL_MODE; }
 // سقف زمني وذاكرة لكل ملف: أرشيف واحد ما ياخدش التشغيل كله. لما السقف
 // يوصل، بنحفظ اللي اتقرا وبنمشي — والملف اللي بيكرر الفشل بيتساب بعد 3
 // محاولات، فالطابور ما بيقفش على أرشيف واحد.
-const cap = () => (FULL_MODE
-  ? { entry: 64 * 1024 * 1024, select: 2 * 1024 ** 3, files: 100000, total: 2 * 1024 ** 3, timeout: 20 * 60 * 1000 }
-  : { entry: MAX_ENTRY_BYTES, select: MAX_SELECT_BYTES, files: MAX_FILES, total: MAX_TOTAL_BYTES, timeout: TIMEOUT_MS });
+// ── أول شريحة: التغطية قبل العمق ──
+// الأرشيف 2-6 جيجا كان بياخد 15-20 دقيقة لحد ما يبقى قابل للبحث، فالمكتبة
+// كلها كانت واقفة. الوضع ده بيقرا أول جزء صغير منه (شريحة) ويفهرسه على طول،
+// والملف بيتعلّم "محتاج مرور أعمق" ويرجع للطابور بعدين. كل حاجة تبقى قابلة
+// للبحث الأول، وبعدين نعمّق.
+let SLICE_MODE = false;
+export function setSliceMode(on) { SLICE_MODE = Boolean(on); }
+export function isSliceMode() { return SLICE_MODE; }
+const SLICE_SELECT_BYTES = Number(process.env.ARCHIVE_SLICE_BYTES || 128 * 1024 * 1024);
+const SLICE_FILES = Number(process.env.ARCHIVE_SLICE_FILES || 400);
+const cap = () => {
+  if (SLICE_MODE) {
+    return {
+      entry: 64 * 1024 * 1024,
+      select: SLICE_SELECT_BYTES,
+      files: SLICE_FILES,
+      total: SLICE_SELECT_BYTES,
+      timeout: Number(process.env.ARCHIVE_SLICE_MS || 4 * 60 * 1000),
+    };
+  }
+  return FULL_MODE
+    ? { entry: 64 * 1024 * 1024, select: 2 * 1024 ** 3, files: 100000, total: 2 * 1024 ** 3, timeout: 20 * 60 * 1000 }
+    : { entry: MAX_ENTRY_BYTES, select: MAX_SELECT_BYTES, files: MAX_FILES, total: MAX_TOTAL_BYTES, timeout: TIMEOUT_MS };
+};
 
 const MAX_ENTRY_BYTES = 8 * 1024 * 1024; // أقصى حجم لملف واحد نقراه
 const MAX_SELECT_BYTES = 400 * 1024 * 1024; // أقصى مجموع نقراه من أرشيف واحد
@@ -246,7 +267,17 @@ function walk(dir, base = '') {
  * @param {number} [o.depth]
  * @returns {{text:string, method:string, files:object[], passwordUsed:(string|null), reason?:string}}
  */
-export function extractArchive({ buffer, ext, passwords = [], depth = 0 }) {
+export function extractArchive({ buffer, ext, passwords = [], depth = 0, slice = false }) {
+  const prevSlice = SLICE_MODE;
+  if (slice) SLICE_MODE = true;
+  try {
+    return extractArchiveInner({ buffer, ext, passwords, depth });
+  } finally {
+    SLICE_MODE = prevSlice;
+  }
+}
+
+function extractArchiveInner({ buffer, ext, passwords = [], depth = 0 }) {
   // الطريق القديم: بافر → ملف مؤقت → نفس الفتح. الملف المؤقت بيتشال في الآخر.
   const work = mkdtempSync(join(tmpdir(), 'reven-arc-'));
   const zipPath = join(work, `input.${ext || 'bin'}`);
@@ -262,7 +293,17 @@ export function extractArchive({ buffer, ext, passwords = [], depth = 0 }) {
  * نفس الفتح، بس من ملف على الديسك (المجموعات الكبيرة بتتضم هناك).
  * الملف اللي جاي من برّه ما بيتشالش هنا — صاحبه هو اللي بينضفه.
  */
-export function extractArchiveAtPath({ path: zipPath, ext, passwords = [], depth = 0, selective = false, textPath = null }) {
+export function extractArchiveAtPath({ path: zipPath, ext, passwords = [], depth = 0, selective = false, textPath = null, slice = false }) {
+  const prevSlice = SLICE_MODE;
+  if (slice) SLICE_MODE = true;
+  try {
+    return extractArchiveAtPathInner({ path: zipPath, ext, passwords, depth, selective, textPath });
+  } finally {
+    SLICE_MODE = prevSlice;
+  }
+}
+
+function extractArchiveAtPathInner({ path: zipPath, ext, passwords = [], depth = 0, selective = false, textPath = null }) {
   const files = [];
   const work = mkdtempSync(join(tmpdir(), 'reven-arc-'));
   const outDir = join(work, 'out');

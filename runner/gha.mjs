@@ -45,7 +45,9 @@ const HARD_CAP_SECONDS = 20_400; // 5س 40د — ما نتعداش الـ 6 سا
 // تقدّم حقيقي (أي سطر مش نبضة) في ملف اللوج، ولو عدّى STALL_MINUTES من غير
 // تقدّم بيخرج بكود فشل — والتشغيل اللي بعده بيبدأ من آخر حفظ، من غير ما حد
 // يتدخل ومن غير أي مؤقت برّه GitHub.
-const STALL_MINUTES = Number(process.env.STALL_MINUTES || 25);
+// الواقف بيتقتل ويرجع لوحده في دقايق مش في نص ساعة: كل ملف بقى بياخد
+// دقيقة-دقيقتين بأول شريحة، فأي صمت أطول من كده مش شغل، ده تعليق.
+const STALL_MINUTES = Number(process.env.STALL_MINUTES || 6);
 const STALL_CHECK_SECONDS = Number(process.env.STALL_CHECK_SECONDS || 60);
 // ردود الرسائل مش تقدّم في القراية: البوت بيرد على تيليجرام وهو واقف عن
 // الفهرسة، فلازم الردود ما تجدّدش المؤقت وإلا الحارس ما بيشتغلش أبداً.
@@ -433,9 +435,20 @@ async function reconcileIfDue(ctx) {
 async function main() {
 
   // الحارس بيتفعّل مع بداية الشغل نفسه.
+  // الواقف ما يستناش حد يلاحظه: بيحفظ حالته وبيشغّل تشغيل جديد بنفسه،
+  // وبعدين يخرج. قبل كده كان بيخرج وبس، فالتشغيل يخلص والطابور يقف لحد
+  // ما حد يفتكر يعمل dispatch.
   startStallGuard((idleMin) => {
-    try { log(`⛔ مفيش تقدّم من ${idleMin.toFixed(0)} دقيقة — بخرج والتشغيل الجاي يكمّل من آخر حفظ`); } catch { /* مش قاتل */ }
-    process.exit(1);
+    try { log(`⛔ مفيش تقدّم من ${idleMin.toFixed(0)} دقيقة — بحفظ وبشغّل تشغيل جديد بنفسي`); } catch { /* مش قاتل */ }
+    setTimeout(() => { process.exit(1); }, 90 * 1000).unref?.();
+    (async () => {
+      try { await saveAll(); } catch { /* الحفظ الجاي */ }
+      try {
+        const ch = await chainNextRun();
+        log(ch?.ok ? '🔁 التشغيل الجاي اتشغّل' : `⚠️ تشغيل الجاي فشل: ${String(ch?.error || '').slice(0, 100)}`);
+      } catch (err) { log(`⚠️ تشغيل الجاي فشل: ${String(err?.message || err).slice(0, 100)}`); }
+      process.exit(1);
+    })();
   });
   // الداتابيز بترجع من الفرع **قبل** ما نفتحها، عشان نفتح النسخة الصح.
   const dbPath = process.env.DB_PATH || join(ROOT, 'data', 'reven.db');

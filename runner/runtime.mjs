@@ -498,9 +498,14 @@ export function createRuntime(envIn) {
         // مسار الملف: النص بيتكتب على الديسك مدخل مدخل، فمفيش سلسلة واحدة كبيرة
         // ومفيش سقف 500 مليون حرف. البافر الصغير بيفضل زي ما هو.
         const textPath = joinedPath && joinDir ? join(joinDir, 'text.txt') : null;
+        // التغطية قبل العمق: الملف اللي ما اتقراش قبل كده بيتقرا منه أول شريحة
+        // بس، فيبقى قابل للبحث في دقيقة بدل 15-20، ويرجع للطابور بعدين يكمّل.
+        // أقل من 20000 حرف = ما اتقراش فعليًا (نص الرابط اللي في أرشيف مقصوص
+        // كان 23 حرف، وكان بيخلّي الملف محسوب مقروء).
+        const firstPass = Number(job.text_chars || 0) < 20000;
         const payload = joinedPath
-          ? { path: joinedPath, ext: joinedExt || job.ext, mime: job.mime_type, passwords: tryList, selective: true, ...(textPath ? { textPath } : {}) }
-          : { buffer, ext: joinedExt || job.ext, mime: job.mime_type, passwords: tryList };
+          ? { path: joinedPath, ext: joinedExt || job.ext, mime: job.mime_type, passwords: tryList, selective: true, ...(firstPass ? { slice: true } : {}), ...(textPath ? { textPath } : {}) }
+          : { buffer, ext: joinedExt || job.ext, mime: job.mime_type, passwords: tryList, ...(firstPass ? { slice: true } : {}) };
         const extracted = joinedPath || buffer.length > WORKER_MIN_BYTES
           ? await extractInWorker(payload)
           : extractText(payload);
@@ -542,7 +547,17 @@ export function createRuntime(envIn) {
         }
         // كل ملف جوه الأرشيف بيتسجل: نجح ولا فشل وليه (مفيش حاجة بتضيع في صمت)
         const detail = files ? { result: JSON.stringify(files).slice(0, 900) } : {};
-        await store.ingestText(job.uid, { ...applied, ...detail, extracted_at: now() });
+        // فيه مداخل اتسابت (سقف الشريحة)؟ يعني ده نص جزئي: بيتفهرس دلوقتي
+        // ويبقى قابل للبحث، ويرجع للطابور في مرور أعمق. مش "خلص".
+        const partialRead = Boolean(firstPass && files && files.some((f) => f.status === 'skipped' || f.status === 'capped'));
+        const ingest = { ...applied, ...detail, extracted_at: now() };
+        if (partialRead && applied.status === 'done') ingest.status = 'coverage';
+        await store.ingestText(job.uid, ingest);
+        if (partialRead) {
+          // ما نرجّعوش للطابور على طول: المرور الأعمق بعد ما التغطية تخلص
+          try { await store.deferItem(job.uid, Number(process.env.COVERAGE_DEFER_SECONDS || 45 * 60)); } catch { /* مش قاتل */ }
+          log(`  ◐ ${label} — أول شريحة اتقرت واتفهرست (${applied.text_chars} حرف)، المرور الأعمق بعدين`);
+        }
         // النص الكامل بيتحفظ في الكوربس — مش المقتطف بس. لو ده فشل، الملف
         // بيتعلمش إنه محفوظ، فبيرجع للطابور ويتملى بعدين لوحده.
         const corp = corpusRef.value;

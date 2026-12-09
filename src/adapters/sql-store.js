@@ -314,7 +314,8 @@ export function createSqlStore(db, options = {}) {
     // طابور الاستخراج أصلاً، فما بتتحمّلش وما بتتحفظش في الكوربس.
     const scope = chatId ? ' AND chat_id = ?' : '';
     return all(
-      `SELECT uid, chat_id, message_id, file_id, title, clean_title, mime_type, size, ext, kind, tags, attempts
+      `SELECT uid, chat_id, message_id, file_id, title, clean_title, mime_type, size, ext, kind, tags, attempts,
+              COALESCE(text_chars, 0) AS text_chars, COALESCE(corpus_at, 0) AS corpus_at
          FROM items WHERE text_status IN ('queued', 'coverage')
            AND COALESCE(retry_after, 0) <= ?${scope}
            -- ملف طلع منه نص خلاص ما يتنزّلش وما يتقريش تاني. المرور التاني
@@ -322,8 +323,11 @@ export function createSqlStore(db, options = {}) {
            -- إلا لو النص موجود بس لسه ما اترفعش للكوربس (محتاج يترفع عشان يبقى
            -- قابل للبحث)، أو ده مرور تغطية معلّم.
            AND (COALESCE(text_chars, 0) = 0 OR text_status = 'coverage' OR COALESCE(corpus_at, 0) = 0)
-        ORDER BY (CASE WHEN COALESCE(lines, 0) > 0 AND COALESCE(corpus_at, 0) = 0 THEN 0 ELSE 1 END),
-                 (CASE WHEN COALESCE(lines, 0) > 0 AND COALESCE(corpus_at, 0) = 0 THEN COALESCE(lines, 0) ELSE 0 END) DESC,
+        -- التغطية قبل العمق: الملف اللي ما اتقراش ولا مرة الأول (أول شريحة)،
+        -- بعده اللي نصه اتقرا ولسه مش في الكوربس، وأخيرًا المرور الأعمق.
+        -- الترتيب جوه كل مجموعة بالـ id عشان أجزاء المجموعة تتسحب بالترتيب.
+        ORDER BY (CASE WHEN COALESCE(text_chars, 0) < 20000 THEN 0 ELSE 1 END),
+                 (CASE WHEN COALESCE(text_chars, 0) > 0 AND COALESCE(corpus_at, 0) = 0 THEN 0 ELSE 1 END),
                  id ASC
         LIMIT ?`,
       now(), ...(chatId ? [Number(chatId)] : []), limit,
