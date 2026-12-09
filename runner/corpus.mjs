@@ -256,7 +256,7 @@ export function createCorpus({
       total += Number(r.lines) || 0;
     }
     try { rmSync(tmp, { recursive: true, force: true }); } catch { /* مش قاتل */ }
-    log(`🧩 ${meta.title || uid}: ${total} سطر على ${made.length} قطعة في ${((Date.now() - t0) / 1000).toFixed(1)} ث`);
+    log(`🧩 ${uid}: ${total} سطر على ${made.length} قطعة في ${((Date.now() - t0) / 1000).toFixed(1)} ث`);
     return { added: true, lines: total, segments: made.length };
   }
 
@@ -439,7 +439,7 @@ export function createCorpus({
       total += Number(r.lines) || 0;
     }
     try { rmSync(tmp, { recursive: true, force: true }); } catch { /* مش قاتل */ }
-    log(`🧩 ${meta.title || uid}: ${total} سطر على ${made.length} قطعة في ${((Date.now() - t0) / 1000).toFixed(1)} ث`);
+    log(`🧩 ${uid}: ${total} سطر على ${made.length} قطعة في ${((Date.now() - t0) / 1000).toFixed(1)} ث`);
     return { added: true, lines: total, segments: made.length };
   }
 
