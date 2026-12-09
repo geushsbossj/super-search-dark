@@ -554,8 +554,13 @@ export function createCorpus({
         return res({ ...parsed, out: p2.out });
       });
     })));
+    // السجل كان بيطلع كله في الآخر: بناء ورفع ملف 3 جيجا بيقعد ربع ساعة من
+    // غير أي سطر، فأي مراقب (أو الواتش دوج) يفتكره واقف ويقوم مبوّظ الشغل.
+    // بنطبع سطر قبل ما نبدأ وسطر بعد كل جزء بيترفع.
+    log(`⏳ ${uid}: بناء ${results.length} جزء من ملف ${size} بايت`);
     let total = 0;
     const made = [];
+    let done = 0;
     for (const r of results) {
       const n = nextN++;
       const db = openSegment(r.out);
@@ -563,6 +568,8 @@ export function createCorpus({
       segments.push(seg);
       made.push(await sealSegment(seg, { mustUpload: true }));
       total += Number(r.lines) || 0;
+      done += 1;
+      log(`🧱 ${uid}: جزء ${done}/${results.length} اترفع (${Number(r.lines) || 0} سطر)`);
     }
     try { rmSync(tmp, { recursive: true, force: true }); } catch { /* مش قاتل */ }
     log(`📐 ${uid}: ملف ${size} بايت · حدود ${bounds.length - 1} · سطور كل جزء ${results.map((r) => r.lines).join('/')}`);
