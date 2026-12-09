@@ -4,6 +4,8 @@
 // فمفيش تنزيل تاني ومفيش حد 20 ميجا. الملف بيتقري من الديسك وبعدين بيتشال.
 import { readFileSync, unlinkSync, statfsSync, copyFileSync, createWriteStream, statSync, existsSync, linkSync } from 'node:fs';
 import { join } from 'node:path';
+import { request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { Readable } from 'node:stream';
@@ -100,18 +102,56 @@ export function dropCachedCopy(filePath, { exec = execFileSync, env = process.en
 }
 
 /**
+ * طلب JSON من غير أي سقف وقت.
+ * ⚠️ fetch بتاعة Node (undici) بتقطع الطلب لو السيرفر ما بعتش الهيدرز في 5
+ * دقايق — والسيرفر المحلي بينزّل ملف 4 جيجا من تيليجرام قبل ما يرد، وده
+ * واخد 469 ثانية في القياس. فكل تنزيل كبير كان بيفشل بعد 5 دقايق بالظبط.
+ * node:http مش بيحط سقف من نفسه، فبنستخدمه لـ getFile.
+ */
+export function requestJson(url, { method = 'GET', body = null, timeoutMs = 0 } = {}) {
+  return new Promise((resolve, reject) => {
+    let u;
+    try { u = new URL(url); } catch (err) { reject(err); return; }
+    const fn = u.protocol === 'https:' ? httpsRequest : httpRequest;
+    const headers = body
+      ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) }
+      : {};
+    const req = fn(u, { method, headers }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        const text = Buffer.concat(chunks).toString('utf8');
+        try { resolve(JSON.parse(text)); }
+        catch { reject(new Error(`رد مش مفهوم (${res.statusCode}): ${text.slice(0, 120)}`)); }
+      });
+    });
+    if (timeoutMs > 0) req.setTimeout(timeoutMs, () => req.destroy(new Error('مهلة الطلب خلصت')));
+    req.on('error', reject);
+    if (body) req.write(body);
+    req.end();
+  });
+}
+
+/** getFile بس: بنستخدم fetch لو الاختبار بمرّر نسخة وهمية، وغير كده طلب من غير سقف وقت. */
+async function getFileInfo(base, token, fileId, fetchImpl) {
+  const url = `${base}/bot${token}/getFile`;
+  if (typeof fetchImpl === 'function' && fetchImpl !== fetch) {
+    return (await fetchImpl(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ file_id: fileId }),
+    })).json();
+  }
+  return requestJson(url, { method: 'POST', body: JSON.stringify({ file_id: fileId }) });
+}
+
+/**
  * @param {{api?:string, token:string, fileId:string, fetchImpl?:Function}} o
  * @returns {Promise<Buffer>}
  */
 export async function downloadFile({ api, token, fileId, fetchImpl = fetch }) {
   const base = String(api || 'https://api.telegram.org').replace(/\/+$/, '');
-  const info = await (
-    await fetchImpl(`${base}/bot${token}/getFile`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ file_id: fileId }),
-    })
-  ).json();
+  const info = await getFileInfo(base, token, fileId, fetchImpl);
   if (!info?.ok) throw new Error(info?.description || 'getFile فشل');
 
   const path = String(info.result?.file_path || '');
@@ -147,13 +187,7 @@ export async function downloadFile({ api, token, fileId, fetchImpl = fetch }) {
  */
 export async function probeFile({ api, token, fileId, fetchImpl = fetch }) {
   const base = String(api || 'https://api.telegram.org').replace(/\/+$/, '');
-  const info = await (
-    await fetchImpl(`${base}/bot${token}/getFile`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ file_id: fileId }),
-    })
-  ).json();
+  const info = await getFileInfo(base, token, fileId, fetchImpl);
   if (!info?.ok) throw new Error(info?.description || 'getFile فشل');
   return { path: String(info.result?.file_path || ''), size: Number(info.result?.file_size || 0) };
 }
@@ -165,13 +199,7 @@ export async function probeFile({ api, token, fileId, fetchImpl = fetch }) {
  */
 export async function downloadFileToPath({ api, token, fileId, dest, fetchImpl = fetch, exec = execFileSync, onPath = null }) {
   const base = String(api || 'https://api.telegram.org').replace(/\/+$/, '');
-  const info = await (
-    await fetchImpl(`${base}/bot${token}/getFile`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ file_id: fileId }),
-    })
-  ).json();
+  const info = await getFileInfo(base, token, fileId, fetchImpl);
   if (!info?.ok) throw new Error(info?.description || 'getFile فشل');
 
   const path = String(info.result?.file_path || '');
