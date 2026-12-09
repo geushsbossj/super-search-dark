@@ -679,6 +679,8 @@ async function main() {
   // بالكود الجديد اللي بيقرا كل مدخل. بيتحدد مرة واحدة في أول لفة وبعد كده
   // ثابت — عشان الأرشيف اللي اتعاد استخراجه ما يفضلش يرجع الطابور للأبد.
   let archCutover = 0;
+  // مرة واحدة في التشغيل: نرجّع الأرشيفات اللي اتقصت عند سقف النص
+  let uncapDone = false;
 
   async function workCycle() {
     if (cycling) return;
@@ -689,6 +691,13 @@ async function main() {
       if (!String((await store.getSetting('scope_chat')) || '').trim()) {
         cycling = false;
         return;
+      }
+      if (!uncapDone) {
+        uncapDone = true;
+        try {
+          const n = await store.requeueTruncated?.();
+          if (n) log(`✂️ ${n} أرشيف كان مقصوص عند السقف رجع الطابور (قراية كاملة على الديسك)`);
+        } catch { /* مش قاتل */ }
       }
       if (!archCutover) {
         try {

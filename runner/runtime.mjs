@@ -6,7 +6,7 @@
 //  لو حبيت تنقل لـ D1 أو أي حاجة تانية، بتغيّر adapter واحد بس.
 // ═══════════════════════════════════════════════════════════════════════
 
-import { readFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { readFileSync, mkdirSync, mkdtempSync, rmSync, openSync, readSync, closeSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -172,6 +172,22 @@ export function createRuntime(envIn) {
   // نفسه موجود في القناة، بس المرجع القديم بيترفض فورًا ("الملف مش متاح" في
   // ثواني). الحل زي الاسترجاع: بنحوّل الرسالة لنفس القناة، بناخد المرجع
   // الجديد من النسخة، وبنمسح النسخة على طول. مفيش أي حاجة بتتساب في القناة.
+  // عدد السطور في ملف كبير من غير ما نقراه كله في الذاكرة
+  const countFileLines = (file) => {
+    try {
+      const fd = openSync(file, 'r');
+      const buf = Buffer.alloc(1 << 20);
+      let lines = 0;
+      let n;
+      try {
+        while ((n = readSync(fd, buf, 0, buf.length, null)) > 0) {
+          for (let i = 0; i < n; i += 1) if (buf[i] === 10) lines += 1;
+        }
+      } finally { closeSync(fd); }
+      return lines;
+    } catch { return 0; }
+  };
+
   const refreshFileId = async (chatId, messageId) => {
     if (!chatId || !messageId) return null;
     const base = `${apiBase}/bot${env.TELEGRAM_BOT_TOKEN}`;
@@ -459,12 +475,18 @@ export function createRuntime(envIn) {
         for (const c of cands) {
           for (const v of variants(c.value)) if (!tryList.includes(v)) tryList.push(v);
         }
+        // مسار الملف: النص بيتكتب على الديسك مدخل مدخل، فمفيش سلسلة واحدة كبيرة
+        // ومفيش سقف 500 مليون حرف. البافر الصغير بيفضل زي ما هو.
+        const textPath = joinedPath && joinDir ? join(joinDir, 'text.txt') : null;
         const payload = joinedPath
-          ? { path: joinedPath, ext: joinedExt || job.ext, mime: job.mime_type, passwords: tryList, selective: true }
+          ? { path: joinedPath, ext: joinedExt || job.ext, mime: job.mime_type, passwords: tryList, selective: true, ...(textPath ? { textPath } : {}) }
           : { buffer, ext: joinedExt || job.ext, mime: job.mime_type, passwords: tryList };
-        const { text, method, files, passwordUsed } = joinedPath || buffer.length > WORKER_MIN_BYTES
+        const extracted = joinedPath || buffer.length > WORKER_MIN_BYTES
           ? await extractInWorker(payload)
           : extractText(payload);
+        const { text, method, files, passwordUsed } = extracted;
+        const fileChars = Number(extracted.chars || 0);
+        const textOnDisk = extracted.textPath || null;
         // الباسورد نفسه ما بيتكتبش في أي لوج ولا في الداتابيز — المصدر بس
         if (passwordUsed) {
           const src = sourceOf(passwordUsed, cands);
@@ -472,18 +494,37 @@ export function createRuntime(envIn) {
           log(`  🔑 ${label} — اتفتح بباسورد من ${srcAr} (${String(passwordUsed).length} حرف)`);
           if (files) files.unshift({ name: '🔑', status: 'password', source: src });
         }
-        const applied = applyExtractedText(job, text, config.extractMaxChars);
+        let applied;
+        if (textOnDisk) {
+          // العدد الحقيقي للحروف + عدد السطور من الملف نفسه، والمقتطف من أوله
+          // أول جزء بس من الملف (مش الملف كله في الذاكرة)
+          let head = '';
+          try {
+            const want = Math.min(statSync(textOnDisk).size, config.extractMaxChars + 4000);
+            const buf = Buffer.alloc(want);
+            const fd = openSync(textOnDisk, 'r');
+            try { readSync(fd, buf, 0, want, 0); } finally { closeSync(fd); }
+            head = buf.toString('utf8');
+          } catch { head = ''; }
+          applied = applyExtractedText(job, head, config.extractMaxChars);
+          applied.status = 'done';
+          applied.text_chars = fileChars;
+          applied.lines = countFileLines(textOnDisk);
+        } else {
+          applied = applyExtractedText(job, text, config.extractMaxChars);
+        }
         // كل ملف جوه الأرشيف بيتسجل: نجح ولا فشل وليه (مفيش حاجة بتضيع في صمت)
         const detail = files ? { result: JSON.stringify(files).slice(0, 900) } : {};
         await store.ingestText(job.uid, { ...applied, ...detail, extracted_at: now() });
         // النص الكامل بيتحفظ في الكوربس — مش المقتطف بس. لو ده فشل، الملف
         // بيتعلمش إنه محفوظ، فبيرجع للطابور ويتملى بعدين لوحده.
         const corp = corpusRef.value;
-        if (corp && applied.status === 'done' && text) {
+        if (corp && applied.status === 'done' && (text || textOnDisk)) {
           try {
-            const saved = await corp.addSharded(job.uid, text, {
-            title: job.clean_title || job.title, ext: job.ext, lines: applied.lines,
-          });
+            const meta = { title: job.clean_title || job.title, ext: job.ext, lines: applied.lines };
+            const saved = textOnDisk && corp.addShardedFromPath
+              ? await corp.addShardedFromPath(job.uid, textOnDisk, meta)
+              : await corp.addSharded(job.uid, text, meta);
             if (saved.added) await store.markCorpus(job.uid);
           } catch (err) {
             log(`  ⚠️ الكوربس: ${errorTag(err)}`);

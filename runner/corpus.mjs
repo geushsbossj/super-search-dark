@@ -17,7 +17,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { spawn } from 'node:child_process';
 import { cpus } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 
@@ -384,5 +384,64 @@ export function createCorpus({
     return existsSync(dir) ? readdirSync(dir) : [];
   }
 
-  return { load, add, addSharded, close, flush, search, stats, files, has, _segments: segments, _dir: dir };
+  // ── كتاب كبير على الديسك: بنقسّمه بالبايت على حدود السطور ──
+  // كل جزء بيبني قطعته لوحده، وكلهم بنفس الـ uid — فكتاب واحد بيبقى كذا قطعة
+  // تحت نفس المعرّف، والبحث بيجمعهم. مفيش سلسلة واحدة كبيرة في الذاكرة، فمفيش
+  // سقف 500 مليون حرف ولا نص بيتقص.
+  async function addShardedFromPath(uid, filePath, meta = {}, workers = 0) {
+    const size = statSync(filePath).size;
+    if (!size) return { added: false, lines: 0, segments: 0 };
+    const cores = Number(workers) || Math.max(1, Math.min(4, cpus().length));
+    const bounds = [0];
+    for (let k = 1; k < cores; k += 1) {
+      let pos = Math.floor((size * k) / cores);
+      let found = -1;
+      while (pos < size && found < 0) {
+        const len = Math.min(65536, size - pos);
+        const win = Buffer.alloc(len);
+        const fd = openSync(filePath, 'r');
+        try { readSync(fd, win, 0, len, pos); } finally { closeSync(fd); }
+        const i = win.indexOf(10);
+        if (i >= 0) found = pos + i + 1;
+        else pos += len;
+      }
+      if (found > bounds[bounds.length - 1] && found < size) bounds.push(found);
+    }
+    bounds.push(size);
+    const tmp = join(dir, `byfile-${String(uid).replace(/[^\w-]/g, '_')}`);
+    mkdirSync(tmp, { recursive: true });
+    const parts = [];
+    for (let k = 0; k < bounds.length - 1; k += 1) {
+      const from = bounds[k];
+      const to = bounds[k + 1];
+      if (to <= from) continue;
+      parts.push({ from, to, out: join(tmp, `seg-${k + 1}.db`) });
+    }
+    const t0 = Date.now();
+    const results = await Promise.all(parts.map((p2) => new Promise((res, rej) => {
+      const child = spawn(process.execPath, [
+        fileURLToPath(new URL('./index-chunk.mjs', import.meta.url)),
+        filePath, String(p2.from), String(p2.to), p2.out,
+        String(uid), String(meta.title || meta.clean_title || ''), String(meta.ext || ''),
+      ], { stdio: ['ignore', 'pipe', 'inherit'] });
+      let out = '';
+      child.stdout.on('data', (d) => { out += d; });
+      child.on('exit', (code) => (code === 0 ? res(JSON.parse(out.trim() || '{}')) : rej(new Error(`عامل ${p2.out} وقف بـ ${code}`))));
+    })));
+    let total = 0;
+    const made = [];
+    for (const r of results) {
+      const n = nextN++;
+      const db = openSegment(r.out);
+      const seg = { n, db, path: r.out, items: 1, bytes: 0 };
+      segments.push(seg);
+      made.push(await sealSegment(seg));
+      total += Number(r.lines) || 0;
+    }
+    try { rmSync(tmp, { recursive: true, force: true }); } catch { /* مش قاتل */ }
+    log(`🧩 ${meta.title || uid}: ${total} سطر على ${made.length} قطعة في ${((Date.now() - t0) / 1000).toFixed(1)} ث`);
+    return { added: true, lines: total, segments: made.length };
+  }
+
+  return { load, add, addSharded, addShardedFromPath, close, flush, search, stats, files, has, _segments: segments, _dir: dir };
 }

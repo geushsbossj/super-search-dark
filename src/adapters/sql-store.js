@@ -972,6 +972,18 @@ export function createSqlStore(db, options = {}) {
 
   // مرجع الملف في تيليجرام بيبوظ مع الوقت. بنحفظ المرجع الجديد بعد ما نقرا
   // الرسالة الأصلية تاني.
+  // الأرشيفات اللي وقفت عند سقف النص القديم: بترجع الطابور مرة واحدة عشان
+  // تتقري تاني بالمسار الجديد اللي بيكتب على الديسك من غير سقف.
+  async function requeueTruncated(chars = 249645198) {
+    const res = await run(
+      `UPDATE items SET text_status = 'queued', extract_error = NULL, retry_after = 0,
+         attempts = 0, extract_tries = 0, corpus_at = 0, updated_at = ?
+       WHERE text_chars = ?`,
+      now(), Number(chars),
+    );
+    return Number(res?.meta?.changes ?? res?.changes ?? 0);
+  }
+
   async function setFileId(uid, fileId) {
     if (!uid || !fileId) return false;
     await run('UPDATE items SET file_id = ?, updated_at = ? WHERE uid = ?', String(fileId), now(), String(uid));
@@ -1000,7 +1012,7 @@ export function createSqlStore(db, options = {}) {
     addItem, getItem, itemByUniqueId, requeueExtract, doneSince, applySliceDone, archiveLeftovers, markOcr, markOcrSweep, ocrPending, saveClassification, deleteByUid, retryByUid,
     claimNext, finishItem,
     searchCandidates, recent, listRecent, listByCategory, listReview,
-    takeJobs, ingestText, deferItem, setFileId,
+    takeJobs, ingestText, deferItem, setFileId, requeueTruncated,
     searchChunks, searchEntities, countMatches, markCorpus, needCorpus, requeueCorpus, smallCorpusItems, unqueueSmallForCorpus,
     stats, extBreakdown, charStats, realQueue, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped, listUnsupportedSkipped, listPartSet, markPartsJoined, markJoinedPartsAll, countByFileId, scrubErrorTokens,
   };
