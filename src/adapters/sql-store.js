@@ -940,7 +940,8 @@ export function createSqlStore(db, options = {}) {
     const row = await first(
       `SELECT COUNT(*) AS n FROM items
         WHERE text_status = 'queued' AND COALESCE(corpus_at, 0) = 0
-          AND COALESCE(text_chars, 0) > 0 AND COALESCE(text_chars, 0) <= 20000${scope}`,
+          AND COALESCE(text_chars, 0) > 0 AND COALESCE(text_chars, 0) <= 20000
+          AND COALESCE(size, 0) <= 1048576${scope}`,
       ...scopeBind,
     );
     const n = Number(row?.n || 0);
@@ -948,7 +949,8 @@ export function createSqlStore(db, options = {}) {
     await run(
       `UPDATE items SET text_status = 'done', updated_at = ?
         WHERE text_status = 'queued' AND COALESCE(corpus_at, 0) = 0
-          AND COALESCE(text_chars, 0) > 0 AND COALESCE(text_chars, 0) <= 20000${scope}`,
+          AND COALESCE(text_chars, 0) > 0 AND COALESCE(text_chars, 0) <= 20000
+          AND COALESCE(size, 0) <= 1048576${scope}`,
       now(),
       ...scopeBind,
     );
@@ -963,6 +965,7 @@ export function createSqlStore(db, options = {}) {
       `SELECT uid, clean_title, title, ext, lines, text_excerpt, text_chars FROM items
         WHERE text_status = 'done' AND COALESCE(corpus_at, 0) = 0
           AND COALESCE(text_chars, 0) > 0 AND COALESCE(text_chars, 0) <= 20000
+          AND COALESCE(size, 0) <= 1048576
           AND length(COALESCE(text_excerpt, '')) > 0${scope}
         ORDER BY text_chars DESC LIMIT ?`,
       ...(chatId ? [Number(chatId)] : []),
@@ -1039,21 +1042,6 @@ export function createSqlStore(db, options = {}) {
     return { n, uids: rows.map((r) => String(r.uid)) };
   }
 
-  // كتب بأعيانها: نصها اتستخرج وضاع وقت ما القطعة اتقفلت (database is not open)
-  async function requeueByUid(uids = []) {
-    let n = 0;
-    for (const uid of uids) {
-      const res = await run(
-        `UPDATE items SET text_status = 'queued', corpus_at = 0, extract_error = NULL,
-           retry_after = 0, attempts = 0, updated_at = ?
-         WHERE uid = ?`,
-        now(), String(uid),
-      );
-      n += Number(res?.meta?.changes ?? res?.changes ?? 0);
-    }
-    return n;
-  }
-
   // كام حرف المفروض يكون مفهرس لكل كتاب (من سجل الاستخراج)
   async function textCharsByUid() {
     const rows = await all('SELECT uid, text_chars FROM items WHERE COALESCE(text_chars, 0) > 0');
@@ -1107,7 +1095,7 @@ export function createSqlStore(db, options = {}) {
     addItem, getItem, itemByUniqueId, requeueExtract, doneSince, applySliceDone, archiveLeftovers, markOcr, markOcrSweep, ocrPending, saveClassification, deleteByUid, retryByUid,
     claimNext, finishItem,
     searchCandidates, recent, listRecent, listByCategory, listReview,
-    takeJobs, ingestText, deferItem, setFileId, requeueTruncated, requeueArchiveFormatErrors, requeueCapped, requeueThinText, requeueByUid, corpusMarked, unmarkCorpus, textCharsByUid,
+    takeJobs, ingestText, deferItem, setFileId, requeueTruncated, requeueArchiveFormatErrors, requeueCapped, requeueThinText, corpusMarked, unmarkCorpus, textCharsByUid,
     searchChunks, searchEntities, countMatches, markCorpus, needCorpus, requeueCorpus, smallCorpusItems, unqueueSmallForCorpus,
     stats, extBreakdown, charStats, realQueue, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped, listUnsupportedSkipped, listPartSet, markPartsJoined, markJoinedPartsAll, countByFileId, scrubErrorTokens,
   };
