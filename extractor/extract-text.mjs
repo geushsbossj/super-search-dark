@@ -96,10 +96,15 @@ export function looksLikeText(buffer, decoded) {
  * نفس الاستخراج، بس من ملف على الديسك: للأرشيفات الكبيرة اللي بتتضم هناك.
  * الأرشيف بيتفتح من المسار على طول (مفيش بافر)، وغير الأرشيف بيتقري عادي.
  */
-export function extractTextFromPath({ path, ext, mime = '', passwords = [], selective = false }) {
+export function extractTextFromPath({ path, ext, mime = '', passwords = [], selective = false, textPath = null }) {
   const e = String(ext || '').toLowerCase();
   if (ARCHIVE_EXT.includes(e)) {
-    const arc = extractArchiveAtPath({ path, ext: e, passwords, selective });
+    const arc = extractArchiveAtPath({ path, ext: e, passwords, selective, textPath });
+    // وضع الملف: النص اتكتب على الديسك على طول (مفيش سلسلة واحدة كبيرة)
+    if (textPath) {
+      if (!arc.chars) throw new Error(arc.reason || 'الأرشيف فاضي');
+      return { text: '', textPath, chars: arc.chars, method: arc.method, files: arc.files, passwordUsed: arc.passwordUsed };
+    }
     if (!arc.text) throw new Error(arc.reason || 'الأرشيف فاضي');
     return { text: arc.text, method: arc.method, files: arc.files, passwordUsed: arc.passwordUsed };
   }

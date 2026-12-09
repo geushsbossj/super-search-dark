@@ -12,7 +12,7 @@
 // ═══════════════════════════════════════════════════════════════════════
 
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import { extractText } from './extract-text.mjs';
@@ -255,7 +255,7 @@ export function extractArchive({ buffer, ext, passwords = [], depth = 0 }) {
  * نفس الفتح، بس من ملف على الديسك (المجموعات الكبيرة بتتضم هناك).
  * الملف اللي جاي من برّه ما بيتشالش هنا — صاحبه هو اللي بينضفه.
  */
-export function extractArchiveAtPath({ path: zipPath, ext, passwords = [], depth = 0, selective = false }) {
+export function extractArchiveAtPath({ path: zipPath, ext, passwords = [], depth = 0, selective = false, textPath = null }) {
   const files = [];
   const work = mkdtempSync(join(tmpdir(), 'reven-arc-'));
   const outDir = join(work, 'out');
@@ -407,6 +407,13 @@ export function extractArchiveAtPath({ path: zipPath, ext, passwords = [], depth
         const { text, method } = extractText({ buffer: readFileSync(f.path), ext: fext });
         bytes += f.size;
         if (text && text.trim()) {
+          if (textPath) {
+            // كتابة على الديسك على طول: مفيش سلسلة واحدة كبيرة، فمفيش حد أقصى
+            appendFileSync(textPath, text.endsWith('\n') ? `${text}\n` : `${text}\n\n`);
+            chars += text.length;
+            files.push({ name: f.rel, status: 'done', chars: text.length, method });
+            continue;
+          }
           const room = MAX_CHARS - chars;
           const cut = text.length > room ? text.slice(0, Math.max(0, room)) : text;
           parts.push(cut);
@@ -421,9 +428,13 @@ export function extractArchiveAtPath({ path: zipPath, ext, passwords = [], depth
       }
     }
 
+    const method = pick && pick.count ? `archive(${ext} · ${pick.count}/${pick.of} ملف)` : `archive(${ext})`;
+    if (textPath) {
+      return { text: '', textPath, chars, method, files, passwordUsed: opened || null, attempts };
+    }
     return {
       text: parts.join('\n\n'),
-      method: pick && pick.count ? `archive(${ext} · ${pick.count}/${pick.of} ملف)` : `archive(${ext})`,
+      method,
       files,
       passwordUsed: opened || null,
       attempts,
