@@ -432,8 +432,12 @@ export function createCorpus({
     const size = statSync(filePath).size;
     if (!size) return { added: false, lines: 0, segments: 0 };
     const cores = Number(workers) || Math.max(1, Math.min(4, cpus().length));
+    // عدد القطع على قدر حجم النص: الكتاب الصغير قطعة واحدة. من غير كده كل كتاب
+    // كان بيعمل 4 قطع، والريلز ليها حد 1000 ملف — كنا هنقف في نص الطريق.
+    const MIN_PART = 48 * 1024 * 1024;
+    const want = Math.max(1, Math.min(cores, Math.ceil(size / MIN_PART)));
     const bounds = [0];
-    for (let k = 1; k < cores; k += 1) {
+    for (let k = 1; k < want; k += 1) {
       let pos = Math.floor((size * k) / cores);
       let found = -1;
       while (pos < size && found < 0) {
