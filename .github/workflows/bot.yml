@@ -35,6 +35,9 @@ on:
       poll:
         description: '1 = التشغيل ده هو اللي بيسحب رسايل تيليجرام'
         required: false
+      search_selftest:
+        description: 'كويري بحث بيتجرب مرة واحدة بعد تحميل الفهرس (سيبها فاضية في التشغيل العادي)'
+        required: false
       state_branch:
         description: 'فرع الحالة (فاضي = حسب الشريحة)'
         required: false
@@ -172,6 +175,7 @@ jobs:
           TOKEN_INDEX: ${{ inputs.token_index || '0' }}
           POLL: ${{ inputs.poll || '' }}
           STATE_BRANCH: ${{ inputs.state_branch || '' }}
+          SEARCH_SELFTEST: ${{ inputs.search_selftest || '' }}
           SETUP_CODE: ${{ secrets.SETUP_CODE }}
           ALLOWED_CHANNELS: ${{ vars.ALLOWED_CHANNELS }}
           OWNER_IDS: ${{ vars.OWNER_IDS }}

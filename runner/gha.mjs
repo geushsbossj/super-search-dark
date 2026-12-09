@@ -34,6 +34,7 @@ const LOG_PATH = '/tmp/reven-run.log';
 // 15 دقيقة = أسوأ حالة بنخسرها لو الـ job اتقتل.
 // كل دقيقة: أسوأ حاجة نخسرها عند إعادة التشغيل هي دقيقة (وتيليجرام بيعيدها أصلاً)
 const SAVE_EVERY_SECONDS = Number(process.env.SAVE_EVERY_SECONDS || 60);
+let searchSelfTested = false; // اختبار بحث حقيقي مرة واحدة بعد تحميل الكوربس
 // سقف الـ job 6 ساعات. بنسيب ربع ساعة عشان الحفظ والتنظيف.
 const LOOP_SECONDS = Number(process.env.LOOP_SECONDS || 20_700); // 5س 45د
 const HARD_CAP_SECONDS = 20_400; // 5س 40د — ما نتعداش الـ 6 ساعات أبداً
@@ -898,6 +899,22 @@ async function main() {
   setInterval(async () => {
     try {
       const st = await store.stats();
+      // ── اختبار بحث حقيقي على الفهرس اللي اتحمّل ──
+      // بيدور بنفس محرك البحث بتاع البوت، وبيسجّل عدد النتايج ومقتطف من أول
+      // نتيجة. من غير أي اسم ملف (أسماء كتبه مش بتتحط في اللوج).
+      if (!searchSelfTested && String(env.SEARCH_SELFTEST || '').trim()) {
+        searchSelfTested = true;
+        try {
+          const q = String(env.SEARCH_SELFTEST).trim();
+          const toks = q.split(/\s+/).filter(Boolean);
+          const hits = store.corpus && store.corpus.search ? store.corpus.search(toks, { limit: 5 }) : [];
+          const h = hits[0];
+          log(`بحث اختبار: "${q}" · ${hits.length} نتيجة${h ? ` · امتداد ${h.ext || '?'} · سطر ${String(h.text || '').length} حرف` : ''}`);
+          if (h) log(`مقتطف البحث: ${String(h.text || '').replace(/\s+/g, ' ').slice(0, 180)}`);
+        } catch (err) {
+          log(`بحث اختبار فشل: ${String(err?.message || err).slice(0, 120)}`);
+        }
+      }
       log(`نبضة: ${st.total} ملف · مستني ${st.pending} · شغال ${st.working} · نص في الطابور ${st.text.queued}`);
       // أرقام النطاق بس (مفيش أسماء ملفات: اللوج بيقراه أي حد)
       if (scope) {
