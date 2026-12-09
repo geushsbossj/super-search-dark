@@ -622,7 +622,9 @@ export function createRuntime(envIn) {
           // ميت ما ياخدش 20 دقيقة من كل ساعة على الفاضي. الاستنى بيكبر: 15، 30، 60، 120…
           const tries = Number(job.attempts || 0) + 1;
           triesByUid.set(job.uid, tries);
-          const keep = tries < 12;
+          // ملف بيفشل تلات مرات مش هينجح بالسادسة: بنسيبه محتاج مراجعة
+          // وبنسيب الطابور يمشي، بدل ما نفس الملف يقف قدامه كل شوية.
+          const keep = tries < 3;
           const waitMin = backoffMinutes(tries);
           if (keep) {
             await store.deferItem(job.uid, waitMin * 60);
@@ -643,7 +645,7 @@ export function createRuntime(envIn) {
               } catch { /* التأجيل مش أساسي */ }
             }
           }
-          log(`  ⏳ ${label} — تيليجرام: الملف مش متاح دلوقتي (محاولة ${tries}) — ${keep ? `هرجّعه الطابور بعد ${waitMin} دقيقة` : 'هسجّله فشل'}`);
+          log(`  ⏳ ${label} — تيليجرام: الملف مش متاح دلوقتي (محاولة ${tries}) — ${keep ? `هرجّعه الطابور بعد ${waitMin} دقيقة` : 'هسيبه محتاج مراجعة'}`);
           await store.ingestText(job.uid, { status: keep ? 'queued' : 'failed', error: reason, attempts: tries, extracted_at: now() });
           return;
         }
