@@ -562,6 +562,25 @@ export function createCorpus({
   // كل جزء بيبني قطعته لوحده، وكلهم بنفس الـ uid — فكتاب واحد بيبقى كذا قطعة
   // تحت نفس المعرّف، والبحث بيجمعهم. مفيش سلسلة واحدة كبيرة في الذاكرة، فمفيش
   // سقف 500 مليون حرف ولا نص بيتقص.
+  // ⚠️ بناء القطع بيشغّل عمليات node تقيلة (تقسيم نص 200 ميجا لقطع). على
+  // رانر بـ4 أنوية، لو أكتر من ملفين بيتبنوا في نفس الوقت البوت بيبقى مشغول
+  // بالكامل والردود بتستنى: اتقاس رد استنى 27 ثانية والملف بيتبني في نفس
+  // اللحظة. فبنحدد عدد البنائين المتزامنين، وبنشغّل العمليات بـ nice عشان
+  // الردود والسحب ياخدوا الأولوية على الفهرسة.
+  const BUILD_SLOTS = Math.max(1, Number(process.env.CORPUS_BUILD_SLOTS || 2));
+  let buildsRunning = 0;
+  const buildWaiters = [];
+  async function withBuildSlot(fn) {
+    if (buildsRunning >= BUILD_SLOTS) await new Promise((r) => buildWaiters.push(r));
+    buildsRunning += 1;
+    try { return await fn(); } finally {
+      buildsRunning -= 1;
+      const next = buildWaiters.shift();
+      if (next) next();
+    }
+  }
+  const NICE = ['/usr/bin/nice', '/bin/nice'].find((p2) => { try { return existsSync(p2); } catch { return false; } }) || '';
+
   async function addShardedFromPath(rawUid, filePath, rawMeta = {}, workers = 0) {
     uidCharsCache = null;
     const uid = cleanText(rawUid);
@@ -599,12 +618,13 @@ export function createCorpus({
       parts.push({ from, to, out: join(tmp, `seg-${k + 1}.db`) });
     }
     const t0 = Date.now();
-    const results = await Promise.all(parts.map((p2) => new Promise((res, rej) => {
-      const child = spawn(process.execPath, [
-        fileURLToPath(new URL('./index-chunk.mjs', import.meta.url)),
-        filePath, String(p2.from), String(p2.to), p2.out,
-        String(uid), String(meta.title || meta.clean_title || ''), String(meta.ext || ''),
-      ], { stdio: ['ignore', 'pipe', 'inherit'] });
+    const results = await withBuildSlot(() => Promise.all(parts.map((p2) => new Promise((res, rej) => {
+      const script = fileURLToPath(new URL('./index-chunk.mjs', import.meta.url));
+      const args = [script, filePath, String(p2.from), String(p2.to), p2.out,
+        String(uid), String(meta.title || meta.clean_title || ''), String(meta.ext || '')];
+      const child = NICE
+        ? spawn(NICE, ['-n', '10', process.execPath, ...args], { stdio: ['ignore', 'pipe', 'inherit'] })
+        : spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'inherit'] });
       let out = '';
       child.stdout.on('data', (d) => { out += d; });
       child.on('close', (code) => {
@@ -613,7 +633,7 @@ export function createCorpus({
         try { parsed = JSON.parse(out.trim() || '{}'); } catch { parsed = {}; }
         return res({ ...parsed, out: p2.out });
       });
-    })));
+    }))));
     // السجل كان بيطلع كله في الآخر: بناء ورفع ملف 3 جيجا بيقعد ربع ساعة من
     // غير أي سطر، فأي مراقب (أو الواتش دوج) يفتكره واقف ويقوم مبوّظ الشغل.
     // بنطبع سطر قبل ما نبدأ وسطر بعد كل جزء بيترفع.
