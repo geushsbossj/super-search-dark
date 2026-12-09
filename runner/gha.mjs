@@ -772,7 +772,7 @@ async function main() {
       // أرشيف كبير طلع منه نص شبه فاضي (نص الأرشيف المتداخل كان بيتعد وبيضيع):
       // بيرجع الطابور بالمسار اللي بيكتب كل النص على الديسك. دفعة صغيرة كل لفة.
       try {
-        const r = await store.requeueThinText?.(THIN_CUTOFF, Number(env.THIN_REQUEUE_LIMIT || 3));
+        const r = await store.requeueThinText?.(THIN_CUTOFF, Number(env.THIN_REQUEUE_LIMIT || 6));
         if (r?.n) log(`🔎 ${r.n} أرشيف كبير نصه شبه فاضي رجع الطابور (نص الأرشيف المتداخل): ${(r.uids || []).join(' ')}`);
       } catch { /* مش قاتل */ }
       // مرة واحدة: مجموعات كان نوعها في الاسم غلط بترجع الطابور بالنوع الحقيقي

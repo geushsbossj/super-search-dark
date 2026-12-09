@@ -1018,7 +1018,7 @@ export function createSqlStore(db, options = {}) {
     const cut = Number(before) > 1e11 ? Math.floor(Number(before) / 1000) : Number(before);
     const rows = await all(
       `SELECT uid FROM items
-        WHERE text_status = 'done' AND COALESCE(size, 0) > 10485760
+        WHERE text_status = 'done' AND COALESCE(size, 0) > 1048576
           AND COALESCE(text_chars, 0) < 20000
           AND COALESCE(updated_at, 0) < ?
         ORDER BY COALESCE(size, 0) DESC LIMIT ?`,
