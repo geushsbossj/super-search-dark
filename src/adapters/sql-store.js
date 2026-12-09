@@ -1024,7 +1024,9 @@ export function createSqlStore(db, options = {}) {
         WHERE text_status = 'done' AND COALESCE(size, 0) > 1048576
           AND COALESCE(text_chars, 0) < 20000
           AND COALESCE(updated_at, 0) < ?
-        ORDER BY COALESCE(size, 0) DESC LIMIT ?`,
+        -- الأصغر الأول: الأرشيف الكبير (4 جيجا) بياخد تنزيل طويل وبيفشل كتير،
+        -- وكان بيمسك الدفعة كلها فما فيش أرشيف بيخلص. الأصغر بيرجّع نصه بسرعة.
+        ORDER BY COALESCE(size, 0) ASC LIMIT ?`,
       cut, Number(limit),
     );
     let n = 0;

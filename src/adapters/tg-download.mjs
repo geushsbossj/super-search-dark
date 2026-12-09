@@ -231,7 +231,13 @@ export async function downloadFileToPath({ api, token, fileId, dest, fetchImpl =
     }
   }
   await pipeline(Readable.fromWeb(dl.body), createWriteStream(dest));
-  return statSync(dest).size;
+  // تنزيل اتقطع في النص من غير ما يرمي خطأ: الملف بيوصل ناقص، و7z بعدها
+  // بيقول "Is not archive" والملف كله بيتحسب فاشل بدل ما ينزّل تاني.
+  // بنقارن بالحجم اللي تيليجرام قاله، والقارئ بيجرّب من جديد.
+  const expected = Number(info.result?.file_size || 0);
+  const got = statSync(dest).size;
+  if (expected && got < expected) throw new Error(`تنزيل ناقص SHORT ${got}/${expected}`);
+  return got;
 }
 
 /**
@@ -241,7 +247,7 @@ export async function downloadFileToPath({ api, token, fileId, dest, fetchImpl =
 // "fetch failed" هو اللي undici بيرميه لما الاتصال بيتقطع في نص التنزيل.
 // الملف الكبير بياخد دقايق، والقطعة اللي بتفشل في الآخر بتخلي السيرفر
 // محتفظ بالملف، فالمحاولة اللي بعدها بتيجي من الكاش على طول.
-const TRANSIENT = /ENOENT|temporarily unavailable|wrong file_id|ETIMEDOUT|ECONNRESET|socket hang up|fetch failed|UND_ERR|other side closed|aborted/i;
+const TRANSIENT = /ENOENT|temporarily unavailable|wrong file_id|ETIMEDOUT|ECONNRESET|socket hang up|fetch failed|UND_ERR|other side closed|aborted|SHORT/i;
 
 export async function withRetry(fn, { attempts = 10, delayMs = 3000, fixedDelay = false } = {}) {
   let lastErr = null;
