@@ -530,7 +530,8 @@ export function createRuntime(envIn) {
               : await corp.addSharded(job.uid, text, meta);
             if (saved.added) await store.markCorpus(job.uid);
           } catch (err) {
-            log(`  ⚠️ الكوربس: ${errorTag(err)}`);
+            // السبب الحقيقي لازم يبان: اللوج هنا أيديهات ومسارات بس، مفيش أسماء
+            log(`  ⚠️ الكوربس: ${errorTag(err)} — ${String(err?.message || err).slice(0, 160)}`);
           }
         }
         if (applied.status === 'done') {

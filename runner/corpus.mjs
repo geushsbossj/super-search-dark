@@ -261,7 +261,7 @@ export function createCorpus({
   }
 
   // ── قفل قطعة ورفعها ──
-  async function sealSegment(seg) {
+  async function sealSegment(seg, { mustUpload = false } = {}) {
     try {
       seg.db.exec("INSERT INTO lines_fts(lines_fts) VALUES('optimize')");
       seg.db.exec('ANALYZE');
@@ -292,6 +292,11 @@ export function createCorpus({
           break;
         }
       }
+    }
+    // الكتاب ما يتعلّمش "محفوظ" لو القطعة ما وصلتش الريلز: العلامة من غير
+    // القطعة معناها نص ضايع في البحث للأبد.
+    if (mustUpload && upload && !asset) {
+      throw new Error(`القطعة ${seg.n} ما اترفعتش`);
     }
     const meta = { n: seg.n, asset, items: seg.items, bytes, raw_bytes: raw.length };
     known.set(seg.n, meta);
@@ -479,7 +484,7 @@ export function createCorpus({
       const db = openSegment(r.out);
       const seg = { n, db, path: r.out, items: 1, bytes: 0 };
       segments.push(seg);
-      made.push(await sealSegment(seg));
+      made.push(await sealSegment(seg, { mustUpload: true }));
       total += Number(r.lines) || 0;
     }
     try { rmSync(tmp, { recursive: true, force: true }); } catch { /* مش قاتل */ }
