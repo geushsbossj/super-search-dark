@@ -361,6 +361,13 @@ export function extractArchiveAtPath({ path: zipPath, ext, passwords = [], depth
     }
     if (partial) files.push({ name: '⚠️', status: 'partial', reason: String(partial).slice(0, 200) });
     const parts = [];
+    let chars = 0;
+    // ⚠️ حد أقصى للنص: جافاسكريبت ما بتستحملش سلسلة واحدة أكبر من ~512 مليون
+    // حرف. أرشيف 10 جيجا بيطلع نص أكبر من كده، و join بيرمي
+    // "Invalid string length" بعد ما التنزيل والفتح يخلصوا كله على الفاضي.
+    // بنوقف عند الحد وبنقولها صريحة في اللوج بدل ما الكتاب كله يضيع.
+    const MAX_CHARS = Number(process.env.ARCHIVE_MAX_CHARS || 250000000);
+    let capped = false;
     let bytes = 0;
     for (const f of entries) {
       if (bytes > cap().total) {
@@ -368,6 +375,13 @@ export function extractArchiveAtPath({ path: zipPath, ext, passwords = [], depth
         continue;
       }
       const fext = extname(f.rel).replace('.', '').toLowerCase();
+      if (chars >= MAX_CHARS) {
+        if (!capped) {
+          capped = true;
+          files.push({ name: '✂️', status: 'capped', reason: 'وصلنا لحد النص المسموح — الباقي من المداخل ما اتقراش' });
+        }
+        continue;
+      }
       try {
         if (isArchive(fext)) {
           if (depth + 1 > MAX_DEPTH) {
@@ -380,7 +394,7 @@ export function extractArchiveAtPath({ path: zipPath, ext, passwords = [], depth
             passwords,
             depth: depth + 1,
           });
-          if (inner.text) parts.push(inner.text);
+          if (inner.text) { parts.push(inner.text); chars += inner.text.length; }
           files.push({
             name: f.rel,
             status: inner.text ? 'done' : 'failed',
@@ -393,7 +407,11 @@ export function extractArchiveAtPath({ path: zipPath, ext, passwords = [], depth
         const { text, method } = extractText({ buffer: readFileSync(f.path), ext: fext });
         bytes += f.size;
         if (text && text.trim()) {
-          parts.push(text);
+          const room = MAX_CHARS - chars;
+          const cut = text.length > room ? text.slice(0, Math.max(0, room)) : text;
+          parts.push(cut);
+          chars += cut.length;
+          if (cut.length < text.length) capped = true;
           files.push({ name: f.rel, status: 'done', chars: text.length, method });
         } else {
           files.push({ name: f.rel, status: 'failed', reason: 'مفيش نص مفهوم' });
