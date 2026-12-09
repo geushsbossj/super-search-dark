@@ -25,7 +25,9 @@ on:
 concurrency:
   # من غير شريحة الاسم يفضل reven-bot بالظبط، عشان التشغيلات القديمة والجديدة
   # ما يشتغلوش في نفس الوقت كنسختين بيردّوا على نفس الرسايل.
-  group: reven-bot${{ github.event.inputs.slice != '' && format('-{0}', github.event.inputs.slice) || '' }}
+  # التشغيل العادي (والكرون) في reven-bot، كل شريحة في مجموعة لوحدها،
+  # والسبليتر في مجموعة لوحده عشان ما يستناش الشغلانة الأساسية تخلص.
+  group: reven-bot${{ github.event.inputs.slice != '' && format('-{0}', github.event.inputs.slice) || (github.event.inputs.workers != '' && github.event.inputs.workers != '1' && '-split' || '') }}
   cancel-in-progress: false
 
 permissions:
