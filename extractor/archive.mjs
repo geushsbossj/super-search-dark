@@ -370,7 +370,10 @@ export function extractArchiveAtPath({ path: zipPath, ext, passwords = [], depth
     // حرف. أرشيف 10 جيجا بيطلع نص أكبر من كده، و join بيرمي
     // "Invalid string length" بعد ما التنزيل والفتح يخلصوا كله على الفاضي.
     // بنوقف عند الحد وبنقولها صريحة في اللوج بدل ما الكتاب كله يضيع.
-    const MAX_CHARS = Number(process.env.ARCHIVE_MAX_CHARS || 250000000);
+    // ⚠️ السقف ده كان بيتطبّق حتى على مسار الكتابة على الديسك، فكل كتاب كبير
+    // كان بيتقص عند 250 مليون حرف (الأرقام كانت بتقف عند 248-250 مليون).
+    // مع الكتابة على الديسك مفيش سلسلة واحدة في الرام، فمفيش سقف خالص.
+    const MAX_CHARS = textPath ? Infinity : Number(process.env.ARCHIVE_MAX_CHARS || 250000000);
     let capped = false;
     let bytes = 0;
     for (const f of entries) {

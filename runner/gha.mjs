@@ -742,6 +742,14 @@ async function main() {
           if (n) log(`✂️ ${n} أرشيف كان مقصوص عند السقف رجع الطابور (قراية كاملة على الديسك)`);
         } catch { /* مش قاتل */ }
       }
+      // مرة واحدة: الكتب اللي اتقصت عند 250 مليون حرف بتتقرا تاني كاملة
+      try {
+        if (!(await store.getSetting('uncap_full_done'))) {
+          const n = await store.requeueCapped?.();
+          await store.setSetting('uncap_full_done', '1');
+          if (n) log(`✂️ ${n} كتاب كان مقصوص عند سقف الـ250 مليون — رجع يتقرا كامل`);
+        }
+      } catch { /* مش قاتل */ }
       // مرة واحدة: مجموعات كان نوعها في الاسم غلط بترجع الطابور بالنوع الحقيقي
       try {
         if (!(await store.getSetting('sniff_requeue_done'))) {

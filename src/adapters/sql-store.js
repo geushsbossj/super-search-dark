@@ -996,6 +996,18 @@ export function createSqlStore(db, options = {}) {
     return Number(res?.meta?.changes ?? res?.changes ?? 0);
   }
 
+  // كل كتاب وقف عند سقف الـ250 مليون حرف: عدده في المدى ده بالظبط.
+  // بيتقرا تاني كامل بعد ما السقف اتشال.
+  async function requeueCapped() {
+    const res = await run(
+      `UPDATE items SET text_status = 'queued', extract_error = NULL, retry_after = 0,
+         attempts = 0, extract_tries = 0, corpus_at = 0, updated_at = ?
+       WHERE COALESCE(text_chars, 0) BETWEEN 240000000 AND 251000000`,
+      now(),
+    );
+    return Number(res?.meta?.changes ?? res?.changes ?? 0);
+  }
+
   // اللي البوت فاكره إنه محفوظ في الكوربس
   async function corpusMarked() {
     const rows = await all('SELECT uid FROM items WHERE COALESCE(corpus_at, 0) > 0');
@@ -1041,7 +1053,7 @@ export function createSqlStore(db, options = {}) {
     addItem, getItem, itemByUniqueId, requeueExtract, doneSince, applySliceDone, archiveLeftovers, markOcr, markOcrSweep, ocrPending, saveClassification, deleteByUid, retryByUid,
     claimNext, finishItem,
     searchCandidates, recent, listRecent, listByCategory, listReview,
-    takeJobs, ingestText, deferItem, setFileId, requeueTruncated, requeueArchiveFormatErrors, corpusMarked, unmarkCorpus,
+    takeJobs, ingestText, deferItem, setFileId, requeueTruncated, requeueArchiveFormatErrors, requeueCapped, corpusMarked, unmarkCorpus,
     searchChunks, searchEntities, countMatches, markCorpus, needCorpus, requeueCorpus, smallCorpusItems, unqueueSmallForCorpus,
     stats, extBreakdown, charStats, realQueue, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped, listUnsupportedSkipped, listPartSet, markPartsJoined, markJoinedPartsAll, countByFileId, scrubErrorTokens,
   };
