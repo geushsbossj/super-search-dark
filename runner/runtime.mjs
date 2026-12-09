@@ -268,7 +268,20 @@ export function createRuntime(envIn) {
         if (!(n > 1) || !(k >= 1) || k > n) return null;
         return { k, n };
       })();
-      const wide = await store.takeJobs(limit * (SLICE ? SLICE.n : 1), scope);
+      // تقسيم ثابت: تلت السعة للملفات اللي ما اتقرتش (والجديد فيها الأول)،
+      // والباقي للملفات اللي لسه بتكمّل. مفيش قسم بيقدر يجوّع التاني.
+      const cap = limit * (SLICE ? SLICE.n : 1);
+      const wideFresh = await store.takeJobs(Math.min(2, cap), scope, 'fresh');
+      const unreadShare = Math.max(1, Math.round(cap / 3));
+      const wideUnread = await store.takeJobs(unreadShare, scope, 'unread');
+      const wideRest = await store.takeJobs(cap, scope, 'partial');
+      // من غير تكرار: نفس الملف ممكن يطلع في قسمين، ولو اتسحب مرتين بيتعمل مرتين
+      const seen = new Set();
+      const wide = [...wideFresh, ...wideUnread, ...wideRest].filter((j) => {
+        if (seen.has(j.uid)) return false;
+        seen.add(j.uid);
+        return true;
+      }).slice(0, cap);
       if (!SLICE) jobs = wide;
       else {
         const of = (uid) => {
@@ -549,14 +562,17 @@ export function createRuntime(envIn) {
         const detail = files ? { result: JSON.stringify(files).slice(0, 900) } : {};
         // فيه مداخل اتسابت (سقف الشريحة)؟ يعني ده نص جزئي: بيتفهرس دلوقتي
         // ويبقى قابل للبحث، ويرجع للطابور في مرور أعمق. مش "خلص".
-        const partialRead = Boolean(firstPass && files && files.some((f) => f.status === 'skipped' || f.status === 'capped'));
+        // جزئي = فيه مداخل اتسابت، في أي مرور مش في الأول بس. الملف ما
+        // يستقرش على "جزئي": بيفضل في الطابور لحد ما كل مداخله تتقرا.
+        const partialRead = Boolean(files && files.some((f) => f.status === 'skipped' || f.status === 'capped'));
         const ingest = { ...applied, ...detail, extracted_at: now() };
         if (partialRead && applied.status === 'done') ingest.status = 'coverage';
         await store.ingestText(job.uid, ingest);
         if (partialRead) {
           // ما نرجّعوش للطابور على طول: المرور الأعمق بعد ما التغطية تخلص
-          try { await store.deferItem(job.uid, Number(process.env.COVERAGE_DEFER_SECONDS || 45 * 60)); } catch { /* مش قاتل */ }
-          log(`  ◐ ${label} — أول شريحة اتقرت واتفهرست (${applied.text_chars} حرف)، المرور الأعمق بعدين`);
+          const waitS = firstPass ? Number(process.env.COVERAGE_DEFER_SECONDS || 45 * 60) : Number(process.env.DEEP_DEFER_SECONDS || 12 * 60);
+          try { await store.deferItem(job.uid, waitS); } catch { /* مش قاتل */ }
+          log(`  ◐ ${label} — ${applied.text_chars} حرف اتفهرسوا، لسه فيه مداخل (${firstPass ? 'أول شريحة' : 'مرور أعمق'}) — راجع بعد ${Math.round(waitS / 60)} دقيقة`);
         }
         // النص الكامل بيتحفظ في الكوربس — مش المقتطف بس. لو ده فشل، الملف
         // بيتعلمش إنه محفوظ، فبيرجع للطابور ويتملى بعدين لوحده.

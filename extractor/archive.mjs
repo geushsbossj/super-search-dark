@@ -71,7 +71,10 @@ const cap = () => {
     };
   }
   return FULL_MODE
-    ? { entry: 64 * 1024 * 1024, select: 2 * 1024 ** 3, files: 100000, total: 2 * 1024 ** 3, timeout: 20 * 60 * 1000 }
+    // المرور العميق لازم يخلّص الملف كله: أرشيف 6 جيجا ما كانش بيقدر يخلص في
+    // 20 دقيقة/2 جيجا، فكان بيرجع جزئي كل مرة. السقف اتوسّع لـ 45 دقيقة و4
+    // جيجا مداخل، والتزامن الكبير مسقوف عند BIG_PARALLEL عشان الديسك.
+    ? { entry: 64 * 1024 * 1024, select: 4 * 1024 ** 3, files: 100000, total: 4 * 1024 ** 3, timeout: 45 * 60 * 1000 }
     : { entry: MAX_ENTRY_BYTES, select: MAX_SELECT_BYTES, files: MAX_FILES, total: MAX_TOTAL_BYTES, timeout: TIMEOUT_MS };
 };
 

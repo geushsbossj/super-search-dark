@@ -309,14 +309,23 @@ export function createSqlStore(db, options = {}) {
   }
 
   // ── طابور الاستخراج ──
-  async function takeJobs(limit = 20, chatId = null) {
+  async function takeJobs(limit = 20, chatId = null, bucket = null) {
     // نطاق الفهرس: ملفات القناة المتثبتة بس. ملفات أي قناة تانية ما بتدخلش
     // طابور الاستخراج أصلاً، فما بتتحمّلش وما بتتحفظش في الكوربس.
     const scope = chatId ? ' AND chat_id = ?' : '';
+    // قسمين ثابتين عشان مفيش تجويع: قسم للملفات اللي ما اتقرتش ولا مرة،
+    // وقسم للملفات اللي محتاجة تكمّل لآخر مدخل. بدون التقسيم ده، ملفات
+    // جديدة بتوصل على طول = المرور العميق ما بيبدأش أبدًا.
+    const part = bucket === 'unread' ? ' AND COALESCE(text_chars, 0) < 20000'
+      : bucket === 'partial' ? ' AND COALESCE(text_chars, 0) >= 20000'
+        // الجديد اللي لسه ما اتقراش: بيتسحب في قسم لوحده عشان يتقرا أول ما يوصل
+        // ومستنيش ورا الأرشيفات القديمة.
+        : bucket === 'fresh' ? ` AND COALESCE(text_chars, 0) < 20000 AND COALESCE(added_at, 0) >= ${Math.floor(Date.now() / 1000) - 86400}`
+          : '';
     return all(
       `SELECT uid, chat_id, message_id, file_id, title, clean_title, mime_type, size, ext, kind, tags, attempts,
               COALESCE(text_chars, 0) AS text_chars, COALESCE(corpus_at, 0) AS corpus_at
-         FROM items WHERE text_status IN ('queued', 'coverage')
+         FROM items WHERE text_status IN ('queued', 'coverage')${part}
            AND COALESCE(retry_after, 0) <= ?${scope}
            -- ملف طلع منه نص خلاص ما يتنزّلش وما يتقريش تاني. المرور التاني
            -- (تغطية كل مدخلات الأرشيف) بيعلّمه 'coverage' وهو اللي بيعدي.
@@ -326,6 +335,8 @@ export function createSqlStore(db, options = {}) {
         -- التغطية قبل العمق: الملف اللي ما اتقراش ولا مرة الأول (أول شريحة)،
         -- بعده اللي نصه اتقرا ولسه مش في الكوربس، وأخيرًا المرور الأعمق.
         -- الترتيب جوه كل مجموعة بالـ id عشان أجزاء المجموعة تتسحب بالترتيب.
+        -- الترتيب بالـ id: أجزاء المجموعة لازم تتسحب بترتيبها (اللزق بيعتمد
+        -- على كده). أولوية الجديد بتتظبط في القسم اللي فوق، مش بالترتيب ده.
         ORDER BY (CASE WHEN COALESCE(text_chars, 0) < 20000 THEN 0 ELSE 1 END),
                  (CASE WHEN COALESCE(text_chars, 0) > 0 AND COALESCE(corpus_at, 0) = 0 THEN 0 ELSE 1 END),
                  id ASC
