@@ -247,7 +247,15 @@ export function createCorpus({
         ], { stdio: ['ignore', 'pipe', 'inherit'] });
         let out = '';
         child.stdout.on('data', (d) => { out += d; });
-        child.on('exit', (code) => (code === 0 ? res(JSON.parse(out.trim() || '{}')) : rej(new Error(`عامل ${p.out} وقف بـ ${code}`))));
+        // 'close' مش 'exit': الـ exit بيطلع قبل ما الـ stdout يخلص قراية،
+        // فكان بيرجع فاضي ومسار القطعة يبقى undefined.
+        // ومسار الخروج معروف عندنا أصلاً (p.out) فمش محتاجينه من الابن.
+        child.on('close', (code) => {
+          if (code !== 0) return rej(new Error(`عامل ${p.out} وقف بـ ${code}`));
+          let parsed = {};
+          try { parsed = JSON.parse(out.trim() || '{}'); } catch { parsed = {}; }
+          return res({ ...parsed, out: p.out });
+        });
       })),
     );
     let total = 0;
@@ -483,7 +491,12 @@ export function createCorpus({
       ], { stdio: ['ignore', 'pipe', 'inherit'] });
       let out = '';
       child.stdout.on('data', (d) => { out += d; });
-      child.on('exit', (code) => (code === 0 ? res(JSON.parse(out.trim() || '{}')) : rej(new Error(`عامل ${p2.out} وقف بـ ${code}`))));
+      child.on('close', (code) => {
+        if (code !== 0) return rej(new Error(`عامل ${p2.out} وقف بـ ${code}`));
+        let parsed = {};
+        try { parsed = JSON.parse(out.trim() || '{}'); } catch { parsed = {}; }
+        return res({ ...parsed, out: p2.out });
+      });
     })));
     let total = 0;
     const made = [];
