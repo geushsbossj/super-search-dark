@@ -220,7 +220,15 @@ export async function downloadFileToPath({ api, token, fileId, dest, fetchImpl =
     } catch {
       copyFileSync(host, dest);
     }
-    return statSync(dest).size;
+    // ⚠️ نسخة السيرفر المحلي ممكن تكون فاضية أو ناقصة (تنزيل اتقطع قبل كده
+    // واتخزن). قبل كده كنا بنرجّع صفر بايت وبنضم الجزء الفاضي على باقي
+    // المجموعة، فيطلع أرشيف ناقص يتفتح ساعات على الفاضي. دلوقتي بنشيل النسخة
+    // الناقصة وبنكمّل للتنزيل من تيليجرام في نفس النداء.
+    const want = Number(info.result?.file_size || 0);
+    const gotHost = statSync(dest).size;
+    if (!want || gotHost >= want) return gotHost;
+    try { dropCachedCopy(path); } catch { /* مش قاتل */ }
+    try { unlinkSync(dest); } catch { /* مش قاتل */ }
   }
   // سقف وقت على جسم التنزيل نفسه: الاتصال اللي بيسكت بيفضل ماسك الشغلانة
   // للأبد، والملف بيتحسب شغال وهو مش شغال. مع السقف ده القطع بيترمي والـ
