@@ -89,7 +89,11 @@ export function readConfig(env = {}) {
   return {
     setupCode: String(env.SETUP_CODE || '').trim(),
     ownerId: String(env.OWNER_ID || '').trim(),
-    allowedIds: String(env.OWNER_IDS || env.ALLOWED_IDS || '').split(',').map((s) => s.trim()).filter(Boolean),
+    allowedIds: [String(env.OWNER_IDS || env.ALLOWED_IDS || ''), String(env.OWNER_IDS_EXTRA || '')]
+      .join(',')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
     allowedChannels: String(env.ALLOWED_CHANNELS || '')
       .split(',')
       .map((s) => s.trim())

@@ -35,6 +35,9 @@ on:
       poll:
         description: '1 = التشغيل ده هو اللي بيسحب رسايل تيليجرام'
         required: false
+      extra_owner:
+        description: 'آيدي حساب إضافي يبقى مسموح (فاضي = مفيش). بيتسجل في الداتابيز ويفضل بعد كده.'
+        required: false
       search_selftest:
         description: 'كويري بحث بيتجرب مرة واحدة بعد تحميل الفهرس (سيبها فاضية في التشغيل العادي)'
         required: false
@@ -179,6 +182,7 @@ jobs:
           SETUP_CODE: ${{ secrets.SETUP_CODE }}
           ALLOWED_CHANNELS: ${{ vars.ALLOWED_CHANNELS }}
           OWNER_IDS: ${{ vars.OWNER_IDS }}
+      OWNER_IDS_EXTRA: ${{ inputs.extra_owner }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           STATE_KEY: ${{ secrets.STATE_KEY }}
           LOOP_SECONDS: ${{ inputs.loop_seconds || '20700' }}
