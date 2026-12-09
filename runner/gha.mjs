@@ -514,7 +514,7 @@ async function main() {
   corpusRef.value = corpus;
   // ⚠️ شريحة الشغل ما بتنزّلش الكوربس خالص: هي بتضيف قطع جديدة وبتستخرج نص،
   // مش بترد على بحث. تنزيل جيجا لكل شغلانة كان بيأكل كل مكسب التوازي.
-  const corpusLoading = (SLICE ? Promise.resolve({ loaded: 0, failed: 0, skipped: true }) : corpus.load()).then((corpusLoaded) => {
+  const corpusLoading = (SLICE ? Promise.resolve({ loaded: 0, failed: 0, skipped: true }) : corpus.load()).then(async (corpusLoaded) => {
     if (corpusLoaded && corpusLoaded.skipped) {
       log('كوربس: الشريحة ما نزّلتش القطع — بتضيف وتستخرج بس');
       return corpusLoaded;
@@ -526,6 +526,19 @@ async function main() {
       const t = corpus.totals ? corpus.totals() : null;
       if (t) log(`كوربس حقيقي: ${t.books} كتاب · ${t.lines} سطر · ${t.chars} حرف`);
     } catch { /* مش قاتل */ }
+    // اللي البوت فاكره محفوظ ونصه مش في القطع فعلاً: بنشيل علامته، ودورة
+    // الطابور بعد كده بترجّعه يتقرا ويتفهرس من جديد بدل ما يفضل ضايع.
+    try {
+      const present = corpus.knownUids ? corpus.knownUids() : null;
+      if (present) {
+        const marked = await store.corpusMarked();
+        const missing = marked.filter((u) => !present.has(String(u)));
+        if (missing.length) {
+          const n = await store.unmarkCorpus(missing);
+          log(`🔎 ${n} ملف كان متعلّم إنه محفوظ ونصه مش في القطع — رجع يتفهرس تاني`);
+        }
+      }
+    } catch (err) { log(`⚠️ مقارنة الكوربس فشلت: ${String(err?.message || err).slice(0, 100)}`); }
     return corpusLoaded;
   }).catch((err) => {
     log(`كوربس: التحميل فشل — ${String(err?.message || err).slice(0, 120)}`);

@@ -519,7 +519,10 @@ export function createRuntime(envIn) {
         // النص الكامل بيتحفظ في الكوربس — مش المقتطف بس. لو ده فشل، الملف
         // بيتعلمش إنه محفوظ، فبيرجع للطابور ويتملى بعدين لوحده.
         const corp = corpusRef.value;
-        if (corp && applied.status === 'done' && (text || textOnDisk)) {
+        // الكتاب اللي نصه في الفهرس أصلاً مش بنضيفه تاني: كل إعادة قراية كانت
+        // بتعمل نسخة جديدة، والبحث كان بيرجّع نفس الكتاب مرتين.
+        const alreadyIndexed = Boolean(corp && corp.has && corp.has(job.uid));
+        if (corp && applied.status === 'done' && (text || textOnDisk) && !alreadyIndexed) {
           try {
             const meta = { title: job.clean_title || job.title, ext: job.ext, lines: applied.lines };
             const saved = textOnDisk && corp.addShardedFromPath

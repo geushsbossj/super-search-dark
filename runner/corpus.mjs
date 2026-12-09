@@ -367,6 +367,18 @@ export function createCorpus({
     return { books: books.size, lines, chars };
   }
 
+  // كل الكتب اللي نصها موجود فعلاً في القطع المحمّلة. ده اللي بيتقارن بيه
+  // اللي البوت فاكره إنه محفوظ.
+  function knownUids() {
+    const out = new Set();
+    for (const seg of segments) {
+      try {
+        for (const u of seg.db.prepare('SELECT DISTINCT uid FROM lines').all()) out.add(String(u.uid));
+      } catch { /* قطعة مش مقروءة */ }
+    }
+    return out;
+  }
+
   // الملف ده نصه موجود في الكوربس فعلاً؟ (بيمنع إعادة تنزيل ملف اتحفظ
   // بس العلامة بتاعته ما اتكتبتش في الداتابيز)
   function has(uid) {
@@ -461,5 +473,5 @@ export function createCorpus({
     return { added: true, lines: total, segments: made.length };
   }
 
-  return { load, add, addSharded, addShardedFromPath, close, flush, search, stats, totals, files, has, _segments: segments, _dir: dir };
+  return { load, add, addSharded, addShardedFromPath, close, flush, search, stats, totals, knownUids, files, has, _segments: segments, _dir: dir };
 }

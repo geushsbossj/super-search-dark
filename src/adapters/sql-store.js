@@ -996,6 +996,23 @@ export function createSqlStore(db, options = {}) {
     return Number(res?.meta?.changes ?? res?.changes ?? 0);
   }
 
+  // اللي البوت فاكره إنه محفوظ في الكوربس
+  async function corpusMarked() {
+    const rows = await all('SELECT uid FROM items WHERE COALESCE(corpus_at, 0) > 0');
+    return rows.map((r) => String(r.uid));
+  }
+
+  // ناس اتعلّموا إنهم محفوظين ونصهم مش موجود في القطع: بنشيل العلامة عشان
+  // يرجعوا الطابور بدل ما يفضلوا ضايعين من البحث للأبد.
+  async function unmarkCorpus(uids = []) {
+    let n = 0;
+    for (const uid of uids) {
+      const res = await run('UPDATE items SET corpus_at = 0, updated_at = ? WHERE uid = ? AND COALESCE(corpus_at, 0) > 0', now(), String(uid));
+      n += Number(res?.meta?.changes ?? res?.changes ?? 0);
+    }
+    return n;
+  }
+
   async function setFileId(uid, fileId) {
     if (!uid || !fileId) return false;
     await run('UPDATE items SET file_id = ?, updated_at = ? WHERE uid = ?', String(fileId), now(), String(uid));
@@ -1024,7 +1041,7 @@ export function createSqlStore(db, options = {}) {
     addItem, getItem, itemByUniqueId, requeueExtract, doneSince, applySliceDone, archiveLeftovers, markOcr, markOcrSweep, ocrPending, saveClassification, deleteByUid, retryByUid,
     claimNext, finishItem,
     searchCandidates, recent, listRecent, listByCategory, listReview,
-    takeJobs, ingestText, deferItem, setFileId, requeueTruncated, requeueArchiveFormatErrors,
+    takeJobs, ingestText, deferItem, setFileId, requeueTruncated, requeueArchiveFormatErrors, corpusMarked, unmarkCorpus,
     searchChunks, searchEntities, countMatches, markCorpus, needCorpus, requeueCorpus, smallCorpusItems, unqueueSmallForCorpus,
     stats, extBreakdown, charStats, realQueue, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped, listUnsupportedSkipped, listPartSet, markPartsJoined, markJoinedPartsAll, countByFileId, scrubErrorTokens,
   };
