@@ -58,7 +58,10 @@ export function shortChat(chatId) {
 const WORKER_MIN_BYTES = Number(process.env.EXTRACT_WORKER_MIN_BYTES || 1048576);
 // سقف ضم المجموعات على الديسك (افتراضي 24 جيجا، ويتظبط من DISK_JOIN_MAX_BYTES)
 // فوق الحجم ده بننزّل الملف على الديسك ونفكّه من المسار بدل ما نحطه في الذاكرة
-const DISK_SINGLE_MIN = Number(process.env.DISK_SINGLE_MIN_BYTES || 268435456); // 256 ميجا
+// كان 256 ميجا، فأي أرشيف 100-250 ميجا كان بيتفك في الرام: سلسلة نص واحدة
+// وسقف 250 مليون حرف. من 64 ميجا وطالع بيتنزّل على الديسك والنص بيتكتب هناك،
+// فمفيش سلسلة واحدة ومفيش سقف.
+const DISK_SINGLE_MIN = Number(process.env.DISK_SINGLE_MIN_BYTES || 67108864); // 64 ميجا
 const DISK_JOIN_OPTS = Number(process.env.DISK_JOIN_MAX_BYTES || 0) > 0
   ? { max: Number(process.env.DISK_JOIN_MAX_BYTES) }
   : {};
