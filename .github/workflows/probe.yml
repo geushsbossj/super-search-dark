@@ -1,73 +1,45 @@
 name: probe
-# بيقيس تحميل ملفات بأحجام مختلفة عبر سيرفر تيليجرام المحلي:
-# getFile بيرجّع إيه، والتحميل بينجح ولا لأ، والسرعة، والمساحة.
 on:
   workflow_dispatch:
     inputs:
-      file_ids:
-        description: 'file_id لكل سطر'
+      fid:
+        description: 'file_id'
         required: true
-
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 15
     env:
       TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
       TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
-      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-      FILE_IDS: ${{ inputs.file_ids }}
     steps:
-      - name: مساحة قبل
-        run: df -h / /tmp; free -g
       - name: سيرفر تيليجرام المحلي
         run: |
-          set -e
+          set +e
+          df -h / | tail -1
           docker run -d --name tba -p 8081:8081 \
             -v "$RUNNER_TEMP/tba:/data" \
+            -v "$RUNNER_TEMP/tba:/var/lib/telegram-bot-api" \
             -e TELEGRAM_API_ID -e TELEGRAM_API_HASH -e TELEGRAM_LOCAL=1 \
             aiogram/telegram-bot-api:latest --http-port=8081 --dir=/data
           for i in $(seq 1 60); do
-            if curl -sf "http://127.0.0.1:8081/bot${TELEGRAM_BOT_TOKEN}/getMe" >/dev/null; then break; fi
+            code=$(curl -s -o /dev/null -m 5 -w '%{http_code}' "http://127.0.0.1:8081/" 2>/dev/null)
+            if [ -n "$code" ] && [ "$code" != "000" ]; then echo "server up after ${i}"; break; fi
             sleep 2
           done
-          curl -s "http://127.0.0.1:8081/bot${TELEGRAM_BOT_TOKEN}/getMe" | head -c 120; echo
-          docker inspect --format '{{json .Config.Env}} {{json .Config.Cmd}}' tba | head -c 600; echo
-          docker logs tba 2>&1 | head -12
-      - name: قياس كل ملف
+          docker ps -a
+      - name: getFile على ملف 4 جيجا
+        env:
+          T: ${{ secrets.TELEGRAM_BOT_TOKEN }}
         run: |
-          printf '%s\n' "$FILE_IDS" | while IFS= read -r FID; do
-            [ -z "$FID" ] && continue
-            echo "=========== $FID"
-            R=$(curl -s "http://127.0.0.1:8081/bot${TELEGRAM_BOT_TOKEN}/getFile?file_id=${FID}")
-            echo "getFile: $(printf '%s' "$R" | head -c 200)"
-            P=$(printf '%s' "$R" | python3 -c "import json,sys;print(json.load(sys.stdin).get('result',{}).get('file_path',''))" 2>/dev/null || true)
-            SZ=$(printf '%s' "$R" | python3 -c "import json,sys;print(json.load(sys.stdin).get('result',{}).get('file_size',''))" 2>/dev/null || true)
-            echo "file_path=$P file_size=$SZ"
-            if [ -n "$P" ]; then
-              case "$P" in
-                /*)
-                  # الوضع المحلي بيرجّع مسار مطلق على الديسك
-                  echo "local_path=$P"
-                  ls -l "$P" 2>&1 | tail -1
-                  START=$(date +%s)
-                  cat "$P" > /dev/null && echo "read_through=ok"
-                  END=$(date +%s)
-                  echo "elapsed=$((END-START))s"
-                  ;;
-                *)
-                  START=$(date +%s)
-                  curl -s -o /dev/null -w "download: http=%{http_code} bytes=%{size_download} speed=%{speed_download} time=%{time_total}\n" \
-                    "http://127.0.0.1:8081/file/bot${TELEGRAM_BOT_TOKEN}/${P}"
-                  END=$(date +%s)
-                  echo "elapsed=$((END-START))s"
-                  ;;
-              esac
-              df -h /tmp | tail -1
-            fi
-          done
-      - name: مساحة بعد
-        run: df -h / /tmp
-      - name: لوج السيرفر
+          set +e
+          echo "--- getFile ---"
+          curl -s -m 60 "http://127.0.0.1:8081/bot$T/getFile?file_id=${{ inputs.fid }}" -o /tmp/g.json
+          cat /tmp/g.json | head -c 400; echo
+          echo "--- retry after 30s ---"
+          sleep 30
+          curl -s -m 60 "http://127.0.0.1:8081/bot$T/getFile?file_id=${{ inputs.fid }}" -o /tmp/g2.json
+          cat /tmp/g2.json | head -c 400; echo
+      - name: سجل السيرفر
         if: always()
-        run: docker logs tba 2>&1 | tail -20
+        run: docker logs tba 2>&1 | tail -40
