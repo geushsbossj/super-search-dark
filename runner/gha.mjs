@@ -58,7 +58,7 @@ function sliceOf(uid, n) {
   return (h % n) + 1;
 }
 const SEED_BRANCH = process.env.STATE_SEED_BRANCH || 'state';
-const branch = process.env.STATE_BRANCH || (SLICE ? `state-slice-${SLICE.k}` : 'state');
+const branch = process.env.STATE_BRANCH || (SLICE ? `state-slice-${WORK_KIND || 'w'}-${SLICE.k}` : 'state');
 const STATE_ENC = 'reven.db.enc';
 const LOG_ENC = 'log.txt.enc';
 
@@ -95,7 +95,7 @@ async function mergeSliceBranches() {
       headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' },
     });
     const list = await res.json();
-    names = (Array.isArray(list) ? list : []).map((b) => b.name).filter((n) => /^state-slice-\d+$/.test(n));
+    names = (Array.isArray(list) ? list : []).map((b) => b.name).filter((n) => /^state-slice-/.test(n));
   } catch { return 0; }
   for (const name of names) {
     rmSync(dir, { recursive: true, force: true });
@@ -595,7 +595,7 @@ async function main() {
         headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' },
       });
       const list = await res.json();
-      on = (Array.isArray(list) ? list : []).some((b) => /^state-slice-\d+$/.test(b.name));
+      on = (Array.isArray(list) ? list : []).some((b) => /^state-slice-/.test(b.name));
     } catch { on = slicesCache.on; }
     slicesCache = { at: Date.now(), on };
     return on;
