@@ -401,7 +401,18 @@ export function extractArchiveAtPath({ path: zipPath, ext, passwords = [], depth
             passwords,
             depth: depth + 1,
           });
-          if (inner.text) { parts.push(inner.text); chars += inner.text.length; }
+          if (inner.text) {
+            // مع الكتابة على الديسك: نص الأرشيف الداخلي لازم يروح الملف كمان،
+            // وإلا بيتعدّ في الحروف وبيضيع (أرشيف جوه أرشيف = نص ضايع)
+            if (textPath) {
+              const it = inner.text;
+              const flatIn = it.includes('\n') ? it : it.replace(/([\s\S]{2000})/g, '$1\n');
+              appendFileSync(textPath, flatIn.endsWith('\n') ? `${flatIn}\n` : `${flatIn}\n\n`);
+            } else {
+              parts.push(inner.text);
+            }
+            chars += inner.text.length;
+          }
           files.push({
             name: f.rel,
             status: inner.text ? 'done' : 'failed',
