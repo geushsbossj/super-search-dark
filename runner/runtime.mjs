@@ -172,7 +172,9 @@ export function createRuntime(envIn) {
   // كل ملف بيتحفظ لوحده أول ما يخلص، فإعادة التشغيل بتكمّل من مكانها.
   async function extractionPass(limit = 5, concurrency = Number(env.EXTRACT_CONCURRENCY || 1)) {
     // مرحلة الأرشيف الكامل بتتعلّم في الإعدادات، والاستخراج بيمشي على وضعها
-    try { setFullArchiveMode(String((await store.getSetting('full_archive')) || '') === '1'); } catch { /* مش قاتل */ }
+    // التغطية الكاملة دايمًا: كل مدخل في الأرشيف بيتقري، مش عينة. الإعداد
+    // القديم (full_archive) بقى مش مؤثر — ده كان بيسيب 200 مدخل بس.
+    try { setFullArchiveMode(true); } catch { /* مش قاتل */ }
     try { setOcrMode(String((await store.getSetting('ocr_mode')) || '') === '1'); } catch { /* مش قاتل */ }
     // تيليجرام بيرد 429 مع "retry after N" لما نطلب كتير. بنحترمه ونستنى بدل ما نحرق الملفات.
     const floodUntil = Number(await store.getSetting('flood_until')) || 0;

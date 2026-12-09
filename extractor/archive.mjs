@@ -28,10 +28,23 @@ const TEXTY_ENTRY_EXT = [
   'txt', 'md', 'csv', 'tsv', 'json', 'xml', 'log', 'ini', 'conf', 'sql', 'srt', 'vtt',
   'eml', 'html', 'htm', 'rtf', 'yml', 'yaml', 'pdf', 'docx', 'xlsx', 'pptx', 'odt', 'epub',
 ];
+// ── إيه اللي مش نص ──
+// قبل كده كنا بنقرا امتدادات من قايمة بيضا صغيرة (txt, pdf, docx …)، فأي
+// امتداد مش فيها (djvu, mobi, azw3, fb2, doc, chm …) كان بيتخطى في صمت.
+// ده سبب "1/2826 ملف": مدخل واحد بس كان امتداده في القايمة.
+// دلوقتي العكس: بنستثني الصور والفيديو والصوت والبرامج، وأي حاجة تانية بنقراها.
+const BINARY_ENTRY_EXT = [
+  'jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp', 'tif', 'tiff', 'heic', 'ico', 'psd', 'svg',
+  'mp4', 'mkv', 'avi', 'mov', 'wmv', 'flv', 'webm', 'm4v', 'mpg', 'mpeg', '3gp', 'ts', 'm2ts',
+  'mp3', 'wav', 'flac', 'aac', 'ogg', 'm4a', 'wma', 'opus', 'amr', 'aiff',
+  'exe', 'dll', 'so', 'dylib', 'iso', 'apk', 'jar', 'msi', 'deb', 'rpm', 'dmg',
+  'ttf', 'otf', 'woff', 'woff2', 'db', 'sqlite', 'sqlite3',
+];
+
 // ── وضع التغطية الكاملة ──
 // طارق عايز كل حاجة تتقرا. المرحلة التانية بتشغّل الوضع ده بعد ما الطابور
 // العادي يفضى، فمعدّل الفهرسة العادي ما بيتأثرش.
-let FULL_MODE = false;
+let FULL_MODE = true; // التغطية الكاملة هي الافتراضي: كل مدخل بيتقري
 export function setFullArchiveMode(on) { FULL_MODE = Boolean(on); }
 export function isFullArchiveMode() { return FULL_MODE; }
 const cap = () => (FULL_MODE
@@ -146,7 +159,7 @@ export function pickEntries(items = []) {
   for (const it of items) {
     if (it.folder) continue;
     const ext = extname(it.name).replace('.', '').toLowerCase();
-    if (!TEXTY_ENTRY_EXT.includes(ext)) continue;
+    if (BINARY_ENTRY_EXT.includes(ext)) continue;
     if (it.size > cap().entry) continue;
     if (total + it.size > cap().select) continue;
     if (picked.length >= cap().files) break;
@@ -158,20 +171,37 @@ export function pickEntries(items = []) {
 
 /** بيفكّ ملفات محددة بس من الأرشيف */
 function tryExtractSome(file, outDir, password, names) {
-  try {
+  // أرشيف فيه 12 ألف مدخل: أسماء كتير على سطر الأوامر بتعدّي حد طوله،
+  // وكمان 7z واحد على 12 ألف اسم بيقعد ساعات. فبنفكّ على دفعات.
+  const CHUNK = 600;
+  const batchTimeout = Math.min(cap().timeout, 45 * 60 * 1000);
+  let okAny = false;
+  let firstErr = null;
+  let out = '';
+  for (let i = 0; i < names.length; i += CHUNK) {
+    const batch = names.slice(i, i + CHUNK);
     const args = ['x', '-y', `-o${outDir}`];
     args.push(password ? `-p${password}` : '-p');
     args.push(file);
     // صيغة -i! صريحة: أسماء الملفات كوسائط عادية بتتفسّر غلط في 7-Zip
     // الجديد (بيقراها listfile ويفشل بـ errno=2 على logstester.txt).
-    for (const n of names) args.push(`-i!${n}`);
-    const out = execFileSync(sevenZipBin() || '7z', args, {
-      timeout: TIMEOUT_MS * 4,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      maxBuffer: 8 * 1024 * 1024,
-    });
-    return { ok: true, out: String(out).slice(-2000) };
-  } catch (err) {
+    for (const n of batch) args.push(`-i!${n}`);
+    try {
+      const o = execFileSync(sevenZipBin() || '7z', args, {
+        timeout: batchTimeout,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        maxBuffer: 8 * 1024 * 1024,
+      });
+      out += String(o).slice(-2000);
+      okAny = true;
+    } catch (err) {
+      if (!firstErr) firstErr = err;
+    }
+  }
+  if (okAny) return { ok: true, out: out.slice(-2000) };
+  if (!firstErr) return { ok: false, reason: 'مفيش مدخلات تتفتح' };
+  const err = firstErr;
+  {
     const msg = `${String(err?.stdout || '')}\n${String(err?.stderr || '')}`.trim() || String(err?.message || err);
     const wrongPassword = /Wrong password|Can not open encrypted|Data Error in encrypted/i.test(msg);
     const timeout = err?.signal === 'SIGTERM' || /ETIMEDOUT/i.test(String(err?.code || ''));
