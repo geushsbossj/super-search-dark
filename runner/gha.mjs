@@ -912,8 +912,9 @@ async function main() {
           const toks = q.split(/\s+/).filter(Boolean);
           const hits = store.corpus && store.corpus.search ? store.corpus.search(toks, { limit: 5 }) : [];
           const h = hits[0];
-          log(`بحث اختبار: "${q}" · ${hits.length} نتيجة${h ? ` · امتداد ${h.ext || '?'} · سطر ${String(h.text || '').length} حرف` : ''}`);
-          if (h) log(`مقتطف البحث: ${String(h.text || '').replace(/\s+/g, ' ').slice(0, 180)}`);
+          const line = String((h && (h.line ?? h.text)) || '');
+          log(`بحث اختبار: "${q}" · ${hits.length} نتيجة${h ? ` · امتداد ${h.ext || '?'} · سطر ${line.length} حرف` : ''}`);
+          if (line) log(`مقتطف البحث: ${line.replace(/\s+/g, ' ').slice(0, 180)}`);
         } catch (err) {
           log(`بحث اختبار فشل: ${String(err?.message || err).slice(0, 120)}`);
         }
