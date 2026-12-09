@@ -745,6 +745,9 @@ async function main() {
       await saveAll();
       await progressTick();
       await corpusTick();
+      // دمج شرائح الشغل كل نبضة، مش بس عند البداية: الشغلانة الأساسية هي
+      // الكاتب الوحيد، فنتيجة الشغلانات المتوازية بتوصل في دقيقتين
+      if (!SLICE) { try { await mergeSliceBranches(); } catch { /* مش قاتل */ } }
     } catch (err) {
       log(`نبضة فشلت: ${String(err?.message || err).slice(0, 120)}`);
     }
