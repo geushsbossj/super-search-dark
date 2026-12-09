@@ -324,6 +324,25 @@ export function createSqlStore(db, options = {}) {
     );
   }
 
+  // أرشيف رجع بنص شبه فاضي = محتواه ممسوح: بيتعلّم للـ OCR
+  async function markOcr(uid) {
+    const res = await run(
+      `UPDATE items SET result = COALESCE(result, '') || ' · OCR', updated_at = ?
+        WHERE uid = ? AND COALESCE(result, '') NOT LIKE '%· OCR%'`,
+      now(), String(uid),
+    );
+    return Number(res?.meta?.changes ?? res?.changes ?? 0) > 0;
+  }
+
+  async function ocrPending(limit = 20, chatId = null) {
+    const scope = chatId ? ' AND chat_id = ?' : '';
+    const rows = await all(
+      `SELECT uid FROM items WHERE text_status = 'done' AND result LIKE '%· OCR%'${scope} LIMIT ?`,
+      ...(chatId ? [Number(chatId), Number(limit)] : [Number(limit)]),
+    );
+    return rows.map((r) => r.uid);
+  }
+
   // أرشيفات اتقرا منها جزء بس (200 من 12747): المرحلة التانية بترجّعها
   async function archiveLeftovers(limit = 50, chatId = null) {
     const scope = chatId ? ' AND chat_id = ?' : '';
@@ -889,7 +908,7 @@ export function createSqlStore(db, options = {}) {
 
   return {
     getSetting, setSetting, delSetting, claimOwner, getOwners, addOwner,
-    addItem, getItem, itemByUniqueId, requeueExtract, doneSince, applySliceDone, archiveLeftovers, saveClassification, deleteByUid, retryByUid,
+    addItem, getItem, itemByUniqueId, requeueExtract, doneSince, applySliceDone, archiveLeftovers, markOcr, ocrPending, saveClassification, deleteByUid, retryByUid,
     claimNext, finishItem,
     searchCandidates, recent, listRecent, listByCategory, listReview,
     takeJobs, ingestText, deferItem,

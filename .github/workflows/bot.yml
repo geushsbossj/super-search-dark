@@ -78,6 +78,8 @@ jobs:
           timeout 180 sudo apt-get update -qq || echo "apt update اتأخر — بنكمل"
           timeout 240 sudo apt-get install -y -qq poppler-utils ffmpeg || echo "poppler/ffmpeg مش متاحين — بنكمل"
           # أرشيفات zip/rar/7z محتاجة 7z. p7zip-rar مش دايماً متاح، فبنحاول وبنكمل.
+          # OCR للممسوح: عربي + إنجليزي
+          timeout 300 sudo apt-get install -y -qq tesseract-ocr tesseract-ocr-ara || echo "tesseract مش متاح — الـ OCR هيقف"
           timeout 180 sudo apt-get install -y -qq p7zip-full || true
           timeout 180 sudo apt-get install -y -qq p7zip-rar || true
           command -v 7z || command -v 7zz || echo "7z مش متاح" 

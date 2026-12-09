@@ -668,6 +668,18 @@ async function main() {
               await store.setSetting('full_archive', '0');
               log('📦 مرحلة الأرشيف الكامل: خلصت — رجعنا للوضع العادي');
             }
+            // ── مرحلة الـ OCR: الأرشيفات الممسوحة اللي رجعت بنص شبه فاضي ──
+            if (!left.length) {
+              const ocr = await store.ocrPending(10, scope);
+              if (ocr.length) {
+                await store.setSetting('ocr_mode', '1');
+                const n = await store.requeueCorpus(ocr);
+                if (n) log(`🔎 OCR: ${n} أرشيف ممسوح رجع الطابور`);
+              } else if (String((await store.getSetting('ocr_mode')) || '') === '1') {
+                await store.setSetting('ocr_mode', '0');
+                log('🔎 OCR: خلص — رجعنا للوضع العادي');
+              }
+            }
           }
         } catch { /* المرحلة مش قاتلة */ }
       }

@@ -24,6 +24,7 @@ import { partOf, setStatus, setReason } from '../src/core/partsets.js';
 import { joinParts, canJoin, planDiskJoin } from '../src/core/join.js';
 import { applyExtractedText } from '../src/core/extract.js';
 import { setFullArchiveMode } from '../extractor/archive.mjs';
+import { setOcrMode } from '../extractor/ocr.mjs';
 
 // اللوج بيمشي على stdout بتاع GitHub Actions والريبو عام، فأي حد بيقرا
 // الـ Actions بيشوفه. بنطبع نوع المشكلة بس مش نصها: رسالة 7-Zip مثلًا فيها
@@ -172,6 +173,7 @@ export function createRuntime(envIn) {
   async function extractionPass(limit = 5, concurrency = Number(env.EXTRACT_CONCURRENCY || 1)) {
     // مرحلة الأرشيف الكامل بتتعلّم في الإعدادات، والاستخراج بيمشي على وضعها
     try { setFullArchiveMode(String((await store.getSetting('full_archive')) || '') === '1'); } catch { /* مش قاتل */ }
+    try { setOcrMode(String((await store.getSetting('ocr_mode')) || '') === '1'); } catch { /* مش قاتل */ }
     // تيليجرام بيرد 429 مع "retry after N" لما نطلب كتير. بنحترمه ونستنى بدل ما نحرق الملفات.
     const floodUntil = Number(await store.getSetting('flood_until')) || 0;
     if (floodUntil > Math.floor(Date.now() / 1000)) {
@@ -406,6 +408,13 @@ export function createRuntime(envIn) {
         }
         if (applied.status === 'done') {
           log(`  ✅ ${label} — ${applied.text_chars} حرف (${method})`);
+          // أرشيف بآلاف المداخل ورجع بـ 23 حرف = محتواه صور ممسوحة.
+          // بنعلّمه، ومرحلة الـ OCR بتاخده بعدين من غير ما نغيّر التغطية.
+          try {
+            if (/^archive\(/.test(String(method || '')) && Number(applied.text_chars) < 2000) {
+              if (await store.markOcr(job.uid)) log(`  🔎 ${label} — أرشيف من غير نص: اتعلّم للـ OCR`);
+            }
+          } catch { /* مش قاتل */ }
           done += 1;
           okDone = true;
           // مجموعة أجزاء: النص اتفتح من المجموعة كلها، فباقي الأجزاء ما تتنزّلش

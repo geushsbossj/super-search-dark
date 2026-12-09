@@ -17,6 +17,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { isOcrMode, pdfToTextOcr, OCR_LANGS } from './ocr.mjs';
 
 const TEXT_EXT = ['txt', 'md', 'csv', 'json', 'rtf', 'html', 'htm', 'log', 'xml', 'tsv'];
 const SUB_EXT = ['srt', 'vtt', 'ass', 'ssa'];
@@ -34,7 +35,18 @@ export function extractText({ buffer, ext, mime = '', passwords = [] }) {
     return { text: cleanSubtitles(decodeText(buffer)), method: 'subtitles' };
   }
   if (e === 'pdf' || m === 'application/pdf') {
-    return { text: pdfToText(buffer), method: 'pdftotext' };
+    const plain = { text: pdfToText(buffer), method: 'pdftotext' };
+    // ملف ممسوح: pdftotext بيرجع نص فاضي أو سطور قليلة جداً. في مرحلة الـ OCR
+    // بنرسم الصفحات ونقراها بدل ما الكتاب يتحسب "خلص" وفيه 23 حرف.
+    if (isOcrMode() && String(plain.text || '').trim().length < 200) {
+      try {
+        const ocr = pdfToTextOcr(buffer);
+        if (String(ocr || '').trim().length > String(plain.text || '').length) {
+          return { text: ocr, method: `ocr(${OCR_LANGS})` };
+        }
+      } catch { /* نرجع لنص pdftotext */ }
+    }
+    return plain;
   }
   if (ARCHIVE_EXT.includes(e)) {
     // أرشيف حقيقي (مش مستند أوفيس): بنفتحه وندخل جواه
