@@ -673,7 +673,7 @@ async function main() {
       if (exTotal) log(`استخراج: خلّص ${exTotal} ملف`);
       // ── المرحلة التانية: تغطية كل مدخلات الأرشيف ──
       // بتشتغل بس لما الطابور العادي يفضى، فالسرعة العادية ما بتتأثرش.
-      if (false && !indexReq && WORK_KIND !== 'ocr') {
+      if (!indexReq && WORK_KIND !== 'ocr') {
         try {
           const left = await store.takeJobs(1, scope);
           if (!left.length) {
@@ -686,8 +686,8 @@ async function main() {
               await store.setSetting('full_archive', '0');
               log('📦 مرحلة الأرشيف الكامل: خلصت — رجعنا للوضع العادي');
             }
-            // ── مرحلة الـ OCR: الأرشيفات الممسوحة اللي رجعت بنص شبه فاضي ──
-            if (!left.length) {
+            // ── مرحلة الـ OCR: متوقفة بأمر صاحب البوت (نص بس، من غير OCR) ──
+            if (false && !left.length) {
               const ocr = await store.ocrPending(10, scope);
               if (ocr.length) {
                 await store.setSetting('ocr_mode', '1');

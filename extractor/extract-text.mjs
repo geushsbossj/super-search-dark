@@ -48,11 +48,6 @@ export function extractText({ buffer, ext, mime = '', passwords = [] }) {
     }
     return plain;
   }
-  // ⚠️ الأرشيفات ما بتتفتحش: محتواها مش بتاعنا. بنفهرس الملفات اللي
-  // المستخدم رفعها كملفات بس، على المستوى الأول. (تعليمات صاحب البوت)
-  if (ARCHIVE_EXT.includes(e)) {
-    return { text: '', method: 'archive(مش مفتوح)', reason: 'محتوى الأرشيف مش بيتفتح' };
-  }
   if (ARCHIVE_EXT.includes(e)) {
     // أرشيف حقيقي (مش مستند أوفيس): بنفتحه وندخل جواه
     const arc = extractArchive({ buffer, ext: e, passwords });

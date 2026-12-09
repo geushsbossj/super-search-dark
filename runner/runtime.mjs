@@ -225,7 +225,8 @@ export function createRuntime(envIn) {
       }
     }
     if (kindSet) {
-      jobs = jobs.filter((j) => (KIND === 'ocr' ? kindSet.has(j.uid) : !kindSet.has(j.uid)));
+      // الـ OCR مقفول: علامات قديمة ما تمنعش الشغلانة العادية من الأرشيف.
+      jobs = jobs.filter((j) => (KIND === 'ocr' ? kindSet.has(j.uid) : true));
     }
     if (!jobs.length) return 0;
     const workers = Math.max(1, Math.min(concurrency, jobs.length));
@@ -425,8 +426,10 @@ export function createRuntime(envIn) {
           } catch { /* مش قاتل */ }
           // أرشيف بآلاف المداخل ورجع بـ 23 حرف = محتواه صور ممسوحة.
           // بنعلّمه، ومرحلة الـ OCR بتاخده بعدين من غير ما نغيّر التغطية.
+          // علامة الـ OCR متوقفة: الـ OCR مقفول بأمر صاحب البوت، والعلامة كمان
+          // كانت بتخلي الشغلانة العادية تتخطى الأرشيفات المعلّمة.
           try {
-            if (/^archive\(/.test(String(method || '')) && Number(applied.text_chars) < 2000) {
+            if (false && /^archive\(/.test(String(method || '')) && Number(applied.text_chars) < 2000) {
               if (await store.markOcr(job.uid)) log(`  🔎 ${label} — أرشيف من غير نص: اتعلّم للـ OCR`);
             }
           } catch { /* مش قاتل */ }
