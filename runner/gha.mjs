@@ -638,7 +638,7 @@ async function main() {
   const extractLimit = Number(env.EXTRACT_LIMIT || 50);
   // 6 ملفات في نفس الوقت على الأقل: الكتب صغيرة (PDF/EPUB/ DOCX) وكل ملف
   // بياخد ثواني، والتزامن المنخفض كان بيخلي الطابور يمشي بملفين في المرة.
-  const extractConcurrency = Math.max(6, Number(env.EXTRACT_CONCURRENCY || 8));
+  const extractConcurrency = Math.max(1, Number(env.EXTRACT_CONCURRENCY || 2));
   const cycleEvery = Number(env.WORK_CYCLE_SECONDS || 30) * 1000;
   let cycling = false;
   let slicesLogged = false;
