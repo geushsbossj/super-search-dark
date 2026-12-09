@@ -156,9 +156,9 @@ export function createCorpus({
     const body = String(text || '');
     if (!body.trim()) return { added: false, lines: 0 };
     if (!current) await startBuild();
-    const seg = current;
-    const ins = seg.db.prepare('INSERT INTO lines(uid, lineno, text) VALUES (?, ?, ?)');
-    const insFile = seg.db.prepare('INSERT OR REPLACE INTO files(uid, title, ext, lines, added_at) VALUES (?, ?, ?, ?, ?)');
+    let seg = current;
+    let ins = null;
+    let insFile = null;
     // بنمشي على النص سطر سطر من غير ما نعمل مصفوفة بكل السطور: ملف واحد
     // ممكن يطلع 5 مليون سطر، والمصفوفة دي لوحدها بتاكل الرام كلها
     const total = body.length;
@@ -168,7 +168,28 @@ export function createCorpus({
     let i = 0;
     let pending = 0;
     let release = await lockWrite();
+    const rebind = async () => {
+      // القطعة اتقفلت (حفظ الحالة بيقفلها): بنكمل على قطعة جديدة
+      if (seg && current === seg && ins) return;
+      if (seg && current !== seg) {
+        // بنسجّل صف الملف في القطعة القديمة قبل ما نسيبها، عشان تتقفل كاملة
+        try {
+          const cnt = Number(seg.db.prepare('SELECT COUNT(*) AS n FROM lines WHERE uid = ?').get(String(uid))?.n) || 0;
+          if (cnt) {
+            seg.db.prepare('INSERT OR REPLACE INTO files(uid, title, ext, lines, added_at) VALUES (?, ?, ?, ?, ?)')
+              .run(String(uid), String(meta.title || meta.clean_title || ''), String(meta.ext || ''), cnt, Math.floor(Date.now() / 1000));
+          }
+        } catch { /* القطعة اتقفلت خلاص — السطور بتتحفظ بفضل فحص السطور في close */ }
+      }
+      if (!current || current !== seg) {
+        await startBuild();
+        seg = current;
+      }
+      ins = seg.db.prepare('INSERT INTO lines(uid, lineno, text) VALUES (?, ?, ?)');
+      insFile = seg.db.prepare('INSERT OR REPLACE INTO files(uid, title, ext, lines, added_at) VALUES (?, ?, ?, ?, ?)');
+    };
     try {
+      await rebind();
       seg.db.exec('BEGIN');
       while (i <= total) {
         let j = body.indexOf('\n', i);
@@ -189,6 +210,9 @@ export function createCorpus({
           // بنسلّم النَفَس: البوت بيرد على البحث والملفات التانية بتتضاف
           await new Promise((r) => setImmediate(r));
           release = await lockWrite();
+          // القطعة ممكن تكون اتقفلت واحنا بين الدفعات (حفظ الحالة بيقفلها):
+          // بنكمّل على قطعة جديدة بدل ما الإضافة كلها تضيع بـ database is not open
+          await rebind();
           seg.db.exec('BEGIN');
         }
       }
@@ -328,7 +352,11 @@ export function createCorpus({
     // قطعة فاضية ما تترفعش: كانت بتعمل ملف 0 ميجا على الريلز كل دورة
     let items = 0;
     try { items = Number(seg.db.prepare('SELECT COUNT(*) AS n FROM files').get()?.n) || 0; } catch { items = 0; }
-    if (!items) {
+    // قطعة فيها سطور بس مفيهاش صف files (الإضافة كانت لسه بتبدأ وقت القفل)
+    // ما تتشالش: السطور دي نص حقيقي
+    let lineRows = 0;
+    try { lineRows = Number(seg.db.prepare('SELECT COUNT(*) AS n FROM lines').get()?.n) || 0; } catch { lineRows = 0; }
+    if (!items && !lineRows) {
       try { seg.db.close(); } catch { /* مقفولة */ }
       try { rmSync(seg.path, { force: true }); } catch { /* مش مشكلة */ }
       const i = segments.indexOf(seg);
