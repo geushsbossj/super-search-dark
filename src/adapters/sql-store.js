@@ -363,11 +363,16 @@ export function createSqlStore(db, options = {}) {
   }
 
   // أرشيفات اتقرا منها جزء بس (200 من 12747): المرحلة التانية بترجّعها
-  async function archiveLeftovers(limit = 50, chatId = null) {
+  // الأرشيفات اللي اتقري منها أقل من كل مدخلاتها (X/Y ملف، X<Y).
+  // before: نعمل حساب الملفات اللي آخر معالجة ليها قبل الوقت ده بس — عشان
+  // الأرشيف اللي اتعاد استخراجه بالكود الجديد ما يفضلش يرجع الطابور للأبد.
+  async function archiveLeftovers(limit = 50, chatId = null, before = 0) {
     const scope = chatId ? ' AND chat_id = ?' : '';
+    const beforeSql = before ? ' AND COALESCE(updated_at, 0) < ?' : '';
     const rows = await all(
-      `SELECT uid, result FROM items WHERE text_status = 'done' AND result LIKE 'archive(%'${scope} LIMIT 500`,
+      `SELECT uid, result FROM items WHERE text_status = 'done' AND result LIKE 'archive(%'${scope}${beforeSql} LIMIT 500`,
       ...(chatId ? [Number(chatId)] : []),
+      ...(before ? [Number(before)] : []),
     );
     const out = [];
     for (const r of rows) {

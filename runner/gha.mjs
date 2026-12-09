@@ -675,6 +675,11 @@ async function main() {
     return on;
   }
 
+  // وقت ترقية قارئ الأرشيف: كل أرشيف آخر معالجة ليه قبل الوقت ده بيتقرا تاني
+  // بالكود الجديد اللي بيقرا كل مدخل. بيتحدد مرة واحدة في أول لفة وبعد كده
+  // ثابت — عشان الأرشيف اللي اتعاد استخراجه ما يفضلش يرجع الطابور للأبد.
+  let archCutover = 0;
+
   async function workCycle() {
     if (cycling) return;
     cycling = true;
@@ -684,6 +689,12 @@ async function main() {
       if (!String((await store.getSetting('scope_chat')) || '').trim()) {
         cycling = false;
         return;
+      }
+      if (!archCutover) {
+        try {
+          archCutover = Number((await store.getSetting('arch_v2_cutover')) || 0) || cycleStart;
+          await store.setSetting('arch_v2_cutover', String(archCutover));
+        } catch { archCutover = cycleStart; }
       }
       // الزرار بيرفع طلب؛ بنستجيب له في أقرب لفة، والباقي مرة كل 5 دقايق
       let indexReq = null;
@@ -748,17 +759,19 @@ async function main() {
       // بتشتغل بس لما الطابور العادي يفضى، فالسرعة العادية ما بتتأثرش.
       if (!indexReq && WORK_KIND !== 'ocr') {
         try {
-          const left = await store.takeJobs(1, scope);
-          if (!left.length) {
-            const arch = await store.archiveLeftovers(20, scope);
+          const left = [];
+          // الأرشيف اللي اتقري منه جزء بس (زي 1/2826 و200/12747) بيرجع الطابور
+          // على طول، مش مستني الطابور يفضى — ده نص المكتبة نفسه.
+          // مرتين في اللفة عشان ما نزحمش الشبكة، والقص عند وقت الترقية عشان
+          // اللي اتعاد ما يرجعش تاني.
+          if (archCutover) {
+            const arch = await store.archiveLeftovers(2, scope, archCutover);
             if (arch.length) {
-              await store.setSetting('full_archive', '1');
               const n = await store.requeueCorpus(arch, { coverage: true });
-              if (n) log(`📦 مرحلة الأرشيف الكامل: ${n} أرشيف رجع الطابور`);
-            } else if (String((await store.getSetting('full_archive')) || '') === '1') {
-              await store.setSetting('full_archive', '0');
-              log('📦 مرحلة الأرشيف الكامل: خلصت — رجعنا للوضع العادي');
+              if (n) log(`📦 أرشيف ناقص: ${n} رجع الطابور (قراءة كاملة بالكود الجديد)`);
             }
+          }
+          if (false) {
             // ── مرحلة الـ OCR: متوقفة بأمر صاحب البوت (نص بس، من غير OCR) ──
             if (false && !left.length) {
               const ocr = await store.ocrPending(10, scope);
