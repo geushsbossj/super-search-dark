@@ -628,7 +628,7 @@ async function main() {
       } catch { /* الاسترجاع مش قاتل */ }
       // شغلانة OCR: بترجّع الأرشيفات المعلّمة للطابور كل دورة، عشان تلاقي شغل
       // بدل ما تستنى الطابور العادي يفضى.
-      if (WORK_KIND === 'ocr') {
+      if (false && WORK_KIND === 'ocr') {
         try {
           if (!ocrSwept) {
             ocrSwept = true;
@@ -673,7 +673,7 @@ async function main() {
       if (exTotal) log(`استخراج: خلّص ${exTotal} ملف`);
       // ── المرحلة التانية: تغطية كل مدخلات الأرشيف ──
       // بتشتغل بس لما الطابور العادي يفضى، فالسرعة العادية ما بتتأثرش.
-      if (!indexReq && WORK_KIND !== 'ocr') {
+      if (false && !indexReq && WORK_KIND !== 'ocr') {
         try {
           const left = await store.takeJobs(1, scope);
           if (!left.length) {
