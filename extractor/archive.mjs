@@ -47,8 +47,11 @@ const BINARY_ENTRY_EXT = [
 let FULL_MODE = true; // التغطية الكاملة هي الافتراضي: كل مدخل بيتقري
 export function setFullArchiveMode(on) { FULL_MODE = Boolean(on); }
 export function isFullArchiveMode() { return FULL_MODE; }
+// سقف زمني وذاكرة لكل ملف: أرشيف واحد ما ياخدش التشغيل كله. لما السقف
+// يوصل، بنحفظ اللي اتقرا وبنمشي — والملف اللي بيكرر الفشل بيتساب بعد 3
+// محاولات، فالطابور ما بيقفش على أرشيف واحد.
 const cap = () => (FULL_MODE
-  ? { entry: 64 * 1024 * 1024, select: 8 * 1024 ** 3, files: 100000, total: 8 * 1024 ** 3, timeout: 3 * 60 * 60 * 1000 }
+  ? { entry: 64 * 1024 * 1024, select: 2 * 1024 ** 3, files: 100000, total: 2 * 1024 ** 3, timeout: 20 * 60 * 1000 }
   : { entry: MAX_ENTRY_BYTES, select: MAX_SELECT_BYTES, files: MAX_FILES, total: MAX_TOTAL_BYTES, timeout: TIMEOUT_MS });
 
 const MAX_ENTRY_BYTES = 8 * 1024 * 1024; // أقصى حجم لملف واحد نقراه
