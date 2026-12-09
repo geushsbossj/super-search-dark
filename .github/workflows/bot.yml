@@ -96,8 +96,7 @@ jobs:
       # من غير المفتاحين دول البوت بيكمل عادي على السيرفر الرسمي (حد 20 ميجا)،
       # فلو السيرفر ما قامش مفيش حاجة بتقع.
       - name: سيرفر تيليجرام المحلي
-        if: steps.split.outputs.split != '1'
-        if: env.TELEGRAM_API_ID != ''
+        if: env.TELEGRAM_API_ID != '' && steps.split.outputs.split != '1'
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
         run: |
