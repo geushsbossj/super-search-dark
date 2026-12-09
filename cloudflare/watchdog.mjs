@@ -100,7 +100,17 @@ export async function check(env = {}, {
   if (busy) {
     out.action = 'busy';
     out.run_id = busy.id;
-    return out;
+    // ⚠️ السبب الحقيقي إن الحارس ما اشتغلش ولا مرة: البوت لما بيعلّق، التشغيل
+    // بيفضل "شغال" للأبد. فالحارس كان بيشوف تشغيل شغال وبيخرج، والبوت واقف
+    // ساعات. النبضة بتيجي من مؤقت مستقل جوه البوت، فنبضة قديمة معناها إن
+    // اللوب نفسه ميت — يعني التشغيل ده لازم يتقفل ويتفتح واحد جديد.
+    if (dryRun) {
+      out.action = 'would_cancel_and_dispatch';
+      return out;
+    }
+    const c = await gh(env, `/repos/${repo}/actions/runs/${busy.id}/cancel`, { method: 'POST' }, fetchImpl);
+    out.cancelled_status = c.status;
+    await sleepImpl(8000);
   }
   if (dryRun) {
     out.action = 'would_dispatch';
