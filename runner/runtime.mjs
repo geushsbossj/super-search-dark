@@ -490,6 +490,13 @@ export function createRuntime(envIn) {
         const { text, method, files, passwordUsed } = extracted;
         const fileChars = Number(extracted.chars || 0);
         const textOnDisk = extracted.textPath || null;
+        if (textOnDisk) {
+          let sz = -1;
+          try { sz = statSync(textOnDisk).size; } catch { sz = -1; }
+          const st = {};
+          for (const f of (files || [])) st[f.status] = (st[f.status] || 0) + 1;
+          log(`  📏 ${label} — ملف النص ${sz} بايت · الحروف المعدودة ${fileChars} · ${JSON.stringify(st)} · ${textOnDisk === textPath ? 'نفس المسار' : 'مسار مختلف'}`);
+        }
         // الباسورد نفسه ما بيتكتبش في أي لوج ولا في الداتابيز — المصدر بس
         if (passwordUsed) {
           const src = sourceOf(passwordUsed, cands);
