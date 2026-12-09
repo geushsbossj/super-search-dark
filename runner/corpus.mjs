@@ -19,7 +19,14 @@ import { cpus } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { gunzipSync, gzipSync } from 'node:zlib';
+import { gunzipSync } from 'node:zlib';
+import { gzip as gzipCb } from 'node:zlib';
+import { promisify } from 'node:util';
+
+// ضغط القطعة (70-120 ميجا) كان بيعمل gzipSync على الـ thread الرئيسي: ثواني
+// كاملة البوت فيها مش بيرد على أي رسالة. النسخة غير المتزامنة بتفضّي الـ
+// event loop، فالردود ما بتستناش الفهرسة.
+const gzipAsync = promisify(gzipCb);
 
 const DEFAULT_SEG_MAX = 120 * 1024 * 1024; // 120 ميجا للقطعة قبل ما نقفلها
 const MAX_LINE = 4000; // أطول سطر بنحفظه (سطر أطول بيتقص وبيتعلم)
@@ -310,7 +317,7 @@ export function createCorpus({
     let asset = null;
     let bytes = raw.length;
     if (upload) {
-      const gz = gzipSync(raw, { level: 6 });
+      const gz = await gzipAsync(raw, { level: 6 });
       // رقم القطعة ممكن يتكرر بعد إعادة تشغيل: المانيفست بيرجع من آخر حفظ،
       // والريل ممكن يكون فيه أسماء اترفعت من تشغيل اتقفل قبل ما يحفظ.
       // 422 معناها الاسم موجود — بناخد رقم جديد بدل ما نضيّع الكتابة.

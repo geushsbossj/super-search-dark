@@ -797,7 +797,14 @@ export function createRuntime(envIn) {
               const who = update.message?.from?.id ?? update.channel_post?.chat?.id ?? '?';
               const body = update.message?.text ?? (update.channel_post?.caption || update.channel_post?.document?.file_name || '');
               log(`تحديث ${update.update_id} · ${kind} · من ${shortChat(who)} (${String(body || '').length} حرف)`);
+              // قياس زمن الرد: عمر الرسالة (من وقت ما اتبعتت) + وقت المعالجة.
+              // من غير الرقم ده أي كلام عن "بطيء" يبقى تخمين.
+              const sentAt = Number(update.message?.date || update.channel_post?.date || 0);
+              const t0 = Date.now();
               await app.handleUpdate(update);
+              const took = ((Date.now() - t0) / 1000).toFixed(1);
+              const age = sentAt ? Math.max(0, Math.floor(Date.now() / 1000) - sentAt) : null;
+              log(`⏱ تحديث ${update.update_id}: معالجة ${took} ث${age === null ? '' : ` · عمر الرسالة ${age} ث`}`);
             } catch (err) {
               log(`خطأ في تحديث ${update.update_id}: ${err.message}`);
             }
