@@ -290,6 +290,11 @@ export function saveState(dbPath) {
     try { git(['rm', '-q', '--cached', '--ignore-unmatch', STATE_FILE, 'log.txt'], STATE_DIR); } catch { /* مش موجودة */ }
     if (key) git(['add', '-f', STATE_ENC, LOG_ENC, 'heartbeat.txt', 'log-diag.enc'], STATE_DIR);
     else git(['add', '-f', 'heartbeat.txt'], STATE_DIR);
+    // ⚠️ ملف نتايج الشريحة لازم يتعمله add صريح، وإلا الحفظ ما بيشيلهوش
+    // والكاتب بيفضل يقرا صفر ويمسح الفرع.
+    if (SLICE) {
+      try { git(['add', '-f', `done-${branch}.jsonl`], STATE_DIR); } catch { /* لسه مفيش نتايج */ }
+    }
     try {
       git(['commit', '-q', '--amend', '--no-edit'], STATE_DIR);
     } catch {
