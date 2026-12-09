@@ -585,6 +585,7 @@ async function main() {
   const cycleEvery = Number(env.WORK_CYCLE_SECONDS || 30) * 1000;
   let cycling = false;
   let slicesLogged = false;
+  let ocrSwept = false;
   let slicesCache = { at: 0, on: false };
   // فيه شرائح شغالة دلوقتي؟ (فرع state-slice-* موجود) — بنسأل كل 5 دقايق
   async function slicesActive() {
@@ -629,6 +630,11 @@ async function main() {
       // بدل ما تستنى الطابور العادي يفضى.
       if (WORK_KIND === 'ocr') {
         try {
+          if (!ocrSwept) {
+            ocrSwept = true;
+            const swept = await store.markOcrSweep(scope);
+            if (swept) log(`🔎 OCR: ${swept} أرشيف قديم اتعلّم (نصه شبه فاضي)`);
+          }
           const pend = await store.ocrPending(60, scope);
           if (pend.length) {
             await store.setSetting('ocr_mode', '1');

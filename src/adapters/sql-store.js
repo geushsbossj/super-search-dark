@@ -334,6 +334,19 @@ export function createSqlStore(db, options = {}) {
     return Number(res?.meta?.changes ?? res?.changes ?? 0) > 0;
   }
 
+  // الأرشيفات اللي اتقرت قبل ما ميزة الـ OCR تتولد: نصها شبه فاضي، فبتتعلّم
+  // مرة واحدة في أول دورة عشان طابور الـ OCR ما يبقاش فاضي.
+  async function markOcrSweep(chatId = null) {
+    const scope = chatId ? ' AND chat_id = ?' : '';
+    const res = await run(
+      `UPDATE items SET result = COALESCE(result, '') || ' · OCR', updated_at = ?
+        WHERE text_status = 'done' AND COALESCE(text_chars, 0) < 2000
+          AND result LIKE 'archive(%' AND COALESCE(result, '') NOT LIKE '%· OCR%'${scope}`,
+      ...(chatId ? [now(), Number(chatId)] : [now()]),
+    );
+    return Number(res?.meta?.changes ?? res?.changes ?? 0);
+  }
+
   async function ocrPending(limit = 20, chatId = null) {
     const scope = chatId ? ' AND chat_id = ?' : '';
     const rows = await all(
@@ -908,7 +921,7 @@ export function createSqlStore(db, options = {}) {
 
   return {
     getSetting, setSetting, delSetting, claimOwner, getOwners, addOwner,
-    addItem, getItem, itemByUniqueId, requeueExtract, doneSince, applySliceDone, archiveLeftovers, markOcr, ocrPending, saveClassification, deleteByUid, retryByUid,
+    addItem, getItem, itemByUniqueId, requeueExtract, doneSince, applySliceDone, archiveLeftovers, markOcr, markOcrSweep, ocrPending, saveClassification, deleteByUid, retryByUid,
     claimNext, finishItem,
     searchCandidates, recent, listRecent, listByCategory, listReview,
     takeJobs, ingestText, deferItem,
