@@ -39,6 +39,48 @@ let searchSelfTested = false; // اختبار بحث حقيقي مرة واحد�
 const LOOP_SECONDS = Number(process.env.LOOP_SECONDS || 20_700); // 5س 45د
 const HARD_CAP_SECONDS = 20_400; // 5س 40د — ما نتعداش الـ 6 ساعات أبداً
 
+// ── حارس جوه البوت نفسه: بيموت لوحده لو مفيش تقدّم ──
+// النبضة بتتطبع من مؤقت مستقل جوه نفس العملية، فالبوت المعلّق بيفضل يطبع
+// "نبضة" كل دقيقتين وشكله حي وهو مش بيعمل حاجة. الحارس ده بيبص على آخر سطر
+// تقدّم حقيقي (أي سطر مش نبضة) في ملف اللوج، ولو عدّى STALL_MINUTES من غير
+// تقدّم بيخرج بكود فشل — والتشغيل اللي بعده بيبدأ من آخر حفظ، من غير ما حد
+// يتدخل ومن غير أي مؤقت برّه GitHub.
+const STALL_MINUTES = Number(process.env.STALL_MINUTES || 25);
+const STALL_CHECK_SECONDS = Number(process.env.STALL_CHECK_SECONDS || 60);
+const NO_PROGRESS = /نبضة|heartbeat|اتحفظت على فرع state|⚠️ قطعة|ExperimentalWarning|trace-warnings/;
+let lastProgressLine = '';
+let lastProgressAt = Date.now();
+
+function tailLines(path, maxBytes = 8192) {
+  try {
+    const buf = readFileSync(path);
+    const from = Math.max(0, buf.length - maxBytes);
+    return buf.slice(from).toString('utf8').split('\n').filter(Boolean);
+  } catch { return []; }
+}
+
+function startStallGuard(onStall) {
+  const timer = setInterval(() => {
+    const lines = tailLines(LOG_PATH);
+    for (let i = lines.length - 1; i >= 0; i -= 1) {
+      const line = lines[i];
+      if (NO_PROGRESS.test(line)) continue;
+      if (line !== lastProgressLine) {
+        lastProgressLine = line;
+        lastProgressAt = Date.now();
+      }
+      break;
+    }
+    const idleMin = (Date.now() - lastProgressAt) / 60000;
+    if (idleMin >= STALL_MINUTES) {
+      clearInterval(timer);
+      onStall(idleMin);
+    }
+  }, STALL_CHECK_SECONDS * 1000);
+  if (timer.unref) timer.unref();
+  return timer;
+}
+
 const repo = process.env.GITHUB_REPOSITORY || '';
 const token = process.env.GITHUB_TOKEN || '';
 // ── شريحة الشغل: k/N. كل شريحة بتاخد ملفات مختلفة، وبتكتب على فرعها لوحدها
@@ -387,6 +429,12 @@ async function reconcileIfDue(ctx) {
 }
 
 async function main() {
+
+  // الحارس بيتفعّل مع بداية الشغل نفسه.
+  startStallGuard((idleMin) => {
+    try { log(`⛔ مفيش تقدّم من ${idleMin.toFixed(0)} دقيقة — بخرج والتشغيل الجاي يكمّل من آخر حفظ`); } catch { /* مش قاتل */ }
+    process.exit(1);
+  });
   // الداتابيز بترجع من الفرع **قبل** ما نفتحها، عشان نفتح النسخة الصح.
   const dbPath = process.env.DB_PATH || join(ROOT, 'data', 'reven.db');
   restoreState(dbPath);
