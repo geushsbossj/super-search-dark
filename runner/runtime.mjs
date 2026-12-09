@@ -6,7 +6,7 @@
 //  لو حبيت تنقل لـ D1 أو أي حاجة تانية، بتغيّر adapter واحد بس.
 // ═══════════════════════════════════════════════════════════════════════
 
-import { readFileSync, mkdirSync, mkdtempSync, rmSync, openSync, readSync, closeSync, statSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, openSync, readSync, closeSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -525,10 +525,24 @@ export function createRuntime(envIn) {
         if (corp && applied.status === 'done' && (text || textOnDisk) && !alreadyIndexed) {
           try {
             const meta = { title: job.clean_title || job.title, ext: job.ext, lines: applied.lines };
-            const saved = textOnDisk && corp.addShardedFromPath
-              ? await corp.addShardedFromPath(job.uid, textOnDisk, meta)
-              : await corp.addSharded(job.uid, text, meta);
-            if (saved.added) await store.markCorpus(job.uid);
+            // نص كبير جاي في الرام: بنكتبه على الديسك ونقسّمه من هناك. تقسيم
+            // سلسلة 250 مليون حرف في الرام كان بيعمل نسخ لكل عامل فهرسة
+            // والخطوة كلها كانت تفشل على أكبر الكتب.
+            let shardFile = textOnDisk;
+            let tempText = null;
+            if (!shardFile && text && text.length > 32 * 1024 * 1024) {
+              tempText = join(tmpdir(), `reven-idx-${String(job.uid).replace(/[^\w-]/g, '_')}.txt`);
+              writeFileSync(tempText, text);
+              shardFile = tempText;
+            }
+            try {
+              const saved = shardFile && corp.addShardedFromPath
+                ? await corp.addShardedFromPath(job.uid, shardFile, meta)
+                : await corp.addSharded(job.uid, text, meta);
+              if (saved.added) await store.markCorpus(job.uid);
+            } finally {
+              if (tempText) { try { rmSync(tempText, { force: true }); } catch { /* مش مشكلة */ } }
+            }
           } catch (err) {
             // السبب الحقيقي لازم يبان: اللوج هنا أيديهات ومسارات بس، مفيش أسماء
             const where = String(err?.stack || '').split('\n').slice(1, 3).join(' | ').replace(/\s+/g, ' ').slice(0, 160);
