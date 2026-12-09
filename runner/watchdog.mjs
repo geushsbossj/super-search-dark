@@ -149,10 +149,20 @@ async function main() {
   const me = await botAlive();
   say(`التوكن: ${me.ok ? 'شغال' : 'مش شغال'} ${me.why}`);
   if (runs.length) {
-    // النبضة قديمة بس فيه تشغيل لسه قايم: بنستنى الدورة الجاية بدل ما نكدّس
-    // تشغيلات. لو فضل كده دورتين، يبقى التشغيل ده عالق.
-    say(`النبضة قديمة بس فيه ${runs.length} تشغيل لسه قايم (${runs.map((r) => r.id).join(',')}) — استنى`);
-    return;
+    // ⚠️ كان هنا "استنى" وبس، فالتشغيل العالق (شغال على الورق وميت فعلاً)
+    // كان بيفضل قايم للأبد والحارس بيخرج كل مرة من غيره ما يعمل حاجة.
+    // النبضة بتتكتب من مؤقت مستقل جوه البوت، فنبضة قديمة معناها اللوب ميت.
+    say(`النبضة قديمة وفيه ${runs.length} تشغيل لسه قايم (${runs.map((r) => r.id).join(',')}) — بقفله وببعت واحد جديد`);
+    for (const r of runs) {
+      try {
+        const res = await fetch(`https://api.github.com/repos/${repo}/actions/runs/${r.id}/cancel`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'user-agent': 'reven-watchdog' },
+        });
+        say(`قفلت التشغيل ${r.id}: ${res.status}`);
+      } catch (err) { say(`مش قادر أقفل ${r.id}: ${err.message}`); }
+    }
+    await new Promise((r) => setTimeout(r, 8000));
   }
   await dispatchBot(me.ok ? `نبضة قديمة ${Math.round(age)} ثانية ومفيش تشغيل قايم` : 'التوكن مش شغال');
 }
