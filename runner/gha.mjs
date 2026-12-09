@@ -521,6 +521,11 @@ async function main() {
     }
     const cs = corpus.stats();
     log(`كوربس: ${cs.segments} قطعة · ${cs.items} ملف · ${(cs.bytes / 1048576).toFixed(1)} ميجا (اتحمل ${corpusLoaded.loaded}، فشل ${corpusLoaded.failed})`);
+    // العدّ الحقيقي من جوّه القطع: كام كتاب وكام حرف بيتلاقوه بالبحث دلوقتي
+    try {
+      const t = corpus.totals ? corpus.totals() : null;
+      if (t) log(`كوربس حقيقي: ${t.books} كتاب · ${t.lines} سطر · ${t.chars} حرف`);
+    } catch { /* مش قاتل */ }
     return corpusLoaded;
   }).catch((err) => {
     log(`كوربس: التحميل فشل — ${String(err?.message || err).slice(0, 120)}`);

@@ -349,6 +349,24 @@ export function createCorpus({
     return hits.slice(0, limit);
   }
 
+  // الحقيقة من جوّه القطع نفسها: كام كتاب وكام حرف متسجّلين فعلاً في الفهرس.
+  // stats().items بيعتمد على مانيڤست، والمانيڤست ممكن يكون ناقص — فالعدّ ده
+  // هو الرقم اللي يتقال عنه "باحِث".
+  function totals() {
+    const books = new Set();
+    let lines = 0;
+    let chars = 0;
+    for (const seg of segments) {
+      try {
+        const r = seg.db.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(length(text)), 0) AS c FROM lines').get();
+        lines += Number(r?.n) || 0;
+        chars += Number(r?.c) || 0;
+        for (const u of seg.db.prepare('SELECT DISTINCT uid FROM lines').all()) books.add(String(u.uid));
+      } catch { /* قطعة مش مقروءة */ }
+    }
+    return { books: books.size, lines, chars };
+  }
+
   // الملف ده نصه موجود في الكوربس فعلاً؟ (بيمنع إعادة تنزيل ملف اتحفظ
   // بس العلامة بتاعته ما اتكتبتش في الداتابيز)
   function has(uid) {
@@ -443,5 +461,5 @@ export function createCorpus({
     return { added: true, lines: total, segments: made.length };
   }
 
-  return { load, add, addSharded, addShardedFromPath, close, flush, search, stats, files, has, _segments: segments, _dir: dir };
+  return { load, add, addSharded, addShardedFromPath, close, flush, search, stats, totals, files, has, _segments: segments, _dir: dir };
 }
