@@ -420,6 +420,8 @@ async function main() {
   let lastRecover = 0;
   async function recoverNow(reason = '', deep = false) {
     if (!scope) return 0;
+    // الشريحة ما بتلمسش القناة: الاسترجاع شغل الشغلانة الأساسية وحدها
+    if (SLICE) return 0;
     lastRecover = Date.now();
     try {
       const n = await recoverChannelFiles({
@@ -845,11 +847,13 @@ async function main() {
   process.on('SIGTERM', requestStop);
   process.on('SIGINT', requestStop);
 
-  // السحب بيبدأ قبل أول دورة شغل، عشان الرد ما يستناش فهرسة ولا تحميل كوربس
-  const polling = pollLoop({ until, durable: true });
+  // السحب بيبدأ قبل أول دورة شغل، عشان الرد ما يستناش فهرسة ولا تحميل كوربس.
+  // ⚠️ شريحة الشغل ما بتسحبش أبداً: كذا شغلانة بتسحب في نفس الوقت = تعارض
+  // 409 وردود مكررة. الشريحة بتفهرس بس، والسحب للشغلانة الأساسية وحدها.
+  const polling = SLICE ? null : pollLoop({ until, durable: true });
 
   await workCycle();
-  await polling;
+  if (polling) await polling;
   clearInterval(saveTimer);
 
   try {
