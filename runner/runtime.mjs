@@ -24,7 +24,7 @@ import { partOf, setStatus, setReason } from '../src/core/partsets.js';
 import { joinParts, canJoin, planDiskJoin } from '../src/core/join.js';
 import { applyExtractedText } from '../src/core/extract.js';
 import { setFullArchiveMode } from '../extractor/archive.mjs';
-import { setOcrMode } from '../extractor/ocr.mjs';
+import { setOcrMode, takeOcrPages } from '../extractor/ocr.mjs';
 
 // اللوج بيمشي على stdout بتاع GitHub Actions والريبو عام، فأي حد بيقرا
 // الـ Actions بيشوفه. بنطبع نوع المشكلة بس مش نصها: رسالة 7-Zip مثلًا فيها
@@ -408,6 +408,10 @@ export function createRuntime(envIn) {
         }
         if (applied.status === 'done') {
           log(`  ✅ ${label} — ${applied.text_chars} حرف (${method})`);
+          try {
+            const pg = takeOcrPages();
+            if (pg) log(`  🔎 OCR: ${pg} صفحة`);
+          } catch { /* مش قاتل */ }
           // أرشيف بآلاف المداخل ورجع بـ 23 حرف = محتواه صور ممسوحة.
           // بنعلّمه، ومرحلة الـ OCR بتاخده بعدين من غير ما نغيّر التغطية.
           try {

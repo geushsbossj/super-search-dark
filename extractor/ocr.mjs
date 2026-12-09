@@ -11,6 +11,10 @@ export function setOcrMode(on) { OCR_MODE = Boolean(on); }
 export function isOcrMode() { return OCR_MODE; }
 export const OCR_LANGS = process.env.OCR_LANGS || 'ara+eng';
 
+// عدّاد الصفحات: عشان نقدر نقول كام صفحة في الساعة، مش بس "شغال"
+let PAGES = 0;
+export function takeOcrPages() { const n = PAGES; PAGES = 0; return n; }
+
 const OCR_DPI = Number(process.env.OCR_DPI || 200);
 const PAGE_TIMEOUT = Number(process.env.OCR_PAGE_TIMEOUT_MS || 5 * 60 * 1000);
 
@@ -32,6 +36,7 @@ export function pdfToTextOcr(buffer, { langs = OCR_LANGS, dpi = OCR_DPI } = {}) 
           timeout: PAGE_TIMEOUT,
           maxBuffer: 128 * 1024 * 1024,
         });
+        PAGES += 1;
         const s = String(t || '').trim();
         if (s) out.push(s);
       } catch { /* صفحة وحشة */ }
