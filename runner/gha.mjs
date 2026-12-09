@@ -474,6 +474,31 @@ async function main() {
   const relStore = githubReleaseStore({ repo, token, tag: corpusTag, log: (m) => console.log(m) });
   let manifest = [];
   try { manifest = JSON.parse((await store.getSetting(manifestKey)) || '[]'); } catch { manifest = []; }
+  // الريلز هو المصدر الحقيقي للقطع الموجودة: أي قطعة مرفوعة ومش في المانيڤست
+  // بتضاف، وأي مدخل في المانيڤست من غير أصل بيتاخد أصله من الاسم. من غير ده
+  // البحث بيشوف قطع أقل من اللي اتعملت فعلاً.
+  if (relStore.list) {
+    try {
+      const assets = await relStore.list();
+      const byN = new Map(manifest.map((s) => [Number(s.n), s]));
+      let added = 0;
+      for (const a of assets) {
+        const m = /^seg-(\d+)\.enc$/.exec(a.name);
+        if (!m) continue;
+        const n = Number(m[1]);
+        const cur = byN.get(n);
+        if (!cur) { byN.set(n, { n, asset: a.asset, bytes: a.bytes }); added += 1; }
+        else if (!cur.asset) { cur.asset = a.asset; cur.bytes = a.bytes; added += 1; }
+      }
+      if (added) {
+        manifest = [...byN.values()].sort((x, y) => x.n - y.n);
+        await store.setSetting(manifestKey, JSON.stringify(manifest));
+        log(`🧩 ${added} قطعة كانت على الريلز وضفتها للمانيڤست (${manifest.length} قطعة)`);
+      }
+    } catch (err) {
+      log(`⚠️ قايمة قطع الريلز فشلت: ${String(err?.message || err).slice(0, 100)}`);
+    }
+  }
   const corpus = createCorpus({
     dir: process.env.CORPUS_DIR || '/tmp/reven-corpus',
     segMaxBytes: Number(process.env.CORPUS_SEG_MAX || 0) || undefined,

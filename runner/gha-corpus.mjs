@@ -54,6 +54,22 @@ export function githubReleaseStore({ repo, token, tag = 'corpus', api = 'https:/
     return { asset: String(body.id), bytes: Number(body.size || buffer.length) };
   }
 
+  // قايمة اللي مرفوع فعلاً. المانيڤست اللي في الداتابيز بيفقد قطع لما التشغيل
+  // بيتقفل في نص الحفظ، والقطع بتفضل على الريلز — فبنقرا الريلز ونكمّل الناقص.
+  async function list() {
+    const id = await ensureRelease();
+    const out = [];
+    for (let page = 1; page <= 20; page += 1) {
+      const res = await fetch(`${api}/repos/${repo}/releases/${id}/assets?per_page=100&page=${page}`, { headers });
+      if (!res.ok) throw new Error(`قايمة القطع فشلت: ${res.status}`);
+      const body = await res.json();
+      if (!Array.isArray(body) || !body.length) break;
+      for (const a of body) out.push({ name: String(a.name), asset: String(a.id), bytes: Number(a.size || 0) });
+      if (body.length < 100) break;
+    }
+    return out;
+  }
+
   async function download(assetId) {
     const res = await fetch(`${api}/repos/${repo}/releases/assets/${assetId}`, {
       headers: { ...headers, Accept: 'application/octet-stream' },
@@ -63,5 +79,5 @@ export function githubReleaseStore({ repo, token, tag = 'corpus', api = 'https:/
     return Buffer.from(await res.arrayBuffer());
   }
 
-  return { upload, download, available: true, _reset: () => { releaseId = null; } };
+  return { upload, download, list, available: true, _reset: () => { releaseId = null; } };
 }
