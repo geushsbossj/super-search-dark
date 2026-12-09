@@ -50,6 +50,48 @@ async function botAlive() {
   }
 }
 
+// البوت ممكن يكون حي ونبضته جديدة وبرضه مش بيرد: تيليجرام بيحظره (429)
+// فبيبطل يسحب، والتحديثات تتكدس. pending_update_count هو الدليل الوحيد
+// اللي بيبان من بره.
+async function botQueue() {
+  if (!botToken) return { pending: null, err: 'مفيش توكن' };
+  try {
+    const r = await fetch(`https://api.telegram.org/bot${botToken}/getWebhookInfo`, { method: 'POST' });
+    const j = await r.json();
+    if (!j.ok) return { pending: null, err: j.description || 'getWebhookInfo فشل' };
+    return { pending: Number(j.result.pending_update_count) || 0, err: j.result.last_error_message || '' };
+  } catch (err) {
+    return { pending: null, err: err.message };
+  }
+}
+
+async function api(path) {
+  const r = await fetch(`https://api.github.com/repos/${repo}${path}`, {
+    headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'user-agent': 'reven-watchdog' },
+  });
+  if (!r.ok) throw new Error(`${path} -> ${r.status}`);
+  return r.json();
+}
+
+// فيه تشغيل بوت شغال فعلاً؟ النبضة لوحدها مش كفاية: عملية ميتة بتسيب
+// نبضة قديمة، واللي بيسحب ممكن يكون قافل من غير ما يكتب.
+async function liveBotRuns() {
+  const j = await api('/actions/runs?per_page=40');
+  return (j.workflow_runs || []).filter((r) => r.name === 'bot' && (r.status === 'in_progress' || r.status === 'queued'));
+}
+
+// آخر انهيار سجّله البوت بنفسه (die.json على فرع state)
+async function lastDeath() {
+  try {
+    const r = await fetch(`https://raw.githubusercontent.com/${repo}/state/die.json?t=${now()}`);
+    if (!r.ok) return null;
+    const j = await r.json();
+    return j && j.why ? `${j.at || '؟'} — ${String(j.why).slice(0, 300)}` : null;
+  } catch {
+    return null;
+  }
+}
+
 async function dispatchBot(why) {
   const res = await fetch(`https://api.github.com/repos/${repo}/actions/workflows/bot.yml/dispatches`, {
     method: 'POST',
@@ -76,19 +118,43 @@ async function main() {
   const age = s.heartbeat ? now() - s.heartbeat : Infinity;
   say(`نبضة عمرها ${Number.isFinite(age) ? age : '؟'} ثانية · flood_until ${s.floodUntil || 0}`);
 
-  // ملاحظة: الحظر (flood_until) مش سبب نسكت بسببه. البوت الميت سايب
+  // الحظر (flood_until) مش سبب نسكت بسببه. البوت الميت سايب
   // flood_until في المستقبل وراه، والتشغيل الجديد بيقراها ويستنى بنفسه،
   // فالسكوت هنا كان بيخلي البوت ميت لساعات من غير ما حد يعرف.
   if (s.floodUntil && s.floodUntil > now()) {
     say(`في حظر لحد ${new Date(s.floodUntil * 1000).toISOString()} — بس ده مش سبب نسكت لو النبضة قديمة`);
   }
+
+  const death = await lastDeath();
+  if (death) say(`آخر انهيار سجّله البوت: ${death}`);
+
+  const q = await botQueue();
+  if (q.pending !== null) {
+    say(`تحديثات مستنية على تيليجرام: ${q.pending}${q.err ? ` · آخر خطأ: ${q.err}` : ''}`);
+  }
+
+  let runs = [];
+  try { runs = await liveBotRuns(); } catch (err) { say(`مش قادر أسأل عن التشغيلات: ${err.message}`); }
+
   if (age < STALE_SECONDS) {
-    say('البوت حي');
+    say('البوت حي (النبضة جديدة)');
+    if (q.pending !== null && q.pending > 0) {
+      // حي بس مش بيسحب: ده مش موت، فمش بنبعت تشغيل تاني (الاتنين هيتخانقوا
+      // على نفس التحديثات). بنقوله في اللوج عشان السبب يبان.
+      say(`⚠️ البوت حي بس مش بيسحب — ${q.pending} تحديث مستني. مش هبعت تشغيل تاني عشان مايبقاش فيه ساحبين.`);
+    }
     return;
   }
+
   const me = await botAlive();
   say(`التوكن: ${me.ok ? 'شغال' : 'مش شغال'} ${me.why}`);
-  await dispatchBot(me.ok ? `نبضة قديمة ${Math.round(age)} ثانية` : 'التوكن مش شغال');
+  if (runs.length) {
+    // النبضة قديمة بس فيه تشغيل لسه قايم: بنستنى الدورة الجاية بدل ما نكدّس
+    // تشغيلات. لو فضل كده دورتين، يبقى التشغيل ده عالق.
+    say(`النبضة قديمة بس فيه ${runs.length} تشغيل لسه قايم (${runs.map((r) => r.id).join(',')}) — استنى`);
+    return;
+  }
+  await dispatchBot(me.ok ? `نبضة قديمة ${Math.round(age)} ثانية ومفيش تشغيل قايم` : 'التوكن مش شغال');
 }
 
 await main();

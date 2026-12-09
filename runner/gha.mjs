@@ -291,6 +291,8 @@ export function saveState(dbPath) {
     try { git(['rm', '-q', '--cached', '--ignore-unmatch', STATE_FILE, 'log.txt'], STATE_DIR); } catch { /* مش موجودة */ }
     if (key) git(['add', '-f', STATE_ENC, LOG_ENC, 'heartbeat.txt', 'log-diag.enc'], STATE_DIR);
     else git(['add', '-f', 'heartbeat.txt'], STATE_DIR);
+    // سبب آخر انهيار — لو موجود. الحارس بيقوله بدل ما يقول "مات" وخلاص.
+    try { git(['add', '-f', 'die.json'], STATE_DIR); } catch { /* مفيش انهيار */ }
     // ⚠️ ملف نتايج الشريحة لازم يتعمله add صريح، وإلا الحفظ ما بيشيلهوش
     // والكاتب بيفضل يقرا صفر ويمسح الفرع.
     if (SLICE) {
@@ -538,9 +540,26 @@ async function main() {
     await saveAll();
   } catch { /* مش مشكلة، النبضة اللي تحت هتغطي */ }
 
-  // منيو الأوامر بتتظبط في كل تشغيل، مش مرة واحدة
-  const menu = await installCommands();
-  log(`منيو الأوامر: ${menu.menu ? 'اتظبطت' : 'فشلت'} · الزرار: ${menu.button ? 'اتظبط' : 'فشل'}`);
+  // منيو الأوامر بتتظبط في الشغلانة الأساسية بس. الشرائح ما بتلمسش تيليجرام
+  // خالص: 20 شريحة × setMyCommands = حظر على التوكن كله، والبوت يبقى أصم
+  // ومحدش يعرف ليه. (اللي حصل فعلاً: retry after 3278 ثانية)
+  // وكمان مش بنعملها غير مرة كل 6 ساعات: كل تشغيل بيعيدها كان بياكل من
+  // نفس الميزانية اللي السحب عايش منها.
+  let menu = { menu: null, button: null };
+  if (SLICE) {
+    log('منيو الأوامر: اتخطت — الشريحة ما بتكلمش تيليجرام');
+  } else {
+    const menuOkAt = Number(await store.getSetting('menu_ok_at')) || 0;
+    if (Math.floor(Date.now() / 1000) - menuOkAt < 6 * 3600) {
+      log('منيو الأوامر: متظبطة قبل كده، مش هعملها تاني دلوقتي');
+    } else {
+      menu = await installCommands();
+      if (menu.menu && menu.button) {
+        try { await store.setSetting('menu_ok_at', String(Math.floor(Date.now() / 1000))); } catch { /* مش قاتل */ }
+      }
+      log(`منيو الأوامر: ${menu.menu ? 'اتظبطت' : 'فشلت'} · الزرار: ${menu.button ? 'اتظبط' : 'فشل'}`);
+    }
+  }
 
   const seconds = Math.min(LOOP_SECONDS, HARD_CAP_SECONDS);
   const until = Date.now() + seconds * 1000;
@@ -916,6 +935,27 @@ async function main() {
 
   process.on('SIGTERM', requestStop);
   process.on('SIGINT', requestStop);
+
+  // ── مش بنموت في صمت ──
+  // أي انهيار غير متوقع: بنكتب السبب في die.json (بيتحفظ على فرع state)،
+  // وبنبعت التشغيل اللي بعده فورًا. من غير كده العملية كانت بتخرج والسلسلة
+  // تقف لحد الكرون (5 ساعات)، والبوت يبقى ميت من غير ما حد يعرف ليه.
+  let crashing = false;
+  const crash = async (where, err) => {
+    if (crashing) return;
+    crashing = true;
+    const why = `${where}: ${String((err && err.stack) || err).slice(0, 800)}`;
+    try { log(`💥 انهيار — ${why}`); } catch { /* مش قاتل */ }
+    try { writeFileSync(join(STATE_DIR, 'die.json'), JSON.stringify({ at: new Date().toISOString(), why })); } catch { /* مش قاتل */ }
+    try { await saveAll(); } catch { /* مش قاتل */ }
+    try {
+      const ch = await chainNextRun();
+      log(ch.ok ? `بعد الانهيار: التشغيل اللي بعده اتبعت (${ch.runId || '؟'})` : 'بعد الانهيار: الإرسال فشل — الحارس هو اللي هيقوّم');
+    } catch { /* الحارس بره */ }
+    process.exit(0);
+  };
+  process.on('uncaughtException', (err) => { void crash('uncaughtException', err); });
+  process.on('unhandledRejection', (err) => { void crash('unhandledRejection', err); });
 
   // السحب بيبدأ قبل أول دورة شغل، عشان الرد ما يستناش فهرسة ولا تحميل كوربس.
   // ⚠️ شريحة الشغل ما بتسحبش أبداً: كذا شغلانة بتسحب في نفس الوقت = تعارض
