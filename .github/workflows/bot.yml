@@ -14,9 +14,16 @@ on:
       requeue:
         description: '1 = أعد استخراج كل الملفات اللي عندها نص'
         required: false
+      slice:
+        description: 'شريحة k/N (فاضي = كل حاجة). كل شريحة بتاخد ملفات مختلفة.'
+        required: false
+      workers:
+        description: 'عدد الشغلانات المتوازية (فاضي أو 1 = شغلانة واحدة)'
+        required: false
 
+# كل شريحة ليها مجموعة لوحدها، وإلا جيت هَب كان هيسطّر الشغلانات ورا بعض.
 concurrency:
-  group: reven-bot
+  group: reven-bot-${{ github.event.inputs.slice || 'main' }}
   cancel-in-progress: false
 
 permissions:
@@ -38,7 +45,28 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      # ── سبليتر: بيقسّم الشغل على N شغلانات مستقلة، كل واحدة على شريحة ملفات
+      # مختلفة. بيشتغل بس لما workers > 1 ومن غير slice، وبعد ما يوزّع بيقف.
+      - name: سبليتر
+        id: split
+        if: inputs.slice == '' && inputs.workers != '' && inputs.workers != '1'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WORKERS: ${{ inputs.workers }}
+        run: |
+          set -e
+          for k in $(seq 1 "$WORKERS"); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' -X POST \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H 'accept: application/vnd.github+json' \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/workflows/bot.yml/dispatches" \
+              -d "{\"ref\":\"main\",\"inputs\":{\"slice\":\"$k/$WORKERS\"}}")
+            echo "شريحة $k/$WORKERS → $code"
+          done
+          echo "split=1" >> "$GITHUB_OUTPUT"
+
       - name: أدوات استخراج النص
+        if: steps.split.outputs.split != '1'
         # كل أمر بسقف وقت و«|| true»: لو مستودع apt اتعلّق (حصل مرة وقعد 13
         # دقيقة والبوت واقف)، الخطوة بتكمّل والبوت بيقوم. أدوات ناقصة أحسن من
         # بوت ميّت.
@@ -52,6 +80,7 @@ jobs:
       # ── مساحة: الـ runner بييجي بأدوات مش محتاجينها (أندرويد، دوت نت، سويفت،
       # كاشات) وبنشيلها قبل أي حاجة عشان الملفات الكبيرة تلاقي مكان.
       - name: مساحة على الديسك
+        if: steps.split.outputs.split != '1'
         run: |
           echo "قبل:"
           df -h / /tmp | tail -3
@@ -65,6 +94,7 @@ jobs:
       # من غير المفتاحين دول البوت بيكمل عادي على السيرفر الرسمي (حد 20 ميجا)،
       # فلو السيرفر ما قامش مفيش حاجة بتقع.
       - name: سيرفر تيليجرام المحلي
+        if: steps.split.outputs.split != '1'
         if: env.TELEGRAM_API_ID != ''
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -96,6 +126,7 @@ jobs:
             docker logs tba 2>&1 | tail -20
           fi
       - name: تشغيل
+        if: steps.split.outputs.split != '1'
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           SETUP_CODE: ${{ secrets.SETUP_CODE }}
@@ -105,6 +136,7 @@ jobs:
           STATE_KEY: ${{ secrets.STATE_KEY }}
           LOOP_SECONDS: ${{ inputs.loop_seconds || '20700' }}
           REQUEUE_TEXT: ${{ inputs.requeue || '' }}
+          SLICE: ${{ inputs.slice }}
           EXTRACT_LIMIT: '100'
           EXTRACT_INTERVAL_SECONDS: '30'
           EXTRACT_BUDGET_SECONDS: '240'

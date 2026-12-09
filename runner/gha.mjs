@@ -40,7 +40,24 @@ const HARD_CAP_SECONDS = 20_400; // 5س 40د — ما نتعداش الـ 6 سا
 
 const repo = process.env.GITHUB_REPOSITORY || '';
 const token = process.env.GITHUB_TOKEN || '';
-const branch = process.env.STATE_BRANCH || 'state';
+// ── شريحة الشغل: k/N. كل شريحة بتاخد ملفات مختلفة، وبتكتب على فرعها لوحدها
+// عشان ما يحصلش تعارض في الحالة بين الشغلانات المتوازية.
+const SLICE = (() => {
+  const m = String(process.env.SLICE || '').trim().match(/^(\d+)\s*\/\s*(\d+)$/);
+  if (!m) return null;
+  const k = Number(m[1]);
+  const n = Number(m[2]);
+  if (!(n > 1) || !(k >= 1) || k > n) return null;
+  return { k, n };
+})();
+function sliceOf(uid, n) {
+  let h = 0;
+  const str = String(uid || '');
+  for (let i = 0; i < str.length; i += 1) h = (h * 31 + str.charCodeAt(i)) >>> 0;
+  return (h % n) + 1;
+}
+const SEED_BRANCH = process.env.STATE_SEED_BRANCH || 'state';
+const branch = process.env.STATE_BRANCH || (SLICE ? `state-slice-${SLICE.k}` : 'state');
 const STATE_ENC = 'reven.db.enc';
 const LOG_ENC = 'log.txt.enc';
 
@@ -64,6 +81,50 @@ function remoteUrl() {
   if (process.env.STATE_REMOTE) return process.env.STATE_REMOTE;
   if (!repo || !token) return null;
   return `https://x-access-token:${token}@github.com/${repo}.git`;
+}
+
+// ── دمج شرائح الشغل: كل شريحة كتبت اللي خلصه في ملف JSONL على فرعها ──
+async function mergeSliceBranches() {
+  if (!token || !repo) return 0;
+  const dir = '/tmp/reven-merge';
+  let merged = 0;
+  let names = [];
+  try {
+    const res = await fetch(`https://api.github.com/repos/${repo}/branches?per_page=100`, {
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' },
+    });
+    const list = await res.json();
+    names = (Array.isArray(list) ? list : []).map((b) => b.name).filter((n) => /^state-slice-\d+$/.test(n));
+  } catch { return 0; }
+  for (const name of names) {
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(dir, { recursive: true });
+    let rows = [];
+    try {
+      git(['init', '-q'], dir);
+      git(['remote', 'add', 'origin', remoteUrl()], dir);
+      git(['fetch', '-q', '--depth=1', 'origin', name], dir);
+      git(['checkout', '-q', '-B', name, 'FETCH_HEAD'], dir);
+      const f = join(dir, `done-${name}.jsonl`);
+      if (existsSync(f)) {
+        rows = readFileSync(f, 'utf8').split('\n').filter(Boolean)
+          .map((l) => { try { return JSON.parse(l); } catch { return null; } })
+          .filter(Boolean);
+      }
+    } catch { continue; }
+    for (const r of rows) {
+      try { if (await store.applySliceDone(r)) merged += 1; } catch { /* سطر وحش ما يوقفش الدمج */ }
+    }
+    // اتقرأ خلاص: بنمسح فرع الشريحة
+    try {
+      await fetch(`https://api.github.com/repos/${repo}/git/refs/heads/${name}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' },
+      });
+    } catch { /* هيتكرر الدمج تاني، وهو آمن */ }
+  }
+  if (merged) console.log(`🔗 دمج الشرائح: ${merged} ملف`);
+  return merged;
 }
 
 // ── 1) رجّع الداتابيز من فرع الحالة ──
@@ -116,6 +177,24 @@ function restoreState(dbPath) {
       console.error(`⛔ ${err.message}`);
       console.error('⛔ التشغيل بيتوقف: فهرس فاضي أسوأ من مفيش تشغيل.');
       process.exit(3);
+    }
+    // شريحة جديدة: فرعها لسه مش موجود، فبتتزرع من فرع الحالة الأساسي
+    if (SLICE) {
+      try {
+        git(['fetch', '-q', '--depth=1', 'origin', SEED_BRANCH], STATE_DIR);
+        git(['checkout', '-q', '-B', branch, 'FETCH_HEAD'], STATE_DIR);
+        const enc = join(STATE_DIR, STATE_ENC);
+        const key = keyFromEnv(process.env);
+        if (existsSync(enc) && key) {
+          const plain = decryptBuffer(readFileSync(enc), key);
+          mkdirSync(dirname(dbPath), { recursive: true });
+          writeFileSync(dbPath, plain);
+          console.log(`الشريحة ${SLICE.k}/${SLICE.n}: اتزرعت من فرع ${SEED_BRANCH} (${(plain.length / 1048576).toFixed(1)} ميجا).`);
+          return true;
+        }
+      } catch (seedErr) {
+        console.log(`الشريحة: الزرع من ${SEED_BRANCH} فشل (${String(seedErr.message).split('\n')[0]})`);
+      }
     }
     console.log(`مش قادر أجيب فرع الحالة (${String(err.message).split('\n')[0]}) — بداية جديدة.`);
     return false;
@@ -286,6 +365,11 @@ async function main() {
 
   const rt = createRuntime();
   const { app, env, log, extractionPass, pollLoop, requestStop, DB_PATH, store, installCommands, messenger, corpusRef } = rt;
+
+  // ── الكاتب الوحيد: بيدمج اللي خلص في الشغلانات المتوازية قبل أي حاجة ──
+  if (!SLICE) {
+    try { await mergeSliceBranches(); } catch { /* الدمج مش قاتل */ }
+  }
 
   // نبضة قبل ما نحمّل القطع: تنزيل القطع بياخد دقايق، والحارس الخارجي ما
   // لازمش يفتكر البوت ميّت في الفترة دي ويبعت تشغيل تاني.
@@ -486,6 +570,7 @@ async function main() {
   async function workCycle() {
     if (cycling) return;
     cycling = true;
+    const cycleStart = Date.now();
     try {
       // مفيش نطاق = مفيش فهرسة خالص. البوت ما بيفهرسش قنوات تانية بالغلط.
       if (!String((await store.getSetting('scope_chat')) || '').trim()) {
@@ -529,6 +614,43 @@ async function main() {
         if (Date.now() > exDeadline) { log(`استخراج: وقفنا على ${exTotal} — الباقي اللفة الجاية`); break; }
       }
       if (exTotal) log(`استخراج: خلّص ${exTotal} ملف`);
+      // ── المرحلة التانية: تغطية كل مدخلات الأرشيف ──
+      // بتشتغل بس لما الطابور العادي يفضى، فالسرعة العادية ما بتتأثرش.
+      if (!indexReq) {
+        try {
+          const left = await store.takeJobs(1, scope);
+          if (!left.length) {
+            const arch = await store.archiveLeftovers(20, scope);
+            if (arch.length) {
+              await store.setSetting('full_archive', '1');
+              const n = await store.requeueCorpus(arch);
+              if (n) log(`📦 مرحلة الأرشيف الكامل: ${n} أرشيف رجع الطابور`);
+            } else if (String((await store.getSetting('full_archive')) || '') === '1') {
+              await store.setSetting('full_archive', '0');
+              log('📦 مرحلة الأرشيف الكامل: خلصت — رجعنا للوضع العادي');
+            }
+          }
+        } catch { /* المرحلة مش قاتلة */ }
+      }
+      // الشريحة بتكتب اللي خلصه في ملف على فرعها، والكاتب بيدمجه بعدين
+      if (SLICE) {
+        try {
+          const since = Math.floor(cycleStart / 1000) - 5;
+          const rows = await store.doneSince(scope, since);
+          if (rows.length) {
+            const f = join(STATE_DIR, `done-${branch}.jsonl`);
+            const seen = new Set();
+            if (existsSync(f)) {
+              for (const line of readFileSync(f, 'utf8').split('\n')) {
+                if (!line.trim()) continue;
+                try { seen.add(JSON.parse(line).uid); } catch { /* سطر قديم وحش */ }
+              }
+            }
+            const add = rows.filter((r) => !seen.has(r.uid)).map((r) => JSON.stringify(r)).join('\n');
+            if (add) appendFileSync(f, `${add}\n`);
+          }
+        } catch (err) { log(`شريحة: تسجيل اللي خلص فشل — ${String(err?.message || err).slice(0, 100)}`); }
+      }
       // الزرار: بنرد على القناة بالنتيجة نفسها (كام ملف، كام سطر، كام ثانية)
       if (indexReq) {
         try {

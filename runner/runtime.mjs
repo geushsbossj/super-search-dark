@@ -23,6 +23,7 @@ import { extractText } from '../extractor/extract-text.mjs';
 import { partOf, setStatus, setReason } from '../src/core/partsets.js';
 import { joinParts, canJoin, planDiskJoin } from '../src/core/join.js';
 import { applyExtractedText } from '../src/core/extract.js';
+import { setFullArchiveMode } from '../extractor/archive.mjs';
 
 // اللوج بيمشي على stdout بتاع GitHub Actions والريبو عام، فأي حد بيقرا
 // الـ Actions بيشوفه. بنطبع نوع المشكلة بس مش نصها: رسالة 7-Zip مثلًا فيها
@@ -169,6 +170,8 @@ export function createRuntime(envIn) {
   // استخراج بمجموعة عمّال: كذا ملف في نفس الوقت، والطابور بيتفضّى باستمرار.
   // كل ملف بيتحفظ لوحده أول ما يخلص، فإعادة التشغيل بتكمّل من مكانها.
   async function extractionPass(limit = 5, concurrency = Number(env.EXTRACT_CONCURRENCY || 1)) {
+    // مرحلة الأرشيف الكامل بتتعلّم في الإعدادات، والاستخراج بيمشي على وضعها
+    try { setFullArchiveMode(String((await store.getSetting('full_archive')) || '') === '1'); } catch { /* مش قاتل */ }
     // تيليجرام بيرد 429 مع "retry after N" لما نطلب كتير. بنحترمه ونستنى بدل ما نحرق الملفات.
     const floodUntil = Number(await store.getSetting('flood_until')) || 0;
     if (floodUntil > Math.floor(Date.now() / 1000)) {
@@ -187,7 +190,30 @@ export function createRuntime(envIn) {
     }
     // من غير نطاق مفيش استخراج: ما نلمسش قنوات تانية بالغلط
     if (!scope) return 0;
-    const jobs = await store.takeJobs(limit, scope);
+    // شريحة الشغل: كل شريحة بتاخد ملفات مختلفة بالهاش على الـ uid.
+    // بنسحب سلة أكبر ونفلتر، عشان الشريحة ما تفضلش فاضية وهي ليها ملفات.
+    let jobs;
+    {
+      const SLICE = (() => {
+        const m = String(env.SLICE || '').trim().match(/^(\d+)\s*\/\s*(\d+)$/);
+        if (!m) return null;
+        const k = Number(m[1]);
+        const n = Number(m[2]);
+        if (!(n > 1) || !(k >= 1) || k > n) return null;
+        return { k, n };
+      })();
+      const wide = await store.takeJobs(limit * (SLICE ? SLICE.n : 1), scope);
+      if (!SLICE) jobs = wide;
+      else {
+        const of = (uid) => {
+          let h = 0;
+          const str = String(uid || '');
+          for (let i = 0; i < str.length; i += 1) h = (h * 31 + str.charCodeAt(i)) >>> 0;
+          return (h % SLICE.n) + 1;
+        };
+        jobs = wide.filter((j) => of(j.uid) === SLICE.k).slice(0, limit);
+      }
+    }
     if (!jobs.length) return 0;
     const workers = Math.max(1, Math.min(concurrency, jobs.length));
     log(`استخراج: ${jobs.length} ملف · ${workers} في نفس الوقت`);

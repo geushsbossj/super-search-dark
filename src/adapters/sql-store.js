@@ -324,6 +324,49 @@ export function createSqlStore(db, options = {}) {
     );
   }
 
+  // أرشيفات اتقرا منها جزء بس (200 من 12747): المرحلة التانية بترجّعها
+  async function archiveLeftovers(limit = 50, chatId = null) {
+    const scope = chatId ? ' AND chat_id = ?' : '';
+    const rows = await all(
+      `SELECT uid, result FROM items WHERE text_status = 'done' AND result LIKE 'archive(%'${scope} LIMIT 500`,
+      ...(chatId ? [Number(chatId)] : []),
+    );
+    const out = [];
+    for (const r of rows) {
+      const m = String(r.result || '').match(/(\d+)\s*\/\s*(\d+)/);
+      if (m && Number(m[1]) < Number(m[2])) out.push(r.uid);
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
+  // الملفات اللي خلصت من وقت معين: الشريحة بتسجّلها والكاتب بيدمجها
+  async function doneSince(chatId = null, since = 0) {
+    const scope = chatId ? ' AND chat_id = ?' : '';
+    return all(
+      `SELECT uid, lines, text_chars, corpus_at FROM items
+        WHERE text_status = 'done' AND COALESCE(extracted_at, 0) >= ?${scope}`,
+      ...(chatId ? [Number(since), Number(chatId)] : [Number(since)]),
+    );
+  }
+
+  // دمج نتيجة شريحة: نفس مسار ingestText عشان عدّاد السطور يفضل مظبوط
+  async function applySliceDone(row) {
+    const uid = String(row?.uid || '');
+    if (!uid) return false;
+    const cur = await first('SELECT text_status FROM items WHERE uid = ?', uid);
+    if (!cur || cur.text_status === 'done') return false;
+    const patch = {
+      status: 'done',
+      lines: Number(row.lines) || 0,
+      text_chars: Number(row.text_chars) || 0,
+      extracted_at: now(),
+    };
+    if (Number(row.corpus_at)) patch.corpus_at = Number(row.corpus_at);
+    await ingestText(uid, patch);
+    return true;
+  }
+
   /**
    * ملف اتأجل: مش بيترجع للطابور غير بعد كام ثانية. الملف اللي تيليجرام مش
    * بيبعته دلوقتي كان بياخد اللفة كلها كل مرة ويقعد يجرب نفسه من غير ما
@@ -353,6 +396,7 @@ export function createSqlStore(db, options = {}) {
       extracted_at: 'extracted_at',
       error: 'extract_error',
       result: 'result',
+      corpus_at: 'corpus_at',
     };
     for (const [key, column] of Object.entries(map)) {
       if (!(key in patch)) continue;
@@ -845,7 +889,7 @@ export function createSqlStore(db, options = {}) {
 
   return {
     getSetting, setSetting, delSetting, claimOwner, getOwners, addOwner,
-    addItem, getItem, itemByUniqueId, requeueExtract, saveClassification, deleteByUid, retryByUid,
+    addItem, getItem, itemByUniqueId, requeueExtract, doneSince, applySliceDone, archiveLeftovers, saveClassification, deleteByUid, retryByUid,
     claimNext, finishItem,
     searchCandidates, recent, listRecent, listByCategory, listReview,
     takeJobs, ingestText, deferItem,

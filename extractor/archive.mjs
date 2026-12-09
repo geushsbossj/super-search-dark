@@ -28,6 +28,16 @@ const TEXTY_ENTRY_EXT = [
   'txt', 'md', 'csv', 'tsv', 'json', 'xml', 'log', 'ini', 'conf', 'sql', 'srt', 'vtt',
   'eml', 'html', 'htm', 'rtf', 'yml', 'yaml', 'pdf', 'docx', 'xlsx', 'pptx', 'odt', 'epub',
 ];
+// ── وضع التغطية الكاملة ──
+// طارق عايز كل حاجة تتقرا. المرحلة التانية بتشغّل الوضع ده بعد ما الطابور
+// العادي يفضى، فمعدّل الفهرسة العادي ما بيتأثرش.
+let FULL_MODE = false;
+export function setFullArchiveMode(on) { FULL_MODE = Boolean(on); }
+export function isFullArchiveMode() { return FULL_MODE; }
+const cap = () => (FULL_MODE
+  ? { entry: 64 * 1024 * 1024, select: 8 * 1024 ** 3, files: 100000, total: 8 * 1024 ** 3, timeout: 3 * 60 * 60 * 1000 }
+  : { entry: MAX_ENTRY_BYTES, select: MAX_SELECT_BYTES, files: MAX_FILES, total: MAX_TOTAL_BYTES, timeout: TIMEOUT_MS });
+
 const MAX_ENTRY_BYTES = 8 * 1024 * 1024; // أقصى حجم لملف واحد نقراه
 const MAX_SELECT_BYTES = 400 * 1024 * 1024; // أقصى مجموع نقراه من أرشيف واحد
 // 40 كانت قليلة: أرشيف فيه 17 ألف مدخل كان بيتقرا منه 40 ملف بس (1.5 مليون
@@ -137,9 +147,9 @@ export function pickEntries(items = []) {
     if (it.folder) continue;
     const ext = extname(it.name).replace('.', '').toLowerCase();
     if (!TEXTY_ENTRY_EXT.includes(ext)) continue;
-    if (it.size > MAX_ENTRY_BYTES) continue;
-    if (total + it.size > MAX_SELECT_BYTES) continue;
-    if (picked.length >= MAX_SELECT_FILES) break;
+    if (it.size > cap().entry) continue;
+    if (total + it.size > cap().select) continue;
+    if (picked.length >= cap().files) break;
     picked.push(it.name);
     total += it.size;
   }
@@ -238,7 +248,7 @@ export function extractArchiveAtPath({ path: zipPath, ext, passwords = [], depth
           method: `archive(${ext})`,
           files,
           passwordUsed: null,
-          reason: `الأرشيف فيه ${pick.of} ملف، ومفيش فيهم ملف نصي تحت ${Math.round(MAX_ENTRY_BYTES / 1048576)} ميجا`,
+          reason: `الأرشيف فيه ${pick.of} ملف، ومفيش فيهم ملف نصي تحت ${Math.round(cap().entry / 1048576)} ميجا`,
         };
       }
     }
@@ -314,7 +324,7 @@ export function extractArchiveAtPath({ path: zipPath, ext, passwords = [], depth
 
     // 2) امشي على اللي طلع: أرشيف جوه أرشيف، أو مستند عادي
     const walked = walk(outDir);
-    const entries = walked.slice(0, MAX_FILES);
+    const entries = walked.slice(0, cap().files);
     // اللي فوق السقف بيتسجل، مش بيتشال في صمت
     if (walked.length > entries.length) {
       files.push({ name: '➕', status: 'skipped', count: walked.length - entries.length, reason: 'تعدّينا سقف عدد الملفات' });
@@ -323,7 +333,7 @@ export function extractArchiveAtPath({ path: zipPath, ext, passwords = [], depth
     const parts = [];
     let bytes = 0;
     for (const f of entries) {
-      if (bytes > MAX_TOTAL_BYTES) {
+      if (bytes > cap().total) {
         files.push({ name: f.rel, status: 'skipped', reason: 'تعدّينا سقف الحجم' });
         continue;
       }
