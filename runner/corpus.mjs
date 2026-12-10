@@ -156,6 +156,7 @@ export function createCorpus({
       try { await onManifest([...known.values()].sort((a, b) => a.n - b.n)); } catch { /* الحفظ الجاي هياخده */ }
     }
     segments.sort((a, b) => a.n - b.n);
+    missingPieces = failed;
     return { loaded, failed };
   }
 
@@ -508,6 +509,12 @@ export function createCorpus({
   // يعدّ 175 مليون سطر من الأول كل مرة (ده اللي كان بيوقّف البوت).
   let totalsCache = null;
   let countsTrusted = true;
+  // ⚠️ عدّ ناقص: قطع في المانيڤست ما اتقريتش (تنزيل فشل). مجموعها أقل من
+  // الحقيقة، ولو حفظناه الرقم اللي بيتقال للمالك بينزل من غير ما حاجة تضيع.
+  // فبنحتفظ بآخر رقم كامل، والعدّ الناقص بيتعرض بس وما بيتحفظش.
+  let missingPieces = 0;
+  let lastGoodTotals = null;
+  let partialTotals = null;
 
   // بصمة القطع: أرقام القطع نفسها. أي إضافة، أي إعادة بناء، أي قطعة بتتشال
   // بتغيّرها — فالأرقام المحفوظة ما بتفضلش شغالة على فهرس اتغيّر.
@@ -529,7 +536,14 @@ export function createCorpus({
 
   // بترجّع true لو الأرقام المحفوظة بتنطبق على القطع اللي محمّلة دلوقتي بالظبط
   function hydrateCounts(saved) {
-    if (!saved || saved.trusted === false) return false;
+    if (!saved) return false;
+    {
+      const t0 = saved.totals || {};
+      if (Number(t0.lines) > 0 || Number(t0.books) > 0) {
+        lastGoodTotals = { books: Number(t0.books) || 0, lines: Number(t0.lines) || 0, chars: Number(t0.chars) || 0 };
+      }
+    }
+    if (saved.trusted === false) return false;
     if (Number(saved.pieces) !== segments.length) return false;
     if (String(saved.fingerprint ?? '') !== fingerprint()) return false;
     const m = new Map();
@@ -542,6 +556,7 @@ export function createCorpus({
 
   async function totals() {
     if (totalsCache) return { ...totalsCache };
+    if (partialTotals) return { ...(lastGoodTotals || partialTotals), partial: true, missingPieces };
     const books = new Set();
     let lines = 0;
     let chars = 0;
@@ -556,8 +571,18 @@ export function createCorpus({
       i += 1;
       if (i % YIELD_EVERY === 0) await breathe();
     }
-    totalsCache = { books: books.size, lines, chars };
-    return { ...totalsCache };
+    const sum = { books: books.size, lines, chars };
+    if (missingPieces > 0) {
+      // في قطع ما اتقريتش: المجموع ده أقل من الحقيقة. بنرجّع آخر رقم كامل
+      // (أو الناقص لو مفيش رقم كامل قبل كده)، وبنعلّم إنه ناقص، وما بنحفظوش
+      // مكان الأرقام السليمة.
+      partialTotals = sum;
+      countsTrusted = false;
+      return { ...(lastGoodTotals || sum), partial: true, missingPieces };
+    }
+    lastGoodTotals = sum;
+    totalsCache = sum;
+    return { ...sum };
   }
 
   // كام حرف مفهرس لكل كتاب، من جوّه القطع: بيتجمّع مرة واحدة، وبعد كده

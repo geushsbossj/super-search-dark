@@ -673,7 +673,7 @@ async function main() {
         const t = corpus.totals ? await corpus.totals() : null;
         if (t) {
           try { await corpus.uidChars(); } catch { /* مش قاتل */ }
-          log(`كوربس حقيقي: ${t.books} كتاب · ${t.lines} سطر · ${t.chars} حرف (عدّ كامل في ${Math.round((Date.now() - startedAt) / 1000)} ث)`);
+          log(`كوربس حقيقي: ${t.books} كتاب · ${t.lines} سطر · ${t.chars} حرف (${t.partial ? `عدّ ناقص — ${t.missingPieces} قطعة ما اتقريتش، الرقم آخر رقم كامل` : `عدّ كامل في ${Math.round((Date.now() - startedAt) / 1000)} ث`})`);
           try {
             const c = corpus.counts ? corpus.counts() : null;
             if (c) await store.setSetting(COUNTS_KEY, JSON.stringify(c));

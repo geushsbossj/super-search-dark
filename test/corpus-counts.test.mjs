@@ -86,6 +86,21 @@ try {
 
   const h7 = await hydrated(null);
   ok('مفيش محفوظ: عدّ من الأول', h7.took === false, String(h7.took));
+
+  // ⚠️ العدّ الناقص ما يستبدلش الرقم السليم: قطعة في المانيڤست ما اتقريتش
+  // (تنزيل فشل) معناها المجموع أقل من الحقيقة. الرقم اللي بيتقال للمالك لازم
+  // يفضل آخر رقم كامل، والعدّ الناقص ما يتحفظش مكانه.
+  const c2 = createCorpus({ dir, manifest: manifest.slice() });
+  await c2.load();
+  const tookPartial = c2.hydrateCounts(saved3);
+  const tot2 = await c2.totals();
+  ok('قطعة ناقصة: المحفوظ اترفض (بصمة/عدد قطع)', tookPartial === false, String(tookPartial));
+  ok('قطعة ناقصة: الرقم رجع آخر رقم سليم', Number(tot2.lines) === Number(saved3.totals.lines), `${tot2.lines} vs ${saved3.totals.lines}`);
+  ok('قطعة ناقصة: معلّم إنه ناقص', tot2.partial === true && Number(tot2.missingPieces) >= 1, JSON.stringify(tot2));
+  ok('قطعة ناقصة: العدّ الناقص ما بيتحفظش', c2.counts() === null, String(c2.counts()));
+  const tot3 = await c2.totals();
+  ok('قطعة ناقصة: الرقم ثابت على الاستدعاء التاني', Number(tot3.lines) === Number(tot2.lines), `${tot3.lines} vs ${tot2.lines}`);
+  await c2.close();
 } catch (err) {
   fail += 1;
   console.log(`  FAIL  استثناء: ${String((err && err.stack) || err).split('\n').slice(0, 4).join(' | ')}`);
