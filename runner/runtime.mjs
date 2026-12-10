@@ -26,6 +26,7 @@ import { joinParts, canJoin, planDiskJoin } from '../src/core/join.js';
 import { applyExtractedText } from '../src/core/extract.js';
 import { setFullArchiveMode } from '../extractor/archive.mjs';
 import { setOcrMode, takeOcrPages } from '../extractor/ocr.mjs';
+import { shouldKeepServerCopy } from '../src/core/cache-policy.mjs';
 
 // اللوج بيمشي على stdout بتاع GitHub Actions والريبو عام، فأي حد بيقرا
 // الـ Actions بيشوفه. بنطبع نوع المشكلة بس مش نصها: رسالة 7-Zip مثلًا فيها
@@ -741,7 +742,9 @@ export function createRuntime(envIn) {
           // وبنسقطها بس لو المساحة ضاقت.
           const isArch = /^(zip|rar|7z|tar|gz|tgz|bz2|xz|cbz|cbr)$/i.test(String(job.ext || ''));
           const freeB = freeDiskBytes('/tmp');
-          const tight = Number.isFinite(freeB) && freeB < 25 * 1024 * 1024 * 1024;
+          // 60 جيجا مش 25: النسخ المحفوظة كانت بتنزّل الفاضي لحد 7 جيجا،
+          // والملفات الكبيرة كانت بتترمي "مفيش مساحة" وهي قابلة للقراية.
+          const tight = !shouldKeepServerCopy({ isArchive: isArch, freeBytes: freeB });
           for (const cp of cachePaths) {
             try {
               if (isArch && !tight) {

@@ -31,5 +31,5 @@ jobs:
           STATE_KEY: ${{ secrets.STATE_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          STALE_SECONDS: '240'
+          STALE_SECONDS: '600'
         run: node runner/watchdog.mjs

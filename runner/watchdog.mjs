@@ -9,9 +9,12 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { decryptBuffer } from './state-crypto.mjs';
+import { pickHeartbeat, isStale } from './heartbeat-signal.mjs';
 
 // نبضة البوت كل دقيقتين، فالحد 4 دقايق = نبضتين ضايعين. الحارس بيفحص كل 7 دقايق.
-const STALE_SECONDS = Number(process.env.STALE_SECONDS || 240); // 4 دقايق
+// 10 دقايق: ملف واحد كبير بياخد أكتر من 4 دقايق في البناء أو التنزيل،
+// والحارس كان بيقفل تشغيل سليم بسبب كده.
+const STALE_SECONDS = Number(process.env.STALE_SECONDS || 600);
 const repo = process.env.GITHUB_REPOSITORY || '';
 const token = process.env.GITHUB_TOKEN || '';
 const stateKey = process.env.STATE_KEY || '';
@@ -26,8 +29,23 @@ async function fetchText(url) {
   return Buffer.from(await r.arrayBuffer());
 }
 
+// النبضة بقت بتتقرا من الاتنين: الداتابيز (وقت الحفظ) وملف النبضة الصغير
+// اللي البوت بيكتبه لوحده لو الحفظ اتأخر. الأحدث هو الصح.
+async function readHeartbeatFile() {
+  try {
+    const r = await fetch(`https://raw.githubusercontent.com/${repo}/state/heartbeat.txt?t=${now()}`);
+    if (!r.ok) return 0;
+    return Number(String(await r.text()).trim()) || 0;
+  } catch { return 0; }
+}
+
 async function readSettings() {
-  if (!stateKey) throw new Error('مفيش STATE_KEY — مش قادر أقرأ الحالة');
+  const fileHeartbeat = await readHeartbeatFile();
+  if (!stateKey) {
+    // من غير مفتاح مش بنقدر نقرا الداتابيز — بنكمل بنبضة الملف بس، أحسن من
+    // ما الحارس يبقى أعمى.
+    return { heartbeat: fileHeartbeat, floodUntil: 0 };
+  }
   const raw = await fetchText(`https://raw.githubusercontent.com/${repo}/state/reven.db.enc`);
   const key = Buffer.from(stateKey.trim(), 'base64');
   const db = new DatabaseSync('/tmp/watchdog.db');
@@ -36,7 +54,10 @@ async function readSettings() {
     const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(k);
     return row ? String(row.value) : '';
   };
-  return { heartbeat: Number(get('heartbeat')) || 0, floodUntil: Number(get('flood_until')) || 0 };
+  return {
+    heartbeat: pickHeartbeat(Number(get('heartbeat')) || 0, fileHeartbeat),
+    floodUntil: Number(get('flood_until')) || 0,
+  };
 }
 
 async function botAlive() {
@@ -136,7 +157,7 @@ async function main() {
   let runs = [];
   try { runs = await liveBotRuns(); } catch (err) { say(`مش قادر أسأل عن التشغيلات: ${err.message}`); }
 
-  if (age < STALE_SECONDS) {
+  if (!isStale(now(), s.heartbeat, STALE_SECONDS)) {
     say('البوت حي (النبضة جديدة)');
     if (q.pending !== null && q.pending > 0) {
       // حي بس مش بيسحب: ده مش موت، فمش بنبعت تشغيل تاني (الاتنين هيتخانقوا

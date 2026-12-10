@@ -303,6 +303,42 @@ export function saveLogTail() {
   } catch { /* أول تشغيل: مفيش لوج لسه */ }
 }
 
+// ⚠️ النبضة كانت بتتكتب بس لما البوت يحفظ الحالة، والحفظ بيحصل بين الملفات.
+// ملف واحد كبير (بناء طويل أو تنزيل واقف دقايق) بيخلّي النبضة تعدّي 4 دقايق،
+// والحارس المستقل بيفتكره ميّت ويقفل التشغيل وهو شغال. ده اللي قتل تشغيل
+// سليم بعد 56 دقيقة (14:34) وتشغيلات تانية قبله.
+// الحل: نبضة مستقلة بمؤقت، بتتكتب لوحدها لو الحفظ اتأخر — مش محتاجة تلمس
+// الداتابيز (الملف الصغير بس)، ومش بتتصادم مع الحفظ لأن الاتنين متزامنين
+// على نفس الحلقة.
+export const HEARTBEAT_STALE_MS = Number(process.env.HEARTBEAT_STALE_MS || 90000);
+export const HEARTBEAT_EVERY_SEC = Number(process.env.HEARTBEAT_EVERY_SEC || 30);
+
+/** هل الوقت جه نكتب نبضة لوحدنا؟ (الحفظ اللي لسه حصل كفاية) */
+export function heartbeatDue(nowMs, lastStateAtMs, staleMs = HEARTBEAT_STALE_MS) {
+  return nowMs - Number(lastStateAtMs || 0) >= staleMs;
+}
+
+let lastStateAt = 0;
+let heartbeatTimer = null;
+
+export function startHeartbeat() {
+  if (heartbeatTimer) return heartbeatTimer;
+  heartbeatTimer = setInterval(() => {
+    if (!heartbeatDue(Date.now(), lastStateAt)) return;
+    if (!existsSync(join(STATE_DIR, '.git'))) return;
+    try {
+      writeFileSync(join(STATE_DIR, 'heartbeat.txt'), String(Math.floor(Date.now() / 1000)));
+      git(['add', '-f', 'heartbeat.txt'], STATE_DIR);
+      try { git(['commit', '-q', '--amend', '--no-edit'], STATE_DIR); }
+      catch { git(['commit', '-q', '-m', `heartbeat ${new Date().toISOString()}`], STATE_DIR); }
+      git(['push', '-q', '--force', 'origin', `HEAD:${branch}`], STATE_DIR);
+      lastStateAt = Date.now();
+    } catch { /* المرة الجاية */ }
+  }, HEARTBEAT_EVERY_SEC * 1000);
+  if (heartbeatTimer.unref) heartbeatTimer.unref();
+  return heartbeatTimer;
+}
+
 export function saveState(dbPath) {
   const url = remoteUrl();
   if (!url) {
@@ -377,6 +413,7 @@ export function saveState(dbPath) {
         if (attempt === 2) throw err;
       }
     }
+    lastStateAt = Date.now();
     console.log(`الداتابيز اتحفظت على فرع ${branch} (${mb.toFixed(1)} ميجا).`);
     return true;
   } catch (err) {
@@ -449,6 +486,7 @@ async function main() {
   // الواقف ما يستناش حد يلاحظه: بيحفظ حالته وبيشغّل تشغيل جديد بنفسه،
   // وبعدين يخرج. قبل كده كان بيخرج وبس، فالتشغيل يخلص والطابور يقف لحد
   // ما حد يفتكر يعمل dispatch.
+  startHeartbeat();
   startStallGuard((idleMin) => {
     try { log(`⛔ مفيش تقدّم من ${idleMin.toFixed(0)} دقيقة — بحفظ وبشغّل تشغيل جديد بنفسي`); } catch { /* مش قاتل */ }
     setTimeout(() => { process.exit(1); }, 90 * 1000).unref?.();
