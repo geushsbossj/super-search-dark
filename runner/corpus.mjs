@@ -323,7 +323,8 @@ export function createCorpus({
     }
     try { rmSync(tmp, { recursive: true, force: true }); } catch { /* مش قاتل */ }
     bumpUidChars(uid, segments.filter((x) => !beforeSegs.includes(x)));
-    log(`🧩 ${uid}: ${total} سطر على ${made.length} قطعة في ${((Date.now() - t0) / 1000).toFixed(1)} ث`);
+    const tSeal = Date.now();
+    log(`🧩 ${uid}: ${total} سطر على ${made.length} قطعة في ${((tSeal - t0) / 1000).toFixed(1)} ث · استنى الدور ${((tSlot - t0) / 1000).toFixed(0)} ث`);
     return { added: true, lines: total, segments: made.length };
   }
 
@@ -808,7 +809,8 @@ export function createCorpus({
       parts.push({ from, to, out: join(tmp, `seg-${k + 1}.db`) });
     }
     const t0 = Date.now();
-    const results = await withBuildSlot(() => Promise.all(parts.map((p2) => new Promise((res, rej) => {
+    let tSlot = 0;
+    const results = await withBuildSlot(() => { tSlot = Date.now(); return Promise.all(parts.map((p2) => new Promise((res, rej) => {
       const script = fileURLToPath(new URL('./index-chunk.mjs', import.meta.url));
       const args = [script, filePath, String(p2.from), String(p2.to), p2.out,
         String(uid), String(meta.title || meta.clean_title || ''), String(meta.ext || '')];
@@ -823,7 +825,7 @@ export function createCorpus({
         try { parsed = JSON.parse(out.trim() || '{}'); } catch { parsed = {}; }
         return res({ ...parsed, out: p2.out });
       });
-    }))));
+    }))); });
     // السجل كان بيطلع كله في الآخر: بناء ورفع ملف 3 جيجا بيقعد ربع ساعة من
     // غير أي سطر، فأي مراقب (أو الواتش دوج) يفتكره واقف ويقوم مبوّظ الشغل.
     // بنطبع سطر قبل ما نبدأ وسطر بعد كل جزء بيترفع.

@@ -366,6 +366,10 @@ export function createRuntime(envIn) {
       // حد بيقرا الـ Actions بيشوفه. ممنوع اسم ملف أو نص رسالة هنا: الـ uid
       // والحجم كفاية للمتابعة، والاسم محفوظ في الداتابيز المشفّرة.
       const label = `${job.uid} · ${(Number(job.size || 0) / 1e6).toFixed(0)} ميجا`;
+      // قياس الشغلانة: تنزيل / قراءة / فهرسة. الأرقام دي هي اللي بتقول لنا
+      // فين الوقت بيروح، بدل التخمين.
+      const tStart = Date.now();
+      let tDown = 0;
       // ⚠️ لازم برّه الـ try: الـ finally تحت بيقرا joinDir، ولو عرّفناه جوّه
       // الـ try بيبقى مش موجود في الـ finally (ReferenceError بيموّت الدورة كلها).
       let joinedBuffer = null;
@@ -555,6 +559,7 @@ export function createRuntime(envIn) {
         // الملفات الصغيرة: الاستخراج فيها أسرع من تكلفة فتح worker (القياس في bench).
         // الكبيرة: في worker لوحدها عشان pdftotext/7z ما يمسكوش الـ thread الرئيسي
         // ويسيبوا البوت مش قادر يرد.
+        tDown = Date.now();
         // الباسورد بيتلمّ من الكابشن واسم الملف الأول، وبعدين الشايعة، وبعدين القايمة
         const cands = guessPasswords({
           caption: job.tags || '',
@@ -585,6 +590,7 @@ export function createRuntime(envIn) {
             ? await extractInWorker(payload)
             : extractText(payload);
         } finally { stopExtractWatch(); }
+        const tExt = Date.now();
         const { text, method, files, passwordUsed } = extracted;
         const fileChars = Number(extracted.chars || 0);
         const textOnDisk = extracted.textPath || null;
@@ -683,7 +689,9 @@ export function createRuntime(envIn) {
           }
         }
         if (applied.status === 'done') {
-          log(`  ✅ ${label} — ${applied.text_chars} حرف (${method})`);
+          const tEnd = Date.now();
+          const sec = (ms) => (ms / 1000).toFixed(0);
+          log(`  ✅ ${label} — ${applied.text_chars} حرف (${method}) · تنزيل ${sec(tDown - tStart)} ث · قراءة ${sec(tExt - tDown)} ث · فهرسة ${sec(tEnd - tExt)} ث`);
           try {
             const pg = takeOcrPages();
             if (pg) log(`  🔎 OCR: ${pg} صفحة`);
