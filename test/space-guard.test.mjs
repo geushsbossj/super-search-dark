@@ -1,5 +1,5 @@
 // حجز المساحة: 20 تنزيل ما ياخدوش نفس الرقم ويخلصوا الديسك.
-import { createSpaceGuard } from '../runner/space-guard.mjs';
+import { createSpaceGuard, SPACE_FLOOR_BYTES } from '../runner/space-guard.mjs';
 
 let pass = 0, fail = 0;
 const ok = (n, c, x = '') => { if (c) { pass++; console.log(`  PASS  ${n}`); } else { fail++; console.log(`  FAIL  ${n} -> ${x}`); } };
@@ -29,6 +29,8 @@ ok('بيستنى لحد ما المساحة تيجي', await g2.reserve(8 * GB))
 // مساحة مش معروفة: ما نمنعش شغل
 const g3 = createSpaceGuard({ freeBytes: () => Number.POSITIVE_INFINITY, floorBytes: 1 * GB });
 ok('مساحة مش معروفة = ما نمنعش', await g3.reserve(999 * GB));
+
+ok('الأرضية الافتراضية 25 جيجا', SPACE_FLOOR_BYTES === 25 * GB, String(SPACE_FLOOR_BYTES));
 
 console.log(`\n${pass} pass · ${fail} fail`);
 process.exit(fail ? 1 : 0);

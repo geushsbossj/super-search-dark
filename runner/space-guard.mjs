@@ -5,7 +5,9 @@
 // كان فيه 115.9 جيجا فاضي الساعة 2:47، وبقى 2.5 جيجا الساعة 3:20، والتشغيل
 // مات في نص سطر من غير أي خطأ. الحل: حجز واحد مشترك — اللي بياخد مساحة
 // بيسجّلها، والباقي بيستنى لحد ما تتيسّر.
-export const SPACE_FLOOR_BYTES = Number(process.env.SPACE_FLOOR_BYTES || 12 * 1024 * 1024 * 1024);
+// 25 جيجا أرضية مش 12: وصلنا 1.1 جيجا فاضي والملفات الكبيرة محتاجة 9-12 جيجا
+// هامش، فالأرضية المنخفضة كانت بتسمح بالتنزيل وخلاص الديسك.
+export const SPACE_FLOOR_BYTES = Number(process.env.SPACE_FLOOR_BYTES || 25 * 1024 * 1024 * 1024);
 
 /**
  * @param {{freeBytes:()=>number, floorBytes?:number, maxWaitMs?:number, sleep?:(ms:number)=>Promise<void>, now?:()=>number}} p
