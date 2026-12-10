@@ -45,13 +45,15 @@ const HARD_CAP_SECONDS = 20_400; // 5س 40د — ما نتعداش الـ 6 سا
 // تقدّم حقيقي (أي سطر مش نبضة) في ملف اللوج، ولو عدّى STALL_MINUTES من غير
 // تقدّم بيخرج بكود فشل — والتشغيل اللي بعده بيبدأ من آخر حفظ، من غير ما حد
 // يتدخل ومن غير أي مؤقت برّه GitHub.
-// الواقف بيتقتل ويرجع لوحده في دقايق مش في نص ساعة: كل ملف بقى بياخد
-// دقيقة-دقيقتين بأول شريحة، فأي صمت أطول من كده مش شغل، ده تعليق.
-const STALL_MINUTES = Number(process.env.STALL_MINUTES || 6);
+// الواقف بيتقتل ويرجع لوحده، بس السقف بقى 20 دقيقة مش 6: ملف 4 جيجا
+// بينزل ويتفك في أكتر من 6 دقايق من غير سطر، والحارس كان بيقتل تشغيل سليم
+// ويعيد من الأول (اتقفل مرتين كده). التنزيل والفك بقوا بيطبعوا البايتات
+// اللي بتتحرك فعلًا، فالصمت الحقيقي بقى معناه تعليق بجد.
+const STALL_MINUTES = Number(process.env.STALL_MINUTES || 20);
 const STALL_CHECK_SECONDS = Number(process.env.STALL_CHECK_SECONDS || 60);
 // ردود الرسائل مش تقدّم في القراية: البوت بيرد على تيليجرام وهو واقف عن
 // الفهرسة، فلازم الردود ما تجدّدش المؤقت وإلا الحارس ما بيشتغلش أبداً.
-const NO_PROGRESS = /نبضة|heartbeat|اتحفظت على فرع state|⚠️ قطعة|ExperimentalWarning|trace-warnings|بحث ·|رد →|تحديث \d|ملف →|getUpdates/;
+const NO_PROGRESS = /نبضة|heartbeat|⏸|اتحفظت على فرع state|⚠️ قطعة|ExperimentalWarning|trace-warnings|بحث ·|رد →|تحديث \d|ملف →|getUpdates/;
 let lastProgressLine = '';
 let lastProgressAt = Date.now();
 

@@ -19,6 +19,7 @@ import { readConfig } from '../src/core/ports.js';
 import { createSqliteStore, ensureSchema } from '../src/adapters/node/store-sqlite.mjs';
 import { createTelegramMessenger } from '../src/adapters/telegram-api.js';
 import { extractInWorker } from './extract-pool.mjs';
+import { sizeOfFile, sumDirBytes, watchBytes as watchBytesRaw } from './progress-watch.mjs';
 import { extractText } from '../extractor/extract-text.mjs';
 import { partOf, setStatus, setReason } from '../src/core/partsets.js';
 import { joinParts, canJoin, planDiskJoin } from '../src/core/join.js';
@@ -224,6 +225,8 @@ export function createRuntime(envIn) {
   // ── استخراج النص: في نفس العملية، مفيش حد 10 مللي ثانية ──
   // استخراج بمجموعة عمّال: كذا ملف في نفس الوقت، والطابور بيتفضّى باستمرار.
   // كل ملف بيتحفظ لوحده أول ما يخلص، فإعادة التشغيل بتكمّل من مكانها.
+  const watchBytes = (label, getters, opts) => watchBytesRaw(log, label, getters, opts);
+
   async function extractionPass(limit = 5, concurrency = Number(env.EXTRACT_CONCURRENCY || 1)) {
     // مرحلة الأرشيف الكامل بتتعلّم في الإعدادات، والاستخراج بيمشي على وضعها
     // التغطية الكاملة دايمًا: كل مدخل في الأرشيف بيتقري، مش عينة. الإعداد
@@ -474,14 +477,22 @@ export function createRuntime(envIn) {
           const bigTry = () => withRetry(() => downloadFileToPath({
             api: apiBase, token: env.TELEGRAM_BOT_TOKEN, fileId: job.file_id, dest, onPath: notePath,
           }), { attempts: Number(env.BIG_RETRY_ATTEMPTS || 24), delayMs: 15000, fixedDelay: true });
+          // الملف الكبير: بنطبع البايتات اللي وصلت فعلًا على الديسك (الملف
+          // بتاعنا + كاش السيرفر المحلي اللي بينزّل من تيليجرام في الأول).
+          const stopBigWatch = watchBytes(label, [
+            () => sizeOfFile(dest),
+            () => sumDirBytes(process.env.TBA_HOST_DIR || ''),
+          ]);
           try {
-            await bigTry();
-          } catch (err) {
-            // مرجع الملف ممكن يكون بوظ: بنجيب واحد جديد ونحاول مرة واحدة كمان
-            const fresh = await refreshJob(job, label);
-            if (!fresh) throw err;
-            await bigTry();
-          }
+            try {
+              await bigTry();
+            } catch (err) {
+              // مرجع الملف ممكن يكون بوظ: بنجيب واحد جديد ونحاول مرة واحدة كمان
+              const fresh = await refreshJob(job, label);
+              if (!fresh) throw err;
+              await bigTry();
+            }
+          } finally { stopBigWatch(); }
           joinedPath = dest;
           joinedExt = job.ext;
         }
@@ -519,9 +530,15 @@ export function createRuntime(envIn) {
         const payload = joinedPath
           ? { path: joinedPath, ext: joinedExt || job.ext, mime: job.mime_type, passwords: tryList, selective: true, ...(firstPass ? { slice: true } : {}), ...(textPath ? { textPath } : {}) }
           : { buffer, ext: joinedExt || job.ext, mime: job.mime_type, passwords: tryList, ...(firstPass ? { slice: true } : {}) };
-        const extracted = joinedPath || buffer.length > WORKER_MIN_BYTES
-          ? await extractInWorker(payload)
-          : extractText(payload);
+        // فكّ الملف الكبير بياخد دقايق من غير سطر: بنطبع حجم النص اللي
+        // بيتكتب على الديسك لحد ما يخلص.
+        const stopExtractWatch = textPath ? watchBytes(label, [() => sizeOfFile(textPath)], { verb: '📄', unit: 'ميجا نص' }) : () => {};
+        let extracted;
+        try {
+          extracted = joinedPath || buffer.length > WORKER_MIN_BYTES
+            ? await extractInWorker(payload)
+            : extractText(payload);
+        } finally { stopExtractWatch(); }
         const { text, method, files, passwordUsed } = extracted;
         const fileChars = Number(extracted.chars || 0);
         const textOnDisk = extracted.textPath || null;
