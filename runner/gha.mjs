@@ -27,6 +27,7 @@ import { createHash } from 'node:crypto';
 import { createCorpus } from './corpus.mjs';
 import { githubReleaseStore } from './gha-corpus.mjs';
 import { lockDecision } from './run-lock.mjs';
+import { NO_PROGRESS, progressKey, lastProgressLineOf } from './stall-guard.mjs';
 
 const STATE_DIR = process.env.STATE_DIR || '/tmp/reven-state';
 const STATE_FILE = 'reven.db';
@@ -54,7 +55,7 @@ const STALL_MINUTES = Number(process.env.STALL_MINUTES || 20);
 const STALL_CHECK_SECONDS = Number(process.env.STALL_CHECK_SECONDS || 60);
 // ردود الرسائل مش تقدّم في القراية: البوت بيرد على تيليجرام وهو واقف عن
 // الفهرسة، فلازم الردود ما تجدّدش المؤقت وإلا الحارس ما بيشتغلش أبداً.
-const NO_PROGRESS = /نبضة|heartbeat|⏸|اتحفظت على فرع state|⚠️ قطعة|ExperimentalWarning|trace-warnings|بحث ·|رد →|تحديث \d|ملف →|getUpdates/;
+// (قايمة الأسطر اللي مش تقدّم في runner/stall-guard.mjs)
 let lastProgressLine = '';
 let lastProgressAt = Date.now();
 
@@ -66,25 +67,13 @@ function tailLines(path, maxBytes = 8192) {
   } catch { return []; }
 }
 
-// ⚠️ الطابع الزمني في أول كل سطر بيتغيّر كل مرة، فمقارنة السطر كامل كانت
-// بتخلّي نفس السطر المتكرر (أرقام النطاق كل دقيقتين) يبان تقدّم جديد،
-// والحارس ما بيشتغلش أبدًا — البوت قعد 25 دقيقة ساكت من غير ما حد يحس.
-function progressKey(line) {
-  return String(line).replace(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z\s*(\[[^\]]*\]\s*)?/, '');
-}
-
 function startStallGuard(onStall) {
   const timer = setInterval(() => {
-    const lines = tailLines(LOG_PATH);
-    for (let i = lines.length - 1; i >= 0; i -= 1) {
-      const line = lines[i];
-      if (NO_PROGRESS.test(line)) continue;
-      const key = progressKey(line);
-      if (key !== lastProgressLine) {
-        lastProgressLine = key;
-        lastProgressAt = Date.now();
-      }
-      break;
+    const lines = tailLines(LOG_PATH, 64 * 1024);
+    const key = lastProgressLineOf(lines);
+    if (key !== null && key !== lastProgressLine) {
+      lastProgressLine = key;
+      lastProgressAt = Date.now();
     }
     const idleMin = (Date.now() - lastProgressAt) / 60000;
     if (idleMin >= STALL_MINUTES) {
