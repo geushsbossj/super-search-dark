@@ -20,6 +20,7 @@ import { createSqliteStore, ensureSchema } from '../src/adapters/node/store-sqli
 import { createTelegramMessenger } from '../src/adapters/telegram-api.js';
 import { extractInWorker } from './extract-pool.mjs';
 import { sizeOfFile, sumDirBytes, watchBytes as watchBytesRaw } from './progress-watch.mjs';
+import { hostPathFor } from '../src/adapters/tg-download.mjs';
 import { extractText } from '../extractor/extract-text.mjs';
 import { partOf, setStatus, setReason } from '../src/core/partsets.js';
 import { joinParts, canJoin, planDiskJoin } from '../src/core/join.js';
@@ -240,6 +241,15 @@ export function createRuntime(envIn) {
     const r = await retained.reap(needBytes);
     if (r.n) log(`  🧹 نسخ محفوظة اتشالت عشان المساحة: ${r.n} نسخة · ${Math.round(r.freed / 1048576)} ميجا`);
     return r;
+  };
+  // مسارات نسخ السيرفر المحلي جوّه الكونتينر، فحجمها ما بيتقاسش من الجهاز
+  // على طول. بنقيس نسخة الهوست لو موجودة، وإلا بناخد حجم الملف اللي نعرفه.
+  const copyBytes = (p, fallback = 0) => {
+    try {
+      const h = hostPathFor(p);
+      const b = h ? sizeOfFile(h) : 0;
+      return b > 0 ? b : Math.max(0, Number(fallback) || 0);
+    } catch { return Math.max(0, Number(fallback) || 0); }
   };
   const spaceGuard = createSpaceGuard({ freeBytes: () => freeDiskBytes('/tmp'), reap: reapFor });
 
@@ -783,11 +793,11 @@ export function createRuntime(envIn) {
           for (const cp of cachePaths) {
             try {
               if (isArch && !tight) {
-                retained.keep(cp, sizeOfFile(cp));
+                retained.keep(cp, copyBytes(cp, job.size));
                 log(`  ♻️ ${label} — نسخة السيرفر محفوظة لمرور التغطية (مفيش تنزيل تاني)`);
                 continue;
               }
-              if (Number(await store.countByFileId(job.file_id)) > 1) { retained.keep(cp, sizeOfFile(cp)); continue; }
+              if (Number(await store.countByFileId(job.file_id)) > 1) { retained.keep(cp, copyBytes(cp, job.size)); continue; }
               if (dropCachedCopy(cp)) {
                 retained.forget(cp);
                 log(`  🧹 ${label} — نسخة السيرفر اتشالت بعد ما الملف خلص`);
@@ -799,7 +809,7 @@ export function createRuntime(envIn) {
           // عشان تتشال لو المساحة ضاقت في تشغيل طويل بدل ما الملفات الكبيرة
           // تتخطى "مفيش مساحة" والنسخ القديمة قاعدة على الديسك.
           for (const cp of cachePaths) {
-            try { retained.keep(cp, sizeOfFile(cp)); } catch { /* مش قاتل */ }
+            try { retained.keep(cp, copyBytes(cp, job.size)); } catch { /* مش قاتل */ }
           }
         }
       }

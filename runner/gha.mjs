@@ -23,6 +23,7 @@ import { recoveryMinutes, shouldAnnounceRecovery, recoveryMessage } from '../src
 import { dispatchAndVerify } from '../src/core/chain.js';
 import { freeDiskBytes, redactToken } from '../src/adapters/tg-download.mjs';
 import { memLine } from './mem-line.mjs';
+import { freemem, totalmem } from 'node:os';
 import { keyFromEnv, encryptBuffer, decryptBuffer } from './state-crypto.mjs';
 import { createHash } from 'node:crypto';
 import { createCorpus } from './corpus.mjs';
@@ -1182,6 +1183,18 @@ async function main() {
   await beat();
   setInterval(beat, 120 * 1000);
 
+  // مسبار ذاكرة كل 30 ثانية، بس لما الذاكرة تبقى عالية: الموت الصامت كان
+  // بيقع بين سطرين نبضة (دقيقتين)، فالرقم اللي قبل الموت كان بيضيع. السطر
+  // ده بيبان وقت الضغط بس، فما بيزحمش اللوج في الحالة العادية.
+  setInterval(() => {
+    try {
+      const rss = process.memoryUsage().rss;
+      if (rss >= 3 * 1024 ** 3) {
+        log(`ذاكرة عالية: ${memLine(process.memoryUsage(), { free: freemem(), total: totalmem() })}`);
+      }
+    } catch { /* مش قاتل */ }
+  }, 30 * 1000);
+
   setInterval(workCycle, cycleEvery);
   await reconcileIfDue(rt);
   setInterval(() => reconcileIfDue(rt), 30 * 60 * 1000);
@@ -1206,7 +1219,7 @@ async function main() {
           log(`بحث اختبار فشل: ${String(err?.message || err).slice(0, 120)}`);
         }
       }
-      log(`نبضة: ${st.total} ملف · مستني ${st.pending} · شغال ${st.working} · نص في الطابور ${st.text.queued} · ${memLine()}`);
+      log(`نبضة: ${st.total} ملف · مستني ${st.pending} · شغال ${st.working} · نص في الطابور ${st.text.queued} · ${memLine(process.memoryUsage(), { free: freemem(), total: totalmem() })}`);
       // أرقام النطاق بس (مفيش أسماء ملفات: اللوج بيقراه أي حد)
       if (scope) {
         const t = await store.lineTotal(scope);
