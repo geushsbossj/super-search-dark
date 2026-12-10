@@ -486,10 +486,18 @@ export function createSqlStore(db, options = {}) {
     }
     if (!sets.length) return;
     // الإجمالي الجاري للسطور: بنطرح القديم ونضيف الجديد، من غير أي إعادة عدّ
+    // ⚠️ الرقم ما بينزلش: إعادة قراءة أرشيف بترجّع شريحة تانية (400 مدخل في
+    // المرة) وبتطلع سطور أقل، والرقم اللي بيتقال للمالك كان بينزل من غير ما
+    // حاجة تضيع من الفهرس. بنحتفظ بأكبر قراءة حصلت للملف، وأي قراءة أكبر
+    // بعدها بترفع الرقم.
     let oldLines = 0;
     if ('lines' in patch) {
       const prev = await first('SELECT lines FROM items WHERE uid = ?', uid);
       oldLines = Number(prev?.lines || 0);
+      const next = Math.max(oldLines, Number(patch.lines || 0) || 0);
+      patch = { ...patch, lines: next };
+      const at = sets.indexOf('lines = ?');
+      if (at >= 0) binds[at] = next;
     }
     sets.push('updated_at = ?');
     binds.push(now(), uid);
@@ -810,7 +818,9 @@ export function createSqlStore(db, options = {}) {
   /** إعادة استخراج كل الملفات اللي عندها نص (بعد تغيير شكل النص) */
   async function queueAllDone() {
     const res = await run(
-      "UPDATE items SET text_status = 'queued', lines = 0, extract_error = NULL, retry_after = 0, updated_at = ? WHERE text_status = 'done'",
+      // الرقم ما بيتصفّرش: تصفيره كان بينزّل الإجمالي اللي بيتقال للمالك لحد
+      // ما الملف يتقرا تاني. القراءة الجديدة بتحدّثه لو طلعت أكبر (ingestText).
+      "UPDATE items SET text_status = 'queued', extract_error = NULL, retry_after = 0, updated_at = ? WHERE text_status = 'done'",
       now(),
     );
     return Number(res?.meta?.changes ?? res?.changes ?? 0);

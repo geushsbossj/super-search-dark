@@ -162,6 +162,16 @@ const owners2 = await store2.getOwners();
 check('صاحب الإعدادات اتسجل', owners2.map(String).includes(String(HIS)), JSON.stringify(owners2));
 rmSync(DB2, { force: true });
 
+// ⚠️ الرقم اللي بيتقال للمالك ما بينزلش: إعادة قراءة أرشيف بترجّع شريحة
+// تانية وبتطلع سطور أقل، والرقم كان بينزل معاها من غير ما حاجة تضيع.
+const beforeLines = Number((await store.getItem(uid)).lines || 0);
+await store.ingestText(uid, { lines: Math.max(1, Math.floor(beforeLines / 3)), extracted_at: 2 });
+const afterSmaller = Number((await store.getItem(uid)).lines || 0);
+check('قراءة أصغر ما بتنزّلش رقم الملف', afterSmaller === beforeLines, `${afterSmaller} vs ${beforeLines}`);
+await store.ingestText(uid, { lines: beforeLines * 2, extracted_at: 3 });
+const afterBigger = Number((await store.getItem(uid)).lines || 0);
+check('قراءة أكبر بترفع الرقم', afterBigger === beforeLines * 2, `${afterBigger} vs ${beforeLines * 2}`);
+
 rmSync(DB, { force: true });
 console.log(`\nRESULT: ${pass} passed, ${fail} failed`);
 if (fail) { console.log(bad.join('\n')); process.exit(1); }

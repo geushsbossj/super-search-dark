@@ -267,7 +267,9 @@ async function handleUpdateInner({ store, messenger, config, origin }, update) {
     case '/lines': {
       const t = await store.lineTotal(await getScopeChat(store));
       const fmt = (x) => Number(x || 0).toLocaleString('en-US');
-      let msg = `إجمالي السطور: ${fmt(t.lines)}\nمن ${fmt(t.files)} ملف متقاس بالظبط.`;
+      // الرقم جنب عدد الملفات ومكتوب إنه تقريبي: إعادة قراءة أرشيف بترجّع
+      // شريحة تانية، فالعدد بيتحرك. اللي مهم إنه ما ينزلش.
+      let msg = `من ${fmt(t.files)} ملف.\nإجمالي السطور: ${fmt(t.lines)} (تقريبي).`;
       if (t.unknown) {
         msg += `\n\n${fmt(t.unknown)} ملف عندهم نص بس العدّ لسه ما اتعملش عليهم — هيتحسبوا بدقة لما يتفكّوا تاني.`;
       }
