@@ -469,7 +469,10 @@ export function createRuntime(envIn) {
         // ملف واحد كبير: الذاكرة مش مكانه. بننزّله على الديسك ونفكّه من المسار.
         if (!joinedPath && !part && Number(job.size || 0) > DISK_SINGLE_MIN) {
           const mb = (Number(job.size || 0) / 1e6).toFixed(0);
-          const needB = Number(job.size) * 1.3 + 300 * 1024 * 1024;
+          // 2.2 مش 1.3: الذروة الحقيقية = الملف + نصه المستخرج (حوالي الضعف)،
+          // والحجز بنسبة أقل كان بيسمح لـ3 ملفات كبيرة إنها تنزّل مع بعض
+          // والديسك ينزل تحت الأرضية (وصلنا 7.6 جيجا والتشغيل مات).
+          const needB = Number(job.size) * 2.2 + 300 * 1024 * 1024;
           // الحجز: بنسجّل المساحة قبل ما ننزّل، والباقي بيستنى دوره بدل ما
           // كل الشغلانات تشوف نفس الفاضي وتخلّص الديسك.
           const gotSlot = await spaceGuard.reserve(needB);
