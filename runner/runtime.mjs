@@ -27,6 +27,7 @@ import { applyExtractedText } from '../src/core/extract.js';
 import { setFullArchiveMode } from '../extractor/archive.mjs';
 import { setOcrMode, takeOcrPages } from '../extractor/ocr.mjs';
 import { shouldKeepServerCopy } from '../src/core/cache-policy.mjs';
+import { createSpaceGuard } from './space-guard.mjs';
 
 // اللوج بيمشي على stdout بتاع GitHub Actions والريبو عام، فأي حد بيقرا
 // الـ Actions بيشوفه. بنطبع نوع المشكلة بس مش نصها: رسالة 7-Zip مثلًا فيها
@@ -227,6 +228,9 @@ export function createRuntime(envIn) {
   // استخراج بمجموعة عمّال: كذا ملف في نفس الوقت، والطابور بيتفضّى باستمرار.
   // كل ملف بيتحفظ لوحده أول ما يخلص، فإعادة التشغيل بتكمّل من مكانها.
   const watchBytes = (label, getters, opts) => watchBytesRaw(log, label, getters, opts);
+  // حجز مساحة مشترك: 20 تنزيل بيشوفوا نفس الرقم = الديسك بيخلص والتشغيل بيموت
+  // في نص سطر من غير خطأ (115.9 جيجا → 2.5 جيجا في 33 دقيقة).
+  const spaceGuard = createSpaceGuard({ freeBytes: () => freeDiskBytes('/tmp') });
 
   async function extractionPass(limit = 5, concurrency = Number(env.EXTRACT_CONCURRENCY || 1)) {
     // مرحلة الأرشيف الكامل بتتعلّم في الإعدادات، والاستخراج بيمشي على وضعها
@@ -465,11 +469,16 @@ export function createRuntime(envIn) {
         // ملف واحد كبير: الذاكرة مش مكانه. بننزّله على الديسك ونفكّه من المسار.
         if (!joinedPath && !part && Number(job.size || 0) > DISK_SINGLE_MIN) {
           const mb = (Number(job.size || 0) / 1e6).toFixed(0);
-          const freeB = freeDiskBytes('/tmp');
-          if (Number.isFinite(freeB) && freeB < Number(job.size) * 1.3 + 300 * 1024 * 1024) {
-            await spaceHold(job, label, `مفيش مساحة كفاية لملف ${mb} ميجا (فاضي ${Math.floor(freeB / 1048576)} ميجا)`);
+          const needB = Number(job.size) * 1.3 + 300 * 1024 * 1024;
+          // الحجز: بنسجّل المساحة قبل ما ننزّل، والباقي بيستنى دوره بدل ما
+          // كل الشغلانات تشوف نفس الفاضي وتخلّص الديسك.
+          const gotSlot = await spaceGuard.reserve(needB);
+          if (!gotSlot) {
+            const freeB = freeDiskBytes('/tmp');
+            await spaceHold(job, label, `مفيش مساحة كافية لملف ${mb} ميجا (فاضي ${Math.floor(freeB / 1048576)} ميجا)`);
             return;
           }
+          try {
           joinDir = mkdtempSync(join(tmpdir(), 'reven-big-'));
           const dest = join(joinDir, `file.${job.ext || 'bin'}`);
           log(`  💾 ${label} — ملف ${mb} ميجا: بننزّله على الديسك (فاضي ${Math.floor(freeB / 1048576)} ميجا)`);
@@ -496,6 +505,7 @@ export function createRuntime(envIn) {
           } finally { stopBigWatch(); }
           joinedPath = dest;
           joinedExt = job.ext;
+          } finally { spaceGuard.release(needB); }
         }
         let buffer = joinedPath ? null : joinedBuffer;
         if (!buffer) {
