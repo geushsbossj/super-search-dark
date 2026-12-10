@@ -66,14 +66,22 @@ function tailLines(path, maxBytes = 8192) {
   } catch { return []; }
 }
 
+// ⚠️ الطابع الزمني في أول كل سطر بيتغيّر كل مرة، فمقارنة السطر كامل كانت
+// بتخلّي نفس السطر المتكرر (أرقام النطاق كل دقيقتين) يبان تقدّم جديد،
+// والحارس ما بيشتغلش أبدًا — البوت قعد 25 دقيقة ساكت من غير ما حد يحس.
+function progressKey(line) {
+  return String(line).replace(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z\s*(\[[^\]]*\]\s*)?/, '');
+}
+
 function startStallGuard(onStall) {
   const timer = setInterval(() => {
     const lines = tailLines(LOG_PATH);
     for (let i = lines.length - 1; i >= 0; i -= 1) {
       const line = lines[i];
       if (NO_PROGRESS.test(line)) continue;
-      if (line !== lastProgressLine) {
-        lastProgressLine = line;
+      const key = progressKey(line);
+      if (key !== lastProgressLine) {
+        lastProgressLine = key;
         lastProgressAt = Date.now();
       }
       break;
@@ -945,6 +953,18 @@ async function main() {
       const slicesOn = !SLICE && await slicesActive();
       if (slicesOn && !slicesLogged) { log('⏸ استخراج الشغلانة الأساسية واقف: الشرائح شغالة'); slicesLogged = true; }
       if (!slicesOn && slicesLogged) { log('▶️ استخراج الشغلانة الأساسية رجع'); slicesLogged = false; }
+      // ⚠️ لو الطابور فاضي (مفيش مستني ولا شغال) وفيه ملفات نصها لسه مستني
+      // استخراج وحالتها 'done' من نسخة قديمة، بنرجّعها بدل ما البوت يقعد
+      // ساكت لحد آخر التشغيل. من غير ده الطابور بيفضى والبوت بيفضل واقف.
+      if (!slicesOn) {
+        try {
+          const st0 = await store.stats();
+          if (!st0.pending && !st0.working && store.requeueStranded) {
+            const n = await store.requeueStranded(60);
+            if (n) log(`♻️ ${n} ملف كان مركون بحالة خلص ونصه لسه مستني — رجع الطابور`);
+          }
+        } catch { /* مش قاتل */ }
+      }
       const exDeadline = Date.now() + Number(env.EXTRACT_BUDGET_SECONDS || 240) * 1000;
       let exTotal = 0;
       for (;;) {

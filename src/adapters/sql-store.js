@@ -190,6 +190,8 @@ export function createSqlStore(db, options = {}) {
   }
 
   // ── اللوب ──
+  // retry_after بيحترم دلوقتي: الملف اللي اتأجّل 45 دقيقة ما بيترجعش قبل
+  // معاده، وإلا كان هيتاخد تاني في نفس اللحظة ويلف على نفسه.
   async function claimNext(staleBefore) {
     const t = now();
     return first(
@@ -197,7 +199,7 @@ export function createSqlStore(db, options = {}) {
           SET status = 'working', locked_at = ?, ticks = ticks + 1, updated_at = ?
         WHERE id = (
           SELECT id FROM items
-           WHERE status = 'pending'
+           WHERE (status = 'pending' AND COALESCE(retry_after, 0) <= ?)
               OR (status = 'working' AND COALESCE(locked_at, 0) < ?)
            ORDER BY id ASC
            LIMIT 1
@@ -205,8 +207,26 @@ export function createSqlStore(db, options = {}) {
         RETURNING *`,
       t,
       t,
+      t,
       staleBefore,
     );
+  }
+
+  // الملفات اللي نصها مستني استخراج وحالتها 'done' (اتأجلت في النسخ القديمة
+  // ومحدش رجّعها): بترجع الطابور بدل ما تفضل مركونة للأبد.
+  async function requeueStranded(limit = 40) {
+    const t = now();
+    const res = await run(
+      `UPDATE items SET status = 'pending', retry_after = 0, locked_at = NULL, updated_at = ?
+        WHERE id IN (
+          SELECT id FROM items
+           WHERE status = 'done' AND text_status IN ('queued', 'coverage')
+           ORDER BY id ASC LIMIT ?
+        )`,
+      t,
+      Number(limit) || 40,
+    );
+    return Number(res?.meta?.changes ?? res?.changes ?? 0);
   }
 
   async function finishItem(id, patch) {
@@ -430,11 +450,14 @@ export function createSqlStore(db, options = {}) {
    * بيبعته دلوقتي كان بياخد اللفة كلها كل مرة ويقعد يجرب نفسه من غير ما
    * الملفات التانية تاخد فرصة. التأجيل بيرجّعه ورا وحده.
    */
+  // ⚠️ الملف المؤجّل لازم يرجع 'pending': قبل كده كان بيتسجّل له وقت
+  // إعادة المحاولة وبس، وحالته تفضل 'done'، فمحدش بياخده تاني أبدًا —
+  // 762 ملف كانوا قاعدين كده والبوت فاضي وبيقعد ساكت لحد آخر التشغيل.
   async function deferItem(uid, seconds) {
     const secs = Math.max(0, Number(seconds) || 0);
     const t = now();
     const res = await run(
-      'UPDATE items SET retry_after = ?, updated_at = ? WHERE uid = ?',
+      "UPDATE items SET retry_after = ?, status = 'pending', locked_at = NULL, updated_at = ? WHERE uid = ?",
       t + secs, t, String(uid || ''),
     );
     return Number(res?.meta?.changes ?? res?.changes ?? 0);
@@ -1113,7 +1136,7 @@ export function createSqlStore(db, options = {}) {
     claimNext, finishItem,
     searchCandidates, recent, listRecent, listByCategory, listReview,
     takeJobs, ingestText, deferItem, setFileId, requeueTruncated, requeueArchiveFormatErrors, requeueCapped, requeueThinText, corpusMarked, unmarkCorpus, textCharsByUid,
-    searchChunks, searchEntities, countMatches, markCorpus, needCorpus, requeueCorpus, smallCorpusItems, unqueueSmallForCorpus,
+    searchChunks, searchEntities, countMatches, markCorpus, needCorpus, requeueCorpus, requeueStranded, smallCorpusItems, unqueueSmallForCorpus,
     stats, extBreakdown, charStats, realQueue, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped, listUnsupportedSkipped, listPartSet, markPartsJoined, markJoinedPartsAll, countByFileId, scrubErrorTokens,
   };
 }
