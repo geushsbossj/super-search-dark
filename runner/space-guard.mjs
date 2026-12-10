@@ -12,17 +12,27 @@ export const SPACE_FLOOR_BYTES = Number(process.env.SPACE_FLOOR_BYTES || 25 * 10
 /**
  * @param {{freeBytes:()=>number, floorBytes?:number, maxWaitMs?:number, sleep?:(ms:number)=>Promise<void>, now?:()=>number}} p
  */
-export function createSpaceGuard({ freeBytes, floorBytes = SPACE_FLOOR_BYTES, maxWaitMs = 300000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = Date.now } = {}) {
+export function createSpaceGuard({ freeBytes, floorBytes = SPACE_FLOOR_BYTES, maxWaitMs = 300000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = Date.now, reap = null, reapEveryMs = 15000 } = {}) {
   let reserved = 0;
   return {
     /** بيحجز لو فيه مكان (بعد خصم المحجوز). بيرجّع false لو استنّى ومفيش. */
     async reserve(needBytes) {
       const need = Math.max(0, Number(needBytes) || 0);
       const start = now();
+      // الاستنى لوحده مش بيحرّك حاجة: النسخ المحفوظة بتفضل على الديسك، فالفاضي
+      // ما بيزيدش والملف بيتخطى "مفيش مساحة" في الآخر. بنفك النسخ المحفوظة
+      // الأول (الأكبر قبل الأصغر) وبعدها نعيد الفحص.
+      let lastReap = Number.NEGATIVE_INFINITY;
       for (;;) {
         const free = Number(freeBytes());
         if (!Number.isFinite(free)) { reserved += need; return true; } // مش عارفين: ما نمنعش شغل
         if (free - reserved - need >= floorBytes) { reserved += need; return true; }
+        if (reap && now() - lastReap >= reapEveryMs) {
+          lastReap = now();
+          const short = floorBytes + reserved + need - free;
+          try { await reap(short); } catch { /* المسح مش قاتل */ }
+          continue;
+        }
         if (now() - start >= maxWaitMs) return false;
         await sleep(2000);
       }

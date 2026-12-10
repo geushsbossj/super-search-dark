@@ -27,6 +27,7 @@ import { applyExtractedText } from '../src/core/extract.js';
 import { setFullArchiveMode } from '../extractor/archive.mjs';
 import { setOcrMode, takeOcrPages } from '../extractor/ocr.mjs';
 import { shouldKeepServerCopy } from '../src/core/cache-policy.mjs';
+import { createRetainedCopies } from './retained.mjs';
 import { createSpaceGuard } from './space-guard.mjs';
 
 // اللوج بيمشي على stdout بتاع GitHub Actions والريبو عام، فأي حد بيقرا
@@ -230,7 +231,17 @@ export function createRuntime(envIn) {
   const watchBytes = (label, getters, opts) => watchBytesRaw(log, label, getters, opts);
   // حجز مساحة مشترك: 20 تنزيل بيشوفوا نفس الرقم = الديسك بيخلص والتشغيل بيموت
   // في نص سطر من غير خطأ (115.9 جيجا → 2.5 جيجا في 33 دقيقة).
-  const spaceGuard = createSpaceGuard({ freeBytes: () => freeDiskBytes('/tmp') });
+  // نسخ السيرفر المحلي اللي بتفضل على الديسك: سجل واحد بيتفك وقت الحاجة.
+  // من غير السجل ده الأرضية ما كانتش بتتحفظ في التشغيل الطويل، لأن النسخ
+  // بتتراكم (الملفات اللي بتفشل أو تتخطى بتسيب نسختها) ومحدش بيمسحها غير
+  // عند خلاص نفس الملف.
+  const retained = createRetainedCopies({ drop: (p) => dropCachedCopy(p) });
+  const reapFor = async (needBytes) => {
+    const r = await retained.reap(needBytes);
+    if (r.n) log(`  🧹 نسخ محفوظة اتشالت عشان المساحة: ${r.n} نسخة · ${Math.round(r.freed / 1048576)} ميجا`);
+    return r;
+  };
+  const spaceGuard = createSpaceGuard({ freeBytes: () => freeDiskBytes('/tmp'), reap: reapFor });
 
   async function extractionPass(limit = 5, concurrency = Number(env.EXTRACT_CONCURRENCY || 1)) {
     // مرحلة الأرشيف الكامل بتتعلّم في الإعدادات، والاستخراج بيمشي على وضعها
@@ -360,7 +371,11 @@ export function createRuntime(envIn) {
       try {
         // ملف كبير على سيرفر محلي: لازم نتأكد إن فيه مساحة قبل ما ننزّله
         const needBytes = Number(job.size || 0) * 2.2 + 300 * 1024 * 1024;
-        const freeB = freeDiskBytes('/tmp');
+        let freeB = freeDiskBytes('/tmp');
+        if (Number.isFinite(freeB) && freeB < needBytes) {
+          await reapFor(needBytes - freeB);
+          freeB = freeDiskBytes('/tmp');
+        }
         if (Number.isFinite(freeB) && freeB < needBytes) {
           await spaceHold(job, label, `مفيش مساحة: محتاج ${Math.ceil(needBytes / 1048576)} ميجا وفاضي ${Math.floor(freeB / 1048576)}`);
           return;
@@ -385,7 +400,11 @@ export function createRuntime(envIn) {
           if (!joinable.ok) {
             // أكبر من الذاكرة: بننزّل الأجزاء على الديسك ونضمّها هناك ونفتحها من المسار.
             // كل جزء بيتشال بعد ما يتلزق، فالذروة = المجموعة + جزء واحد.
-            const plan = planDiskJoin(st.bytes, freeDiskBytes('/tmp'), DISK_JOIN_OPTS);
+            let plan = planDiskJoin(st.bytes, freeDiskBytes('/tmp'), DISK_JOIN_OPTS);
+            if (!plan.ok) {
+              await reapFor(Number(st.bytes || 0));
+              plan = planDiskJoin(st.bytes, freeDiskBytes('/tmp'), DISK_JOIN_OPTS);
+            }
             if (!plan.ok) {
               const reason = `مجموعة كاملة (${st.parts.length} جزء، ${gb} جيجا) — ${plan.reason}`;
               log(`  ⏭ ${label} — ${reason}`);
@@ -764,12 +783,23 @@ export function createRuntime(envIn) {
           for (const cp of cachePaths) {
             try {
               if (isArch && !tight) {
+                retained.keep(cp, sizeOfFile(cp));
                 log(`  ♻️ ${label} — نسخة السيرفر محفوظة لمرور التغطية (مفيش تنزيل تاني)`);
                 continue;
               }
-              if (Number(await store.countByFileId(job.file_id)) > 1) continue;
-              if (dropCachedCopy(cp)) log(`  🧹 ${label} — نسخة السيرفر اتشالت بعد ما الملف خلص`);
+              if (Number(await store.countByFileId(job.file_id)) > 1) { retained.keep(cp, sizeOfFile(cp)); continue; }
+              if (dropCachedCopy(cp)) {
+                retained.forget(cp);
+                log(`  🧹 ${label} — نسخة السيرفر اتشالت بعد ما الملف خلص`);
+              }
             } catch { /* المسح مش مشكلة توقّف شغل */ }
+          }
+        } else if (cachePaths.length) {
+          // ملف ما خلصش (فشل أو اتخطى): نسخته بتفضل للمحاولة الجاية، وبنسجلها
+          // عشان تتشال لو المساحة ضاقت في تشغيل طويل بدل ما الملفات الكبيرة
+          // تتخطى "مفيش مساحة" والنسخ القديمة قاعدة على الديسك.
+          for (const cp of cachePaths) {
+            try { retained.keep(cp, sizeOfFile(cp)); } catch { /* مش قاتل */ }
           }
         }
       }

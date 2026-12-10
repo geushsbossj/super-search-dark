@@ -32,5 +32,35 @@ ok('مساحة مش معروفة = ما نمنعش', await g3.reserve(999 * GB))
 
 ok('الأرضية الافتراضية 25 جيجا', SPACE_FLOOR_BYTES === 25 * GB, String(SPACE_FLOOR_BYTES));
 
+// الأرضية بتحفظ: الحارس بيفك النسخ المحفوظة بدل ما يستنى على الفاضي ويخلّي
+// الملف يتخطى "مفيش مساحة". ده اللي كان بيحصل في التشغيل الطويل.
+let free4 = 10 * GB;
+let clock4 = 0;
+let reaped = 0;
+const g4 = createSpaceGuard({
+  freeBytes: () => free4,
+  floorBytes: 25 * GB,
+  maxWaitMs: 10000,
+  sleep: async (ms) => { clock4 += ms; },
+  now: () => clock4,
+  reap: async (need) => { reaped += 1; free4 += 30 * GB; },
+});
+ok('بيفك النسخ ويعدّي بدل ما يتخطى', await g4.reserve(4 * GB));
+ok('النسخ اتفكت مرة واحدة', reaped === 1, String(reaped));
+ok('الفاضي فوق الأرضية بعد الفك', free4 - g4.reserved >= 25 * GB, String(free4));
+
+// لو الفك مش كافي: بيستنى وبعدين يفشل (ما بيلفّش للأبد)
+let free5 = 5 * GB;
+let clock5 = 0;
+const g5 = createSpaceGuard({
+  freeBytes: () => free5,
+  floorBytes: 25 * GB,
+  maxWaitMs: 6000,
+  sleep: async () => { clock5 += 2000; },
+  now: () => clock5,
+  reap: async () => {},
+});
+ok('فك مش كافي = فشل بعد الوقت', (await g5.reserve(9 * GB)) === false);
+
 console.log(`\n${pass} pass · ${fail} fail`);
 process.exit(fail ? 1 : 0);

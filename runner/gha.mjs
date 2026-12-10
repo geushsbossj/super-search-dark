@@ -22,6 +22,7 @@ import { replanUnsupported } from '../src/core/replan.js';
 import { recoveryMinutes, shouldAnnounceRecovery, recoveryMessage } from '../src/core/recovery.js';
 import { dispatchAndVerify } from '../src/core/chain.js';
 import { freeDiskBytes, redactToken } from '../src/adapters/tg-download.mjs';
+import { memLine } from './mem-line.mjs';
 import { keyFromEnv, encryptBuffer, decryptBuffer } from './state-crypto.mjs';
 import { createHash } from 'node:crypto';
 import { createCorpus } from './corpus.mjs';
@@ -1150,15 +1151,30 @@ async function main() {
 
   // نبضة حياة: بتتكتب كل دقيقتين وبتتحفظ، عشان الـ watchdog يعرف البوت حي
   // من غير ما يعتمد على إن فيه شغل بيحصل.
+  // سطر قبل كل خطوة في النبضة: الصمت الطويل بعد ملف كبير كان بيبان كإن
+  // العملية ماتت من غير سبب. السطر ده بيقول العملية كانت جوه أنهي خطوة
+  // بالظبط، ووقت الخطوة بيتكتب لو عدّى 20 ثانية.
+  // (بيبدأ بـ "نبضة" عشان حارس التعليق ما يعدّهوش شغل حقيقي.)
+  const beatStep = async (name, fn) => {
+    const t0 = Date.now();
+    log(`نبضة/${name}: بدأ`);
+    try { return await fn(); } finally {
+      const d = (Date.now() - t0) / 1000;
+      if (d >= 20) log(`نبضة/${name}: خلص بعد ${d.toFixed(1)} ث`);
+    }
+  };
+
   const beat = async () => {
     try {
       await store.setSetting('heartbeat', String(Math.floor(Date.now() / 1000)));
-      await saveAll();
-      await progressTick();
-      await corpusTick();
+      await beatStep('حفظ', () => saveAll());
+      await beatStep('عد', () => progressTick());
+      await beatStep('كوربس', () => corpusTick());
       // دمج شرائح الشغل كل نبضة، مش بس عند البداية: الشغلانة الأساسية هي
       // الكاتب الوحيد، فنتيجة الشغلانات المتوازية بتوصل في دقيقتين
-      if (!SLICE) { try { await mergeSliceBranches(); } catch { /* مش قاتل */ } }
+      if (!SLICE) {
+        await beatStep('شرائح', async () => { try { await mergeSliceBranches(); } catch { /* مش قاتل */ } });
+      }
     } catch (err) {
       log(`نبضة فشلت: ${String(err?.message || err).slice(0, 120)}`);
     }
@@ -1190,7 +1206,7 @@ async function main() {
           log(`بحث اختبار فشل: ${String(err?.message || err).slice(0, 120)}`);
         }
       }
-      log(`نبضة: ${st.total} ملف · مستني ${st.pending} · شغال ${st.working} · نص في الطابور ${st.text.queued}`);
+      log(`نبضة: ${st.total} ملف · مستني ${st.pending} · شغال ${st.working} · نص في الطابور ${st.text.queued} · ${memLine()}`);
       // أرقام النطاق بس (مفيش أسماء ملفات: اللوج بيقراه أي حد)
       if (scope) {
         const t = await store.lineTotal(scope);
