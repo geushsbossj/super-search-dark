@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { once } from 'node:events';
 
 /**
  * السيرفر المحلي شغال في كونتينر، والمسار اللي بيرجّعه في getFile مسار جوّه
@@ -233,7 +234,12 @@ export async function downloadFileToPath({ api, token, fileId, dest, fetchImpl =
   // سقف وقت على جسم التنزيل نفسه: الاتصال اللي بيسكت بيفضل ماسك الشغلانة
   // للأبد، والملف بيتحسب شغال وهو مش شغال. مع السقف ده القطع بيترمي والـ
   // withRetry بيجرّب من جديد بدل ما الملف يعلّق الطابور.
-  const dlSignal = () => AbortSignal.timeout(Number(process.env.TG_DL_TIMEOUT_MS || 1200000));
+  // ⚠️ السقف الكلي واسع، واللي بيشتغل فعلاً حارس السكوت (3 دقايق بدون
+  // بايتات): التنزيل اللي بيعلّق بيتقطع وبيترجع المحاولة، ومش بيسيب البوت
+  // كله يستنى 20 دقيقة لحد ما الحارس الكبير يعيد التشغيل من الأول.
+  const overallMs = Number(process.env.TG_DL_TIMEOUT_MS || 3600000);
+  const idleMs = Number(process.env.TG_DL_IDLE_MS || 180000);
+  const dlSignal = () => AbortSignal.timeout(overallMs);
   let dl = await fetchImpl(`${base}/file/bot${token}/${path}`, { signal: dlSignal() });
   // المسار المطلق مش دايماً مقبول في الرابط؛ الشكل اللي السيرفر بيخدم بيه
   // هو آخر جزئين (documents/file_x). بنجرّبه قبل ما نستسلم.
@@ -248,7 +254,7 @@ export async function downloadFileToPath({ api, token, fileId, dest, fetchImpl =
       throw new Error(`تحميل الملف فشل ${dl.status} · ${redactToken(String(err?.message || err)).slice(0, 60)}`);
     }
   }
-  await pipeline(Readable.fromWeb(dl.body), createWriteStream(dest));
+  await streamBodyToFile(dl.body, dest, { idleMs, totalMs: overallMs });
   // تنزيل اتقطع في النص من غير ما يرمي خطأ: الملف بيوصل ناقص، و7z بعدها
   // بيقول "Is not archive" والملف كله بيتحسب فاشل بدل ما ينزّل تاني.
   // بنقارن بالحجم اللي تيليجرام قاله، والقارئ بيجرّب من جديد.
@@ -259,13 +265,76 @@ export async function downloadFileToPath({ api, token, fileId, dest, fetchImpl =
 }
 
 /**
+ * تنزيل جسم الرد على الديسك مع حارس سكوت: التنزيل اللي بيقف عن استقبال
+ * بايتات بيتقطع بعد دقايق قليلة وبيترجع المحاولة، بدل ما يقعد ماسك الشغلانة
+ * 20 دقيقة لحد ما الحارس الكبير يقتل التشغيل كله.
+ *
+ * السقف الكلي واسع (الملفات الكبيرة legitimately بطيئة)، والسقف اللي بيشتغل
+ * فعلاً هو سكوت البايتات.
+ * @returns {Promise<number>} عدد البايتات المكتوبة
+ */
+export async function streamBodyToFile(body, dest, { idleMs = 180000, totalMs = 3600000, onByte = null } = {}) {
+  const reader = body.getReader();
+  const out = createWriteStream(dest);
+  // ⚠️ من غير الهاندلر ده، تدمير الستريم بسبب السكوت بيرمي 'error' غير
+  // متعالج ويقتل العملية كلها. الخطأ بيوصل للمتصل من الـ catch تحت.
+  out.on('error', () => {});
+  let bytes = 0;
+  let idleTimer = null;
+  let totalTimer = null;
+  let abortErr = null;
+  const killer = () => {
+    if (abortErr) return;
+    abortErr = new Error('IDLE التنزيل ساكت — مفيش بايتات');
+    try { reader.cancel(abortErr).catch(() => {}); } catch { /* مش مشكلة */ }
+    try { out.destroy(); } catch { /* مش مشكلة */ }
+  };
+  const bump = () => {
+    if (idleTimer) clearTimeout(idleTimer);
+    // ⚠️ من غير unref: التنزيل الشغال لازم يخلّي العملية صاحية لحد ما
+    // يتقطع أو يخلص.
+    idleTimer = setTimeout(killer, Math.max(1, Number(idleMs) || 180000));
+  };
+  if (totalMs > 0) {
+    totalTimer = setTimeout(() => {
+      if (abortErr) return;
+      abortErr = new Error('IDLE مهلة التنزيل الكلية خلصت');
+      try { reader.cancel(abortErr).catch(() => {}); } catch { /* مش مشكلة */ }
+      try { out.destroy(); } catch { /* مش مشكلة */ }
+    }, Number(totalMs));
+  }
+  bump();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (abortErr) throw abortErr;
+      if (done) break;
+      const buf = Buffer.from(value);
+      bytes += buf.length;
+      if (onByte) { try { onByte(bytes); } catch { /* مش مهم */ } }
+      if (!out.write(buf)) await once(out, 'drain');
+      bump();
+    }
+    await new Promise((resolve, reject) => { out.end((err) => (err ? reject(err) : resolve())); });
+    if (abortErr) throw abortErr;
+    return bytes;
+  } catch (err) {
+    try { out.destroy(); } catch { /* مش مشكلة */ }
+    throw abortErr || err;
+  } finally {
+    if (idleTimer) clearTimeout(idleTimer);
+    if (totalTimer) clearTimeout(totalTimer);
+  }
+}
+
+/**
  * محاولات على أي تنزيل: ملفين ليهم نفس file_id بيتشاركوا كاش السيرفر المحلي،
  * وأول واحد بيشيل الملف بعد القراية، فالتاني بياخد ENOENT. ده مش خطأ في الملف.
  */
 // "fetch failed" هو اللي undici بيرميه لما الاتصال بيتقطع في نص التنزيل.
 // الملف الكبير بياخد دقايق، والقطعة اللي بتفشل في الآخر بتخلي السيرفر
 // محتفظ بالملف، فالمحاولة اللي بعدها بتيجي من الكاش على طول.
-const TRANSIENT = /ENOENT|temporarily unavailable|wrong file_id|ETIMEDOUT|ECONNRESET|socket hang up|fetch failed|UND_ERR|other side closed|aborted|SHORT|EMPTY_PART/i;
+const TRANSIENT = /ENOENT|temporarily unavailable|wrong file_id|ETIMEDOUT|ECONNRESET|socket hang up|fetch failed|UND_ERR|other side closed|aborted|SHORT|EMPTY_PART|IDLE/i;
 
 export async function withRetry(fn, { attempts = 10, delayMs = 3000, fixedDelay = false } = {}) {
   let lastErr = null;
@@ -280,6 +349,9 @@ export async function withRetry(fn, { attempts = 10, delayMs = 3000, fixedDelay 
       // مش متاح بعد 3 محاولات، المشكلة في الملف نفسه مش في الشبكة: بنسيب
       // الطابور يأجله بدل ما نحرق 12 دقيقة على الفاضي.
       if (/wrong file_id|temporarily unavailable/i.test(msg) && attempt >= 3) throw err;
+      // التنزيل اللي بيسكت مرتين ورا بعض مش هيقوم في المحاولة العاشرة:
+      // بنسيب الملف يرجع الطابور بدل ما نحرق نص ساعة عليه.
+      if (/IDLE/i.test(msg) && attempt >= 2) throw err;
       const wait = fixedDelay ? delayMs : delayMs * attempt;
       await new Promise((r) => setTimeout(r, wait));
     }

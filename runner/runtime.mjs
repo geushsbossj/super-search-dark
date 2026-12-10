@@ -673,7 +673,9 @@ export function createRuntime(envIn) {
         // بعد 4 محاولات بنسجّله فشل بسبب واضح بدل ما يفضل يلف في الطابور.
         // أي عطل مؤقت (شبكة أو ملف مش متاح) بيرجع الطابور بتأجيل — ما ينفعش
         // يتحوّل لـ failed بسبب غلطة شبكة في الفحص السريع.
-        if (/wrong file_id|temporarily unavailable|fetch failed|ECONNRESET|ETIMEDOUT|socket hang up|UND_ERR|other side closed|aborted|ENOENT|مش متاح/i.test(reason)) {
+        // IDLE = التنزيل سكت لحد ما اتقطع: مؤقت زي أي عطل شبكة، بيتأجل
+        // وبيترجع، وبعد 3 مرات بيتسجّل محتاج مراجعة بدل ما يعلّق الطابور.
+        if (/wrong file_id|temporarily unavailable|fetch failed|ECONNRESET|ETIMEDOUT|socket hang up|UND_ERR|other side closed|aborted|ENOENT|مش متاح|IDLE/i.test(reason)) {
           // العدّاد محفوظ في الداتابيز (attempts) عشان يفضل بين التشغيلات: ملف
           // ميت ما ياخدش 20 دقيقة من كل ساعة على الفاضي. الاستنى بيكبر: 15، 30، 60، 120…
           const tries = Number(job.attempts || 0) + 1;
