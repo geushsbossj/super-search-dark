@@ -369,8 +369,17 @@ export function createSqlStore(db, options = {}) {
         -- الترتيب جوه كل مجموعة بالـ id عشان أجزاء المجموعة تتسحب بالترتيب.
         -- الترتيب بالـ id: أجزاء المجموعة لازم تتسحب بترتيبها (اللزق بيعتمد
         -- على كده). أولوية الجديد بتتظبط في القسم اللي فوق، مش بالترتيب ده.
-        ORDER BY (CASE WHEN COALESCE(text_chars, 0) < 20000 THEN 0 ELSE 1 END),
+        -- الأحدث من ساعة الأول: الملف اللي المالك رافعه دلوقتي يتقرا على طول
+        -- مهما كان حجمه (ده "الجديد الأول" اللي طلبه).
+        ORDER BY (CASE WHEN COALESCE(added_at, 0) >= ${Math.floor(Date.now() / 1000) - 3600} THEN 0 ELSE 1 END),
+                 (CASE WHEN COALESCE(text_chars, 0) < 20000 THEN 0 ELSE 1 END),
                  (CASE WHEN COALESCE(text_chars, 0) > 0 AND COALESCE(corpus_at, 0) = 0 THEN 0 ELSE 1 END),
+                 -- الصغير قبل الكبير: العدّ اللي بيتابع المالك بيزيد بسرعة،
+                 -- والعماليق (جيجا وجيجا) آخر الطابور. نفس الشغل بالظبط،
+                 -- بس التقدّم اللي بيشوفه بيبان. أجزاء المجموعة بتتسحب
+                 -- بترتيبها من قايمة المجموعة نفسها، فالترتيب ده ما بيكسرهاش.
+                 (CASE WHEN COALESCE(size, 0) >= 1073741824 THEN 1 ELSE 0 END) ASC,
+                 COALESCE(size, 0) ASC,
                  id ASC
         LIMIT ?`,
       now(), ...(chatId ? [Number(chatId)] : []), limit,
