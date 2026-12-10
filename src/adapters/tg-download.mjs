@@ -133,6 +133,20 @@ export function requestJson(url, { method = 'GET', body = null, timeoutMs = 0 } 
   });
 }
 
+
+/**
+ * سطر انتظار دوري طول ما الطلب لسه معلّق.
+ * ⚠️ السيرفر المحلي بينزّل الملف من تيليجرام قبل ما يرد على getFile (469
+ * ثانية في القياس لملف 4 جيجا). الفترة دي كان البوت ساكت خالص، وحارس التعليق
+ * كان بيفتكر إن مفيش شغل ويقفل التشغيل. السطر ده بيقول إنه مستني فعلًا.
+ */
+export async function withWaitLog(promise, onWait, everyMs = 30000) {
+  if (typeof onWait !== 'function') return promise;
+  const t = setInterval(() => { try { onWait(); } catch { /* اللوج مش قاتل */ } }, Math.max(1000, Number(everyMs) || 30000));
+  if (t.unref) t.unref();
+  try { return await promise; } finally { clearInterval(t); }
+}
+
 /** getFile بس: بنستخدم fetch لو الاختبار بمرّر نسخة وهمية، وغير كده طلب من غير سقف وقت. */
 async function getFileInfo(base, token, fileId, fetchImpl) {
   const url = `${base}/bot${token}/getFile`;
@@ -156,9 +170,9 @@ async function getFileInfo(base, token, fileId, fetchImpl) {
  * @param {{api?:string, token:string, fileId:string, fetchImpl?:Function}} o
  * @returns {Promise<Buffer>}
  */
-export async function downloadFile({ api, token, fileId, fetchImpl = fetch }) {
+export async function downloadFile({ api, token, fileId, fetchImpl = fetch, onWait = null }) {
   const base = String(api || 'https://api.telegram.org').replace(/\/+$/, '');
-  const info = await getFileInfo(base, token, fileId, fetchImpl);
+  const info = await withWaitLog(getFileInfo(base, token, fileId, fetchImpl), onWait);
   if (!info?.ok) throw new Error(info?.description || 'getFile فشل');
 
   const path = String(info.result?.file_path || '');
@@ -227,9 +241,9 @@ export async function copyFileWithProgress(src, dest, { onByte = null, everyMs =
  * مع السيرفر المحلي الملف على الديسك أصلاً، فبننسخه بدل ما نقراه كله.
  * @returns {Promise<number>} حجم الملف الناتج بالبايت
  */
-export async function downloadFileToPath({ api, token, fileId, dest, fetchImpl = fetch, exec = execFileSync, onPath = null, onByte = null }) {
+export async function downloadFileToPath({ api, token, fileId, dest, fetchImpl = fetch, exec = execFileSync, onPath = null, onByte = null, onWait = null }) {
   const base = String(api || 'https://api.telegram.org').replace(/\/+$/, '');
-  const info = await getFileInfo(base, token, fileId, fetchImpl);
+  const info = await withWaitLog(getFileInfo(base, token, fileId, fetchImpl), onWait);
   if (!info?.ok) throw new Error(info?.description || 'getFile فشل');
 
   const path = String(info.result?.file_path || '');

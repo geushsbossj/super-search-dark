@@ -487,8 +487,11 @@ export function createRuntime(envIn) {
           log(`  💾 ${label} — ملف ${mb} ميجا: بننزّله على الديسك (فاضي ${Math.floor(freeB / 1048576)} ميجا)`);
           // الملف الكبير: السيرفر المحلي ممكن يقول "مش متاح دلوقتي" وهو بينزّله
           // من داتا سنتر تيليجرام. بنستنى لحد 6 دقايق قبل ما نسيب الملف.
+          // سطر انتظار طول ما السيرفر المحلي بيجيب الملف من تيليجرام: من غير
+          // السطر ده البوت كان بيسكت دقايق، وحارس التعليق كان بيقفل التشغيل.
+          const onWait = () => log(`  ⏳ ${label} — بنستنى السيرفر يجيب الملف`);
           const bigTry = () => withRetry(() => downloadFileToPath({
-            api: apiBase, token: env.TELEGRAM_BOT_TOKEN, fileId: job.file_id, dest, onPath: notePath,
+            api: apiBase, token: env.TELEGRAM_BOT_TOKEN, fileId: job.file_id, dest, onPath: notePath, onWait,
           }), { attempts: Number(env.BIG_RETRY_ATTEMPTS || 24), delayMs: 15000, fixedDelay: true });
           // الملف الكبير: بنطبع البايتات اللي وصلت فعلًا على الديسك (الملف
           // بتاعنا + كاش السيرفر المحلي اللي بينزّل من تيليجرام في الأول).
