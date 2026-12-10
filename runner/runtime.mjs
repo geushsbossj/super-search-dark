@@ -618,7 +618,15 @@ export function createRuntime(envIn) {
               const saved = shardFile && corp.addShardedFromPath
                 ? await corp.addShardedFromPath(job.uid, shardFile, meta)
                 : await corp.addSharded(job.uid, text, meta);
-              if (saved.added) await store.markCorpus(job.uid);
+              if (saved.added) {
+                await store.markCorpus(job.uid);
+                // الأرقام المحفوظة بتتحدّث بالملف اللي اتضاف بس، عشان التشغيل
+                // الجاي ما يعدّش 175 مليون سطر من الأول.
+                try {
+                  const c = corp.counts ? corp.counts() : null;
+                  if (c) await store.setSetting('corpus_counts', JSON.stringify(c));
+                } catch { /* العدّ الكامل الجاي هيصحّحها */ }
+              }
             } finally {
               if (tempText) { try { rmSync(tempText, { force: true }); } catch { /* مش مشكلة */ } }
             }

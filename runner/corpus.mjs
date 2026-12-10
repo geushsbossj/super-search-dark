@@ -34,9 +34,14 @@ const SEG_FILE = (n) => `seg-${String(n).padStart(4, '0')}.db`;
 const SHARD_MIN_BYTES = Number(process.env.SHARD_MIN_BYTES || 20 * 1024 * 1024);
 const SEG_ASSET = (n) => `seg-${String(n).padStart(4, '0')}.enc`;
 
-export function openSegment(path) {
+// ⚠️ كاش الصفحات لكل اتصال: 64 ميجا × 282 قطعة = 18 جيجا لو العدّ لمس كل
+// قطعة. ده اللي كان بيخلّي التشغيل يتجمّد (الرام بتخلص والجهاز بيقلب على
+// الديسك). القطع المقفولة بتتقري بالترتيب، فكاش صغير كفاية؛ القطعة اللي
+// بتتبني بس هي اللي بتاخد كاش كبير.
+export function openSegment(path, opts = {}) {
   const db = new DatabaseSync(path);
-  db.exec('PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF; PRAGMA cache_size=-64000;');
+  const kb = Math.max(512, Math.floor(Number(opts.cacheKb) || 2000));
+  db.exec(`PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF; PRAGMA cache_size=-${kb};`);
   db.exec(`CREATE TABLE IF NOT EXISTS lines(
     id INTEGER PRIMARY KEY,
     uid TEXT NOT NULL,
@@ -99,7 +104,7 @@ export function createCorpus({
     const n = nextN++;
     const path = pathOf(n);
     if (existsSync(path)) rmSync(path, { force: true });
-    const db = openSegment(path);
+    const db = openSegment(path, { cacheKb: 64000 });
     current = { n, db, path, items: 0, bytes: 0 };
     segments.push(current);
     return current;
@@ -138,6 +143,8 @@ export function createCorpus({
       }
     }
     if (dropped) {
+      // قطعة اتشالت: الأرقام المحفوظة بقت غلط، فلازم عدّ كامل المرة الجاية
+      countsTrusted = false;
       try { await onManifest([...known.values()].sort((a, b) => a.n - b.n)); } catch { /* الحفظ الجاي هياخده */ }
     }
     segments.sort((a, b) => a.n - b.n);
@@ -489,7 +496,44 @@ export function createCorpus({
   const breathe = () => new Promise((r) => setImmediate(r));
   const YIELD_EVERY = 6;
 
+  // الأرقام بتتحفظ مع بصمة القطع، فالتشغيل الجاي بيستعملها على طول بدل ما
+  // يعدّ 175 مليون سطر من الأول كل مرة (ده اللي كان بيوقّف البوت).
+  let totalsCache = null;
+  let countsTrusted = true;
+
+  // بصمة القطع: أرقام القطع نفسها. أي إضافة، أي إعادة بناء، أي قطعة بتتشال
+  // بتغيّرها — فالأرقام المحفوظة ما بتفضلش شغالة على فهرس اتغيّر.
+  function fingerprint() {
+    return segments.map((s) => Number(s.n)).sort((a, b) => a - b).join(',');
+  }
+
+  function counts() {
+    if (!uidCharsCache || !totalsCache) return null;
+    return {
+      pieces: segments.length,
+      fingerprint: fingerprint(),
+      trusted: countsTrusted,
+      at: Date.now(),
+      totals: { books: totalsCache.books, lines: totalsCache.lines, chars: totalsCache.chars },
+      uidChars: Object.fromEntries(uidCharsCache),
+    };
+  }
+
+  // بترجّع true لو الأرقام المحفوظة بتنطبق على القطع اللي محمّلة دلوقتي بالظبط
+  function hydrateCounts(saved) {
+    if (!saved || saved.trusted === false) return false;
+    if (Number(saved.pieces) !== segments.length) return false;
+    if (String(saved.fingerprint ?? '') !== fingerprint()) return false;
+    const m = new Map();
+    for (const [k, v] of Object.entries(saved.uidChars || {})) m.set(String(k), Number(v) || 0);
+    const t = saved.totals || {};
+    uidCharsCache = m;
+    totalsCache = { books: Number(t.books) || m.size, lines: Number(t.lines) || 0, chars: Number(t.chars) || 0 };
+    return true;
+  }
+
   async function totals() {
+    if (totalsCache) return { ...totalsCache };
     const books = new Set();
     let lines = 0;
     let chars = 0;
@@ -504,7 +548,8 @@ export function createCorpus({
       i += 1;
       if (i % YIELD_EVERY === 0) await breathe();
     }
-    return { books: books.size, lines, chars };
+    totalsCache = { books: books.size, lines, chars };
+    return { ...totalsCache };
   }
 
   // كام حرف مفهرس لكل كتاب، من جوّه القطع: بيتجمّع مرة واحدة، وبعد كده
@@ -543,15 +588,37 @@ export function createCorpus({
 
   // بعد إضافة كتاب: زوّد عدده في الكاش بدل ما نصفّره. لو الكاش لسه ما اتعملش
   // بنسيبه فاضي، وأول uidChars() بيعدّ كل حاجة صح من الأول.
+  function sizeOfUid(segs, rawUid) {
+    let n = 0;
+    let c = 0;
+    for (const seg of segs) {
+      try {
+        const r = seg.db.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(length(text)), 0) AS c FROM lines WHERE uid = ?').get(String(rawUid));
+        n += Number(r?.n) || 0;
+        c += Number(r?.c) || 0;
+      } catch { /* مش قاتل */ }
+    }
+    return { lines: n, chars: c };
+  }
+
   function bumpUidChars(rawUid, segs) {
     if (!uidCharsCache) return;
     const k = String(rawUid);
-    uidCharsCache.set(k, Number(uidCharsCache.get(k) || 0) + charsOfUid(segs, rawUid));
+    const had = uidCharsCache.has(k);
+    const sz = sizeOfUid(segs, rawUid);
+    uidCharsCache.set(k, Number(uidCharsCache.get(k) || 0) + sz.chars);
+    // الإجماليات بتتحدّث بنفس الفرق، مش بتتعاد من الأول
+    if (totalsCache) {
+      totalsCache.chars += sz.chars;
+      totalsCache.lines += sz.lines;
+      if (!had) totalsCache.books += 1;
+    }
   }
 
   // كل الكتب اللي نصها موجود فعلاً في القطع المحمّلة. ده اللي بيتقارن بيه
   // اللي البوت فاكره إنه محفوظ.
   async function knownUids() {
+    if (uidCharsCache) return new Set(uidCharsCache.keys());
     const out = new Set();
     let i = 0;
     for (const seg of segments) {
@@ -568,6 +635,7 @@ export function createCorpus({
   // بس العلامة بتاعته ما اتكتبتش في الداتابيز)
   function has(uid) {
     const key = String(uid);
+    if (uidCharsCache) return uidCharsCache.has(key);
     for (const seg of segments) {
       try {
         if (seg.db.prepare('SELECT 1 FROM lines WHERE uid = ? LIMIT 1').get(key)) return true;
@@ -704,5 +772,5 @@ export function createCorpus({
     return { added: true, lines: total, segments: made.length };
   }
 
-  return { load, add, addSharded, addShardedFromPath, close, flush, search, stats, totals, knownUids, uidChars, bumpUidChars, files, has, _segments: segments, _dir: dir };
+  return { load, add, addSharded, addShardedFromPath, close, flush, search, stats, totals, knownUids, uidChars, bumpUidChars, counts, hydrateCounts, files, has, _segments: segments, _dir: dir };
 }

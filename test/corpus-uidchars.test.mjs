@@ -59,13 +59,18 @@ try {
   // 4) العدّ بيسيب فرصة للعملية تتنفّس: أي شغل مستني في الطابور لازم يلحق
   // يشتغل قبل ما العدّ يخلص، مش بعده. بنشوف الترتيب مش الوقت.
   for (let k = 0; k < 10; k += 1) await corpus.add(`seg-${k}`, body(`س${k}`, 120));
+  // العدّ اللي بيمشي فعلاً على القطع هو اللي لازم يتنفّس: بنعمل نسخة جديدة
+  // من غير أرقام محفوظة، لأن النسخة اللي معاها كاش بترجّع على طول.
+  const scanner = createCorpus({ dir, manifest: manifest.slice() });
+  await scanner.load();
   const order = [];
   const pending = new Promise((r) => setImmediate(() => { order.push('immediate'); r(); }));
   order.push('scan-start');
-  await corpus.totals();
+  await scanner.totals();
   order.push('scan-end');
   await pending;
   ok('العدّ بيسيب الطابور يتنفّس', order.indexOf('immediate') > -1 && order.indexOf('immediate') < order.indexOf('scan-end'), order.join(','));
+  await scanner.close();
 
   await corpus.close();
 } finally {

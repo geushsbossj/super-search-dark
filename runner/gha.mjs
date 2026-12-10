@@ -586,10 +586,35 @@ async function main() {
     }
     const cs = corpus.stats();
     log(`كوربس: ${cs.segments} قطعة · ${cs.items} ملف · ${(cs.bytes / 1048576).toFixed(1)} ميجا (اتحمل ${corpusLoaded.loaded}، فشل ${corpusLoaded.failed})`);
-    // العدّ الحقيقي من جوّه القطع: كام كتاب وكام حرف بيتلاقوه بالبحث دلوقتي
+    // العدّ الحقيقي من جوّه القطع: كام كتاب وكام حرف بيتلاقوه بالبحث دلوقتي.
+    // ⚠️ العدّ الكامل بيمشي على كل القطع (282 قطعة · 175 مليون سطر) وبياكل
+    // دقايق وبيلمس كل قطعة. كان بيتعمل كل تشغيل، والتشغيل بيتجمّد في نصّه
+    // قبل ما يبني أي ملف. فبنحفظ الأرقام مع بصمة القطع، وبنستعملها على طول
+    // طول ما القطع ما اتغيّرتش؛ وبنعدّ من الأول بس لما القطع تتغيّر أو قطعة
+    // تنزيلها يفشل.
+    const COUNTS_KEY = 'corpus_counts';
     try {
-      const t = corpus.totals ? await corpus.totals() : null;
-      if (t) log(`كوربس حقيقي: ${t.books} كتاب · ${t.lines} سطر · ${t.chars} حرف`);
+      let saved = null;
+      try {
+        const raw = await store.getSetting(COUNTS_KEY);
+        if (raw) saved = JSON.parse(raw);
+      } catch { saved = null; }
+      const hydrated = saved && corpus.hydrateCounts ? corpus.hydrateCounts(saved) : false;
+      if (hydrated) {
+        const t = await corpus.totals();
+        log(`كوربس حقيقي: ${t.books} كتاب · ${t.lines} سطر · ${t.chars} حرف (من العدّ المحفوظ — القطع ما اتغيّرتش)`);
+      } else {
+        const startedAt = Date.now();
+        const t = corpus.totals ? await corpus.totals() : null;
+        if (t) {
+          try { await corpus.uidChars(); } catch { /* مش قاتل */ }
+          log(`كوربس حقيقي: ${t.books} كتاب · ${t.lines} سطر · ${t.chars} حرف (عدّ كامل في ${Math.round((Date.now() - startedAt) / 1000)} ث)`);
+          try {
+            const c = corpus.counts ? corpus.counts() : null;
+            if (c) await store.setSetting(COUNTS_KEY, JSON.stringify(c));
+          } catch { /* التشغيل الجاي هيعدّ من الأول */ }
+        }
+      }
     } catch { /* مش قاتل */ }
     // اللي البوت فاكره محفوظ ونصه مش في القطع فعلاً: بنشيل علامته، ودورة
     // الطابور بعد كده بترجّعه يتقرا ويتفهرس من جديد بدل ما يفضل ضايع.
