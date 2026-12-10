@@ -121,13 +121,15 @@ export function createCorpus({
       if (!existsSync(path)) {
         if (!download || !meta.asset) { failed += 1; continue; }
         try {
-          const enc = await download(meta.asset);
+          // الاسم بيتنادي مع الـ id: لو الـ id اللي في المانيڤست بقى قديم
+          // (قطعة اترفعت على ريلز تاني)، التخزين بيدوّر عليها بالاسم.
+          const enc = await download(meta.asset, SEG_ASSET(n));
           writeFileSync(path, gunzipSync(enc));
         } catch (err) {
           failed += 1;
           dropped += 1;
-          known.delete(n); // قطعة اتمسحت من الريلز: بنشيلها من المانيڤست بدل ما تفشل كل تشغيل
-          log(`⚠️ قطعة ${n} مش رجعت — اتشالت من المانيڤست: ${String(err?.message || err).slice(0, 100)}`);
+          known.delete(n); // قطعة مش موجودة في أي ريلز: بنشيلها من المانيڤست بدل ما تفشل كل تشغيل
+          log(`❌ قطعة ${n} مش موجودة في أي ريلز — اتشالت من المانيڤست: ${String(err?.message || err).slice(0, 120)}`);
           continue;
         }
       }

@@ -4,68 +4,58 @@
 // كله (1 جيجا نصيحة، والملف الواحد 100 ميجا)، والكوربس هيكبر أضعاف كده.
 // الـ Releases بتاخد ملفات لحد 2 جيجا للقطعة، ومش بتتحسب على حجم الريبو.
 //
+// ⚠️ الريلز الواحد ليه سقف 1000 ملف، والفهرس بيعدّيه. فبنكتب على أكتر من
+// ريلز: الأول باسم `corpus-<chat>`، ولما يقرب يمتلي بنفتح `corpus-<chat>-2`
+// وبعده -3 وهكذا. المانيڤست بيفضل يقول رقم القطعة، والقطعة بتتدوّر بالاسم
+// في كل الريلز لو الـ id اللي في المانيڤست مش لاقيها.
+//
 // القطع مشفّرة قبل الرفع بنفس مفتاح الحالة (STATE_KEY)، فاللي بيتحمل من
 // الريبو العام بايتات مش مقروءة.
-export function githubReleaseStore({ repo, token, tag = 'corpus', api = 'https://api.github.com', uploadApi = 'https://uploads.github.com', log = () => {} } = {}) {
+export function githubReleaseStore({
+  repo,
+  token,
+  tag = 'corpus',
+  api = 'https://api.github.com',
+  uploadApi = 'https://uploads.github.com',
+  log = () => {},
+  fetchImpl = fetch,
+  maxAssetsPerRelease = Number(process.env.REVEN_RELEASE_MAX_ASSETS || 900),
+} = {}) {
   if (!repo || !token) {
-    return { upload: null, download: null, available: false };
+    return { upload: null, download: null, list: null, available: false };
   }
   const headers = {
     Authorization: `Bearer ${token}`,
     Accept: 'application/vnd.github+json',
-    'X-GitHub-Api-Version': '2022-11-28',
+    'X-Api-Version': '2022-11-28',
     'User-Agent': 'reven-archive-bot',
   };
-  let releaseId = null;
+  const baseTag = tag;
+  const cap = Math.max(1, Number(maxAssetsPerRelease) || 900);
+  const tagFor = (i) => (i === 1 ? baseTag : `${baseTag}-${i}`);
+  let current = null; // { index, id, tag, assets }
 
-  async function ensureRelease() {
-    if (releaseId) return releaseId;
-    const got = await fetch(`${api}/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`, { headers });
-    if (got.ok) {
-      const body = await got.json();
-      releaseId = body.id;
-      return releaseId;
-    }
-    const made = await fetch(`${api}/repos/${repo}/releases`, {
+  async function findRelease(t) {
+    const res = await fetchImpl(`${api}/repos/${repo}/releases/tags/${encodeURIComponent(t)}`, { headers });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`سؤال الريلز ${t} فشل: ${res.status}`);
+    return res.json();
+  }
+
+  async function createRelease(t) {
+    const made = await fetchImpl(`${api}/repos/${repo}/releases`, {
       method: 'POST',
       headers: { ...headers, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tag_name: tag, name: 'corpus segments', body: 'قطع فهرس النص الكامل (مشفّرة)', draft: false, prerelease: false }),
+      body: JSON.stringify({ tag_name: t, name: `corpus segments ${t}`, body: 'قطع فهرس النص الكامل (مشفّرة)', draft: false, prerelease: false }),
     });
     if (!made.ok) throw new Error(`إنشاء الـ release فشل: ${made.status}`);
-    const body = await made.json();
-    releaseId = body.id;
-    return releaseId;
+    return made.json();
   }
 
-  // سقف زمني صريح للرفع: الجسم لما يقف عن الإرسال بيفضل ماسك الاتصال،
-  // والتشغيل كله بيقف معاه. دلوقتي الرفع بيتقطع ويرجع خطأ، واللي فوقه
-  // بيعيد المحاولة.
-  const UPLOAD_TIMEOUT_MS = Number(process.env.REVEN_UPLOAD_TIMEOUT_MS || 8 * 60 * 1000);
-  async function upload(name, buffer) {
-    const id = await ensureRelease();
-    const url = `${uploadApi}/repos/${repo}/releases/${id}/assets?name=${encodeURIComponent(name)}`;
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { ...headers, 'Content-Type': 'application/octet-stream' },
-      body: buffer,
-      signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
-    });
-    if (!res.ok) {
-      const t = await res.text().catch(() => '');
-      throw new Error(`رفع ${name} فشل: ${res.status} ${t.slice(0, 120)}`);
-    }
-    const body = await res.json();
-    log(`☁️ قطعة ${name} اترفعت (${(Number(body.size || buffer.length) / 1048576).toFixed(1)} ميجا)`);
-    return { asset: String(body.id), bytes: Number(body.size || buffer.length) };
-  }
-
-  // قايمة اللي مرفوع فعلاً. المانيڤست اللي في الداتابيز بيفقد قطع لما التشغيل
-  // بيتقفل في نص الحفظ، والقطع بتفضل على الريلز — فبنقرا الريلز ونكمّل الناقص.
-  async function list() {
-    const id = await ensureRelease();
+  async function assetsOf(id) {
     const out = [];
-    for (let page = 1; page <= 20; page += 1) {
-      const res = await fetch(`${api}/repos/${repo}/releases/${id}/assets?per_page=100&page=${page}`, { headers });
+    for (let page = 1; page <= 30; page += 1) {
+      const res = await fetchImpl(`${api}/repos/${repo}/releases/${id}/assets?per_page=100&page=${page}`, { headers });
       if (!res.ok) throw new Error(`قايمة القطع فشلت: ${res.status}`);
       const body = await res.json();
       if (!Array.isArray(body) || !body.length) break;
@@ -75,14 +65,166 @@ export function githubReleaseStore({ repo, token, tag = 'corpus', api = 'https:/
     return out;
   }
 
-  async function download(assetId) {
-    const res = await fetch(`${api}/repos/${repo}/releases/assets/${assetId}`, {
-      headers: { ...headers, Accept: 'application/octet-stream' },
-      redirect: 'follow',
-    });
-    if (!res.ok) throw new Error(`تنزيل القطعة ${assetId} فشل: ${res.status}`);
-    return Buffer.from(await res.arrayBuffer());
+  async function countAssets(id) {
+    return (await assetsOf(id)).length;
   }
 
-  return { upload, download, list, available: true, _reset: () => { releaseId = null; } };
+  // أول ريلز لسه فيه مكان. لو الحالي امتلى، بنفتح اللي بعده — ومش بنلمس
+  // ولا نمسح أي ريلز قديم.
+  async function writableRelease() {
+    if (current && current.assets < cap) return current;
+    const start = current ? current.index + 1 : 1;
+    for (let i = start; i <= start + 50; i += 1) {
+      const t = tagFor(i);
+      const rel = (await findRelease(t)) || (await createRelease(t));
+      const n = await countAssets(rel.id);
+      current = { index: i, id: rel.id, tag: t, assets: n };
+      if (n < cap) {
+        if (i > 1) log(`🧺 ريلز جديد للقطع: ${t} (${n} قطعة فيه)`);
+        return current;
+      }
+      log(`🧺 ${t} مليان (${n} قطعة) — بنفتح اللي بعده`);
+    }
+    throw new Error('مفيش ريلز فيه مكان للقطع');
+  }
+
+  async function findAsset(releaseId, name) {
+    for (let page = 1; page <= 30; page += 1) {
+      const res = await fetchImpl(`${api}/repos/${repo}/releases/${releaseId}/assets?per_page=100&page=${page}`, { headers });
+      if (!res.ok) throw new Error(`دوران على ${name} فشل: ${res.status}`);
+      const body = await res.json();
+      if (!Array.isArray(body) || !body.length) break;
+      const hit = body.find((a) => String(a.name) === String(name));
+      if (hit) return hit;
+      if (body.length < 100) break;
+    }
+    return null;
+  }
+
+  // كل الريلز بتاعتنا، بالترتيب. الوقوف عند أول رقم مش موجود: الريلز
+  // بتتعمل بالترتيب فمفيش فراغات.
+  async function ourReleases() {
+    const out = [];
+    const last = Math.max(1, current ? current.index : 1);
+    for (let i = 1; i <= Math.min(200, last + 100); i += 1) {
+      const rel = await findRelease(tagFor(i));
+      if (!rel) {
+        if (i === 1) { out.push({ index: 1, id: (await createRelease(tagFor(1))).id, tag: tagFor(1) }); continue; }
+        break;
+      }
+      out.push({ index: i, id: rel.id, tag: tagFor(i) });
+    }
+    return out;
+  }
+
+  // سقف زمني صريح للرفع: الجسم لما يقف عن الإرسال بيفضل ماسك الاتصال،
+  // والتشغيل كله بيقف معاه. دلوقتي الرفع بيتقطع ويرجع خطأ، واللي فوقه
+  // بيعيد المحاولة.
+  // فهرس الأسماء اللي مرفوعة فعلاً (بيتبني مرة واحدة في التشغيل). بيخلّي
+  // إعادة رفع قطعة موجودة — بعد مهلة شبكة أو بعد ما نفتح ريلز جديد —
+  // ترجّع نفس القطعة بدل ما تعمل نسخة تانية في ريلز تاني.
+  let nameIndex = null;
+  async function knownAsset(name) {
+    if (!nameIndex) {
+      try {
+        nameIndex = new Map();
+        for (const a of await list()) nameIndex.set(a.name, a);
+      } catch { nameIndex = null; return null; }
+    }
+    return nameIndex.get(String(name)) || null;
+  }
+
+  const UPLOAD_TIMEOUT_MS = Number(process.env.REVEN_UPLOAD_TIMEOUT_MS || 8 * 60 * 1000);
+  async function upload(name, buffer) {
+    const already = await knownAsset(name);
+    if (already) {
+      log(`↩️ ${name} مرفوعة قبل كده على ${already.release || 'الريلز'} — مش هنرفعها تاني`);
+      return { asset: String(already.asset), bytes: Number(already.bytes || buffer.length), release: already.release };
+    }
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const rel = await writableRelease();
+      const url = `${uploadApi}/repos/${repo}/releases/${rel.id}/assets?name=${encodeURIComponent(name)}`;
+      const res = await fetchImpl(url, {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/octet-stream' },
+        body: buffer,
+        signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
+      });
+      if (res.ok) {
+        const body = await res.json();
+        rel.assets += 1;
+        log(`☁️ قطعة ${name} اترفعت (${(Number(body.size || buffer.length) / 1048576).toFixed(1)} ميجا)`);
+        if (nameIndex) nameIndex.set(String(name), { name: String(name), asset: String(body.id), bytes: Number(body.size || buffer.length), release: rel.tag });
+        return { asset: String(body.id), bytes: Number(body.size || buffer.length), release: rel.tag };
+      }
+      const text = await res.text().catch(() => '');
+      // الاسم موجود بالفعل (رفعة سابقة عدّت قبل ما الرد يوصل): مش رفع جديد،
+      // بنستخدم اللي موجود — وما بنعملش نسخة تانية بنفس الاسم.
+      if (res.status === 422 && /already_exists/i.test(text)) {
+        const existing = await findAsset(rel.id, name);
+        if (existing) {
+          log(`↩️ ${name} موجود بالفعل على ${rel.tag} — بنستخدمه بدل ما نرفع تاني`);
+          return { asset: String(existing.id), bytes: Number(existing.size || buffer.length), release: rel.tag };
+        }
+      }
+      // الريلز ما بقاش بياخد: بنقفل الحالي ونفتح اللي بعده ونحاول تاني
+      if (res.status === 422 || res.status === 403 || res.status === 413) {
+        rel.assets = cap;
+        log(`🧺 ${rel.tag} وقف عن الاستقبال (${res.status}) — بنحوّل على ريلز جديد`);
+        continue;
+      }
+      throw new Error(`رفع ${name} فشل: ${res.status} ${text.slice(0, 120)}`);
+    }
+    throw new Error(`رفع ${name} فشل بعد 4 محاولات`);
+  }
+
+  // قايمة اللي مرفوع فعلاً في **كل** الريلز. المانيڤست اللي في الداتابيز
+  // بيفقد قطع لما التشغيل بيتقفل في نص الحفظ، والقطع بتفضل على الريلز —
+  // فبنقرا الريلز ونكمّل الناقص. الاسم المكرر بين ريلزين بيتاخد مرة واحدة
+  // (الأقدم)، والقطعة نصها مكتوب ما بتتحسبش.
+  async function list() {
+    const out = [];
+    const seen = new Map();
+    for (const rel of await ourReleases()) {
+      for (const a of await assetsOf(rel.id)) {
+        if (seen.has(a.name)) {
+          if (seen.get(a.name) !== a.asset) log(`⚠️ قطعة ${a.name} مكررة بين ريلزين — بنستخدم القديمة`);
+          continue;
+        }
+        seen.set(a.name, a.asset);
+        out.push({ ...a, release: rel.tag });
+      }
+    }
+    return out;
+  }
+
+  // القطعة بتتدوّر بالـ id الأول؛ لو مش موجودة (اتمسحت، أو الـ id في
+  // المانيڤست بقى قديم) بندوّر عليها بالاسم في كل الريلز. مش بنسكت على
+  // قطعة مش لاقيينها: بنرمي خطأ فيه اسمها.
+  async function download(assetId, name = null) {
+    if (assetId) {
+      const res = await fetchImpl(`${api}/repos/${repo}/releases/assets/${assetId}`, {
+        headers: { ...headers, Accept: 'application/octet-stream' },
+        redirect: 'follow',
+      });
+      if (res.ok) return Buffer.from(await res.arrayBuffer());
+      if (!name) throw new Error(`تنزيل القطعة ${assetId} فشل: ${res.status}`);
+    }
+    if (!name) throw new Error('تنزيل قطعة من غير id ولا اسم');
+    for (const rel of await ourReleases()) {
+      const hit = await findAsset(rel.id, name);
+      if (!hit) continue;
+      const res = await fetchImpl(`${api}/repos/${repo}/releases/assets/${hit.id}`, {
+        headers: { ...headers, Accept: 'application/octet-stream' },
+        redirect: 'follow',
+      });
+      if (res.ok) {
+        log(`🔁 ${name} اتلقت على ${rel.tag} (الـ id اللي في المانيڤست كان قديم)`);
+        return Buffer.from(await res.arrayBuffer());
+      }
+    }
+    throw new Error(`القطعة ${name} مش موجودة في أي ريلز`);
+  }
+
+  return { upload, download, list, available: true, _reset: () => { current = null; nameIndex = null; } };
 }
