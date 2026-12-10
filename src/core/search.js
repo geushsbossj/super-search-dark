@@ -191,9 +191,47 @@ export function matchLabel(row, tokens) {
   return 'near';
 }
 
-export function rank(rows, tokens) {
+/**
+ * ترتيب v2: النتيجة اللي المالك بيدوّر عليها هي اللي اسمها زي اللي كتبه،
+ * مش أي ملف فيه كلمة من الكلمات. فوق نتيجة v1 بنضيف:
+ *   - العبارة كاملة زي ما كتبها (في الاسم = وزن كبير، في المحتوى = أصغر)
+ *   - تغطية الاسم: نسبة كلمات الكويري اللي في اسم الملف
+ *   - الاسم نفسه = الكويري بالظبط
+ *   - الحداثة: الملفات الأحدث ترتفع شوية (بعد 30 يوم مفيش فرق)
+ * الأوزان دي بتتظبط بالقياس (reltest) مش بالذوق.
+ */
+export function scoreRowV2(row, tokens, phrase = '') {
+  const base = scoreRow(row, tokens);
+  if (!base) return 0;
+  const title = normalizeForSearch(row.clean_title || row.title || '');
+  const titleTokens = title.split(' ').filter(Boolean);
+  const body = normalizeForSearch(row.search_text || '');
+  let bonus = 0;
+
+  const ph = String(phrase || '').trim();
+  if (ph) {
+    if (title.includes(ph)) bonus += 160;
+    else if (body.includes(ph)) bonus += 50;
+  }
+  if (tokens.length) {
+    const inTitle = tokens.filter((q) => tokenScore(titleTokens, q) > 0).length;
+    bonus += (inTitle / tokens.length) * 70;
+    if (inTitle === tokens.length) bonus += 40;
+    if (title === tokens.join(' ')) bonus += 200;
+  }
+  const ageDays = (Date.now() / 1000 - (Number(row.added_at) || 0)) / 86400;
+  // الحداثة: نسخة جديدة من نفس الملف لازم تسبق نسخة قديمة (٥٠ نقطة كاملة
+  // للجديد، وبتنزل لصفر عند ٣٠ يوم).
+  if (ageDays >= 0 && ageDays < 30) bonus += ((30 - ageDays) / 30) * 50;
+
+  return Math.round((base + bonus) * 10) / 10;
+}
+
+export function rank(rows, tokens, opts = {}) {
+  const v2 = opts.rankV2 !== false;
+  const phrase = opts.phrase || '';
   return (rows || [])
-    .map((row) => ({ row, score: scoreRow(row, tokens) }))
+    .map((row) => ({ row, score: v2 ? scoreRowV2(row, tokens, phrase) : scoreRow(row, tokens) }))
     .filter((x) => x.score > 0)
     .sort((a, b) => b.score - a.score || (b.row.added_at || 0) - (a.row.added_at || 0));
 }
@@ -387,9 +425,11 @@ export async function smartSearch(store, rawQuery, opts = {}) {
   const candLimit = Math.min(Math.max(40, limit * 2), 400);
 
   // 1) الاسم والتاجات + 2) الكيانات + 3) المحتوى
+  const rankOpts = { rankV2: opts.rankV2 !== false, phrase };
   const scored0 = rank(
     await store.searchCandidates({ tokens, mode: 'all', filters, limit: candLimit }),
     tokens,
+    rankOpts,
   );
   let ents = [];
   let chunks = [];
@@ -414,7 +454,7 @@ export async function smartSearch(store, rawQuery, opts = {}) {
     ]);
     const more = moreRaw.filter((r) => coversAllTokens(r.search_text, tokens));
     const chunks2 = chunks2Raw.filter((c) => coversAllTokens(c.chunk_text, tokens));
-    const scored = mergeScored(scored0, rank(more, tokens));
+    const scored = mergeScored(scored0, rank(more, tokens, rankOpts));
     if (scored.length || ents2.length || chunks2.length) {
       return finish(scored, ents2, chunks2);
     }
@@ -433,7 +473,7 @@ export async function smartSearch(store, rawQuery, opts = {}) {
     ]);
     const more = moreRaw.filter((r) => coversAllTokens(r.search_text, tokens));
     const chunks3 = chunks3Raw.filter((c) => coversAllTokens(c.chunk_text, tokens));
-    const scored = mergeScored(scored0, rank(more, tokens));
+    const scored = mergeScored(scored0, rank(more, tokens, rankOpts));
     if (scored.length || ents3.length || chunks3.length) {
       return finish(scored, ents3, chunks3);
     }

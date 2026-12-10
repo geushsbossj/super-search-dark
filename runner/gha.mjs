@@ -19,6 +19,7 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSy
 import { dirname, join } from 'node:path';
 import { createRuntime, ROOT } from './runtime.mjs';
 import { replanUnsupported } from '../src/core/replan.js';
+import { smartSearch } from '../src/core/search.js';
 import { recoveryMinutes, shouldAnnounceRecovery, recoveryMessage } from '../src/core/recovery.js';
 import { dispatchAndVerify } from '../src/core/chain.js';
 import { freeDiskBytes, redactToken } from '../src/adapters/tg-download.mjs';
@@ -1209,12 +1210,53 @@ async function main() {
         searchSelfTested = true;
         try {
           const q = String(env.SEARCH_SELFTEST).trim();
+          // reltest:N = قياس استرجاع ذاتي: بناخد N ملف من الفهرس، بنكتب أول
+          // ٣ كلمات من اسمه ككويري، وبنشوف الملف نفسه طلع رقم كام. أرقام بس
+          // في اللوج (مفيش أسماء)، وبنقيس الترتيب القديم والجديد على نفس
+          // الاستعلامات عشان الفرق يبقى مقاس مش مظنون.
+          if (q.startsWith('reltest:')) {
+            const n = Math.max(1, Math.min(40, Number(q.split(':')[1]) || 10));
+            const rows = (await store.recent(600, scope ? { chat_id: scope } : {}))
+              .filter((r) => r.text_status === 'done' && String(r.clean_title || r.title || '').trim().length > 8);
+            const step = Math.max(1, Math.floor(rows.length / n));
+            const sample = [];
+            for (let i = 0; i < rows.length && sample.length < n; i += step) sample.push(rows[i]);
+            const acc = { v1: [], v2: [] };
+            for (const it of sample) {
+              const words = String(it.clean_title || it.title || '').replace(/\.[A-Za-z0-9]{2,5}$/, '').split(/\s+/).filter(Boolean).slice(0, 3);
+              if (!words.length) continue;
+              for (const useV2 of [false, true]) {
+                let pos = -1;
+                try {
+                  const r = await smartSearch(store, words.join(' '), { limit: 50, filters: scope ? { chat_id: scope } : {}, rankV2: useV2 });
+                  pos = (r.items || []).map((x) => String(x.uid)).indexOf(String(it.uid)) + 1;
+                } catch { pos = -1; }
+                acc[useV2 ? 'v2' : 'v1'].push(pos);
+              }
+            }
+            const sum = (a) => {
+              const got = a.filter((x) => x > 0);
+              return {
+                n: a.length,
+                first: a.filter((x) => x === 1).length,
+                top3: a.filter((x) => x > 0 && x <= 3).length,
+                found: got.length,
+                mean: got.length ? (got.reduce((x, y) => x + y, 0) / got.length).toFixed(1) : '-',
+              };
+            };
+            const a1 = sum(acc.v1);
+            const a2 = sum(acc.v2);
+            log(`reltest: ${a1.n} استعلام · اسم الملف ككويري`);
+            log(`reltest v1: أول واحد صح ${a1.first}/${a1.n} · أول ٣ ${a1.top3} · اتلقى ${a1.found} · متوسط الرتبة ${a1.mean}`);
+            log(`reltest v2: أول واحد صح ${a2.first}/${a2.n} · أول ٣ ${a2.top3} · اتلقى ${a2.found} · متوسط الرتبة ${a2.mean}`);
+          } else {
           const toks = q.split(/\s+/).filter(Boolean);
           const hits = store.corpus && store.corpus.search ? store.corpus.search(toks, { limit: 5 }) : [];
           const h = hits[0];
           const line = String((h && (h.line ?? h.text)) || '');
           log(`بحث اختبار: "${q}" · ${hits.length} نتيجة${h ? ` · امتداد ${h.ext || '?'} · سطر ${line.length} حرف` : ''}`);
           if (line) log(`مقتطف البحث: ${line.replace(/\s+/g, ' ').slice(0, 180)}`);
+          }
         } catch (err) {
           log(`بحث اختبار فشل: ${String(err?.message || err).slice(0, 120)}`);
         }
