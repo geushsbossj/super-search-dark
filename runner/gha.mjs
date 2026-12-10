@@ -1221,7 +1221,7 @@ async function main() {
             const step = Math.max(1, Math.floor(rows.length / n));
             const sample = [];
             for (let i = 0; i < rows.length && sample.length < n; i += step) sample.push(rows[i]);
-            const acc = { v1: [], v2: [] };
+            const acc = { v1: [], v2: [], v3: [] };
             for (const it of sample) {
               const words = String(it.clean_title || it.title || '').replace(/\.[A-Za-z0-9]{2,5}$/, '').split(/\s+/).filter(Boolean).slice(0, 3);
               if (!words.length) continue;
@@ -1233,6 +1233,14 @@ async function main() {
                 } catch { pos = -1; }
                 acc[useV2 ? 'v2' : 'v1'].push(pos);
               }
+              // v3 = المسار اللي المستخدم بيشوفه فعلاً: بحث السطور جوه الكوربس
+              let pos3 = -1;
+              try {
+                const c = corpusRef && corpusRef.value;
+                const hits3 = c && c.search ? c.search(words, { limit: 8 }) : [];
+                pos3 = hits3.map((h) => String(h.uid)).indexOf(String(it.uid)) + 1;
+              } catch { pos3 = -1; }
+              acc.v3.push(pos3);
             }
             const sum = (a) => {
               const got = a.filter((x) => x > 0);
@@ -1246,9 +1254,11 @@ async function main() {
             };
             const a1 = sum(acc.v1);
             const a2 = sum(acc.v2);
+            const a3 = sum(acc.v3);
             log(`reltest: ${a1.n} استعلام · اسم الملف ككويري`);
             log(`reltest v1: أول واحد صح ${a1.first}/${a1.n} · أول ٣ ${a1.top3} · اتلقى ${a1.found} · متوسط الرتبة ${a1.mean}`);
             log(`reltest v2: أول واحد صح ${a2.first}/${a2.n} · أول ٣ ${a2.top3} · اتلقى ${a2.found} · متوسط الرتبة ${a2.mean}`);
+            log(`reltest v3 (اللي بيشوفه المستخدم): أول واحد صح ${a3.first}/${a3.n} · أول ٣ ${a3.top3} · اتلقى ${a3.found} · متوسط الرتبة ${a3.mean}`);
           } else {
           const toks = q.split(/\s+/).filter(Boolean);
           const hits = store.corpus && store.corpus.search ? store.corpus.search(toks, { limit: 5 }) : [];

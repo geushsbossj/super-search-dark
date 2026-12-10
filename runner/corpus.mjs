@@ -18,6 +18,7 @@ import { spawn } from 'node:child_process';
 import { cpus } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { normalizeAr, searchTokens } from '../src/core/normalize.js';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { gzip as gzipCb } from 'node:zlib';
@@ -434,7 +435,12 @@ export function createCorpus({
     // لو مفيش ولا نتيجة، بنرجع لـ AND على الكلمات.
     const exprs = [];
     if (clean.length > 1) exprs.push(`"${clean.join(' ')}"`);
-    exprs.push(clean.map((t) => `"${t}"*`).join(' AND '));
+    // كلمات البحث بتوصل مطبَّعة (من غير "ال")، والسطر مخزّن زي ما هو. فبنحاول
+    // الشكلين لكل كلمة: "برمجه" و"البرمجه". من غير كده البحث بالعربي كان
+    // بيضيّع كل سطر فيه الكلمة بـ"ال" — ودي أغلب السطور.
+    const alt = (t) => (t.startsWith('\u0627\u0644') && t.length > 4 ? [t, t.slice(2)] : [t, `\u0627\u0644${t}`]);
+    const tokenExpr = (t) => `(${alt(t).map((v) => `"${v}"*`).join(' OR ')})`;
+    exprs.push(clean.map(tokenExpr).join(' AND '));
     const hits = [];
     for (const expr of exprs) {
       for (const seg of segments) {
@@ -442,6 +448,7 @@ export function createCorpus({
         try {
           rows = seg.db
             .prepare(`SELECT l.uid, l.lineno, l.text, COALESCE(fi.title, '') AS title, COALESCE(fi.ext, '') AS ext,
+                             COALESCE(fi.added_at, 0) AS added_at,
                              bm25(lines_fts) AS rank
                         FROM lines_fts
                         JOIN lines l ON l.id = lines_fts.rowid
@@ -458,6 +465,7 @@ export function createCorpus({
             lineno: r.lineno,
             line: r.text,
             segment: seg.n,
+            added_at: Number(r.added_at || 0),
             score: -Number(r.rank || 0),
           });
         }
@@ -472,9 +480,44 @@ export function createCorpus({
     // العتبة النسبية بتتطبق لما النتايج كتير (ضجيج)، مش لما فيه مطابقتين
     // لملفين: القطع الصغيرة كانت بتتشال من غير داعي.
     const floor = hits.length > 20 && best > 0 ? best * 0.35 : 0;
+    // ── وزن الاسم والحداثة ──
+    // bm25 لوحده بيقيس السطر: ملف اسمه زي اللي المستخدم كتبه كان بيتغلب عليه
+    // ملف تاني فيه الكلمة عابرة في سطر. هنا بنحوّل درجة السطر لمقياس ٠..١٠٠
+    // وبعدين بنضيف وزن الاسم (العبارة كاملة / كل الكلمات / الاسم نفسه) ووزن
+    // الحداثة، فالمطابقة الحقيقية تطلع فوق.
+    const phrase = normalizeAr(clean.join(' '));
+    const qTokens = searchTokens(clean.join(' '));
+    const nowSec = Math.floor(Date.now() / 1000);
+    for (const h of hits) {
+      const t = normalizeAr(h.title || '');
+      let bonus = 0;
+      let cov = 0;
+      if (t && qTokens.length) {
+        cov = qTokens.filter((q) => t.includes(q)).length / qTokens.length;
+        bonus += cov * 70;
+        if (cov === 1) bonus += 40;
+        if (phrase && t.includes(phrase)) bonus += 200;
+        if (t === phrase) bonus += 100;
+      }
+      const ageDays = h.added_at ? (nowSec - h.added_at) / 86400 : 999;
+      if (ageDays >= 0 && ageDays < 30) bonus += ((30 - ageDays) / 30) * 50;
+      const lineNorm = normalizeAr(h.line || '');
+      h.line_score = best > 0 ? Math.round((h.score / best) * 100) : 0;
+      h.score = h.line_score + Math.round(bonus);
+      // سطر الإثبات اللي بيتعرض تحت كل نتيجة: ليه النتيجة دي طلعت
+      const bits = [];
+      if (t && phrase && t === phrase) bits.push('اسم الملف نفسه');
+      else if (t && phrase && t.includes(phrase)) bits.push('العبارة كاملة في الاسم');
+      else if (cov === 1) bits.push('كل الكلمات في الاسم');
+      else if (cov > 0) bits.push('بعض الكلمات في الاسم');
+      if (phrase && lineNorm.includes(phrase)) bits.push('العبارة كاملة في السطر');
+      else if (qTokens.length && qTokens.every((q) => lineNorm.includes(q))) bits.push('كل الكلمات في السطر');
+      if (ageDays >= 0 && ageDays < 7) bits.push('ملف جديد');
+      h.why = bits.join(' · ');
+    }
     const byUid = new Map();
     for (const h of hits) {
-      if (floor && h.score < floor) continue;
+      if (floor && h.line_score < 35) continue;
       const k = String(h.uid);
       const prev = byUid.get(k);
       if (!prev || h.score > prev.score) byUid.set(k, h);

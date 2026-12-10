@@ -201,11 +201,16 @@ export function matchLabel(row, tokens) {
  * الأوزان دي بتتظبط بالقياس (reltest) مش بالذوق.
  */
 export function scoreRowV2(row, tokens, phrase = '') {
-  const base = scoreRow(row, tokens);
+  // نص المقطع بيعامل زي نص الصف: النتيجة اللي جاية من جوه ملف لازم تتقاس
+  // بنفس المسطرة (تغطية الاسم + العبارة كاملة + الحداثة).
+  const chunk = String(row.chunk_text || '');
+  const base = chunk && !row.search_text
+    ? scoreRow({ ...row, search_text: chunk }, tokens)
+    : scoreRow(row, tokens);
   if (!base) return 0;
   const title = normalizeForSearch(row.clean_title || row.title || '');
   const titleTokens = title.split(' ').filter(Boolean);
-  const body = normalizeForSearch(row.search_text || '');
+  const body = normalizeForSearch(chunk || row.search_text || '');
   let bonus = 0;
 
   const ph = String(phrase || '').trim();
@@ -307,6 +312,10 @@ function chunkToItem(c, tokens) {
   const start = pos >= 0 ? pos : 0;
   return {
     uid: c.uid,
+    // ⚠️ نص المقطع لازم يفضل مع النتيجة: من غيره النتيجة الجاية من المحتوى
+    // كان وزنها صفر في v2 (مفيش search_text يتقاس عليه)، فكانت بتقع آخر
+    // الليستة والترتيب بيرجع زي القديم بالظبط.
+    chunk_text: raw.slice(0, 8000),
     title: c.title,
     clean_title: c.clean_title,
     category: c.category,
@@ -390,7 +399,11 @@ function build(scored, entityRows, chunkRows, tokens, filters, opts = {}) {
   // الوزن (اسم + عبارة + حداثة) ويرتّب الكل بيه.
   if (opts.rankV2 !== false) {
     const phrase = opts.phrase || '';
-    items.sort((a, b) => scoreRowV2(b, tokens, phrase) - scoreRowV2(a, tokens, phrase)
+    // الدرجة بتتحسب مرة واحدة لكل نتيجة قبل الترتيب: حسابها جوه المقارنة
+    // كان بيعيد تقسيم نص الملف لكل مقارنة (مئات المرات للنتيجة الواحدة).
+    const sc = new Map();
+    for (const it of items) if (!sc.has(it.uid)) sc.set(it.uid, scoreRowV2(it, tokens, phrase));
+    items.sort((a, b) => (sc.get(b.uid) || 0) - (sc.get(a.uid) || 0)
       || (Number(b.added_at) || 0) - (Number(a.added_at) || 0));
   }
   let kind = 'none';

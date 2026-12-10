@@ -2,7 +2,7 @@
 // فيه كلمة من الكلمات. v2 بيوزن العبارة كاملة وتغطية الاسم والحداثة.
 import { readFileSync, rmSync } from 'node:fs';
 import { createSqliteStore, ensureSchema } from '../src/adapters/node/store-sqlite.mjs';
-import { smartSearch } from '../src/core/search.js';
+import { smartSearch, scoreRowV2, scoreRow } from '../src/core/search.js';
 
 let pass = 0, fail = 0; const bad = [];
 const check = (n, ok, x = '') => { if (ok) { pass++; console.log(`  PASS  ${n}`); } else { fail++; bad.push(n); console.log(`  FAIL  ${n}  ->  ${x}`); } };
@@ -34,6 +34,13 @@ const q = async (text, v2) => {
 const v2res = await q('البرمجة بلغة بايثون', true);
 check('v2: الملف المطابق للاسم الأول', v2res[0] === String(target), JSON.stringify({ v2res, target }));
 check('v2: النتايج مش كلها', v2res.length >= 1 && v2res.length <= 3, String(v2res.length));
+
+// ── النتيجة اللي جاية من جوه الملف: وزنها ما يبقاش صفر ──
+const chunkRow = { uid: 'c1', title: 'كتاب البرمجة بلغة بايثون', clean_title: 'كتاب البرمجة بلغة بايثون',
+  chunk_text: 'كتاب البرمجة بلغة بايثون — الفصل الأول', added_at: now - 3600 };
+const chunkScore = scoreRowV2(chunkRow, ['كتاب', 'البرمجة', 'بلغة'], 'كتاب البرمجة بلغة');
+check('نتيجة المحتوى وزنها أكبر من صفر', chunkScore > 0, String(chunkScore));
+check('والاسم بيرفعها فوق الوزن الأساسي', chunkScore > scoreRow({ ...chunkRow, search_text: chunkRow.chunk_text }, ['كتاب', 'البرمجة', 'بلغة']), String(chunkScore));
 
 const v2exact = await q('قواعد اللغة العربية', true);
 check('v2: البحث باسم الملف نفسه', v2exact[0] === String(exact), JSON.stringify({ v2exact, exact }));

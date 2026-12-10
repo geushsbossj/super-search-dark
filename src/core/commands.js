@@ -577,6 +577,45 @@ async function indexFile({ store, messenger }, msg, file) {
 // البحث والرد. قاعدة التسليم: نص عادي لحد 20 نتيجة، وأكتر من كده ملف .txt.
 // kinds: لو الأمر محدد نوع (دومين/يوزر/تليفون/IP/كوكي) بنقصر الكيانات عليه.
 // السطر المطابق مع اللي حواليه — ده اللي بيتشال من نص الملف الكامل
+// نتايج الاسم القوية: الملف اللي اسمه فيه العبارة اللي كتبها أو كل كلماتها.
+// ليه؟ لأن رد البحث بيتبني على السطور اللي جوه الملفات، فالملف اللي اسمه زي
+// اللي كتبه ومافيهوش الكلمة جواه ما كانش يظهر خالص — وهو أول حاجة يدوّر عليها.
+export function strongNameHits(items = [], tokens = [], query = '', max = 5) {
+  const ph = normalizeForSearch(String(query || ''));
+  const out = [];
+  for (const it of items || []) {
+    const t = normalizeForSearch(it.clean_title || it.title || '');
+    if (!t) continue;
+    const allTokens = tokens && tokens.length ? tokens.every((q) => t.includes(q)) : false;
+    const hasPhrase = ph ? t.includes(ph) : false;
+    if (!hasPhrase && !allTokens) continue;
+    out.push({ item: it, why: t === ph ? 'اسم الملف نفسه' : (hasPhrase ? 'العبارة كاملة في الاسم' : 'كل الكلمات في الاسم') });
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+export function nameHitMessages(hits = [], maxLen = 3800) {
+  if (!hits.length) return [];
+  const clip = (t, n = 160) => {
+    const x = String(t || '').replace(/\s+/g, ' ').trim();
+    return x.length > n ? `${x.slice(0, n)}…` : x;
+  };
+  const blocks = hits.map(({ item, why }) => {
+    const title = item.clean_title || item.title || item.uid;
+    const snip = clip(item.snippet || item.line || '');
+    return `📄 ${title} · ${why}${snip ? `\n   ${snip}` : ''}`;
+  });
+  const out = [];
+  let buf = 'أقرب ملف للي كتبته:\n';
+  for (const b of blocks) {
+    if ((buf + b).length > maxLen) { out.push(buf); buf = ''; }
+    buf += `${b}\n\n`;
+  }
+  if (buf.trim()) out.push(buf);
+  return out;
+}
+
 export function corpusMessages(hits = [], maxLen = 3800, total = 0) {
   if (!hits.length) return [];
   const clip = (t, n = 220) => {
@@ -588,7 +627,8 @@ export function corpusMessages(hits = [], maxLen = 3800, total = 0) {
     if (h.before) rows.push(`  ${clip(h.before)}`);
     rows.push(`▶ ${clip(h.line, 400)}`);
     if (h.after) rows.push(`  ${clip(h.after)}`);
-    return `📄 ${h.title || h.uid} · سطر ${h.lineno}\n${rows.join('\n')}`;
+    const why = h.why ? ` · ${h.why}` : '';
+    return `📄 ${h.title || h.uid} · سطر ${h.lineno}${why}\n${rows.join('\n')}`;
   });
   const out = [];
   let buf = total
@@ -606,7 +646,8 @@ export function corpusFileText(hits = []) {
   if (!hits.length) return '';
   const rows = hits.map((h) => {
     const around = [h.before ? `  ${h.before}` : null, `▶ ${h.line}`, h.after ? `  ${h.after}` : null].filter(Boolean).join('\n');
-    return `📄 ${h.title || h.uid} · سطر ${h.lineno}\n${around}`;
+    const why = h.why ? ` · ${h.why}` : '';
+    return `📄 ${h.title || h.uid} · سطر ${h.lineno}${why}\n${around}`;
   });
   return `\n${'─'.repeat(60)}\nجوّه الملفات (السطر المطابق):\n${rows.join('\n\n')}\n`;
 }
@@ -695,10 +736,18 @@ export async function searchAndReply({ store, messenger, chatId }, query, kinds 
   // كل المطابقات: نفس الشكل في الرسايل وفي الملف
   const isEntity = Array.isArray(kinds) && kinds.length > 0;
   const all = { ...full, items: isEntity ? flattenGroups(full.groups) : [...(full.items || []), ...flattenGroups(full.groups)] };
+  // أقرب ملف بالاسم قبل سطور المحتوى: الملف اللي اسمه زي اللي كتبه لازم يبان
+  // حتى لو الكلمة مش جواه. وبنشيله من سطور المحتوى عشان ما يتكررش.
+  const nameHits = !isEntity && lineHits.length ? strongNameHits(full.items, full.tokens, query) : [];
+  const nameUids = new Set(nameHits.map((h) => String(h.item.uid)));
+  const lines2 = nameHits.length ? lineHits.filter((h) => !nameUids.has(String(h.uid))) : lineHits;
   // لما فيه سطور مطابقة جوه الملفات، دي الرد نفسه: اسم الملف + السطر.
-  // قايمة الأسماء اللي فوقها كانت بتزوّد ضجيج من غير فايدة (وموجودة في ملف النتايج).
-  if (lineHits.length) {
-    for (const msg of corpusMessages(lineHits, 3800, total)) await messenger.sendText(chatId, msg);
+  // قايمة الأسماء اللي فوقها كانت بتزوّد ضجيج من غير فايدة (وموجودة في ملف النتايج)،
+  // بس الملف اللي اسمه زي اللي اتكتب لازم يبان فوق السطور — ولو مفيش سطور
+  // خالص، القايمة العادية هي الرد زي ما كانت.
+  if (lines2.length) {
+    for (const msg of nameHitMessages(nameHits, 3000)) await messenger.sendText(chatId, msg);
+    for (const msg of corpusMessages(lines2, 3800, total)) await messenger.sendText(chatId, msg);
   } else {
     for (const msg of toMessages(all, total)) await messenger.sendText(chatId, msg);
   }
@@ -706,7 +755,7 @@ export async function searchAndReply({ store, messenger, chatId }, query, kinds 
   let fileOk = false;
   if (typeof messenger.sendDocument === 'function') {
     const sent = await messenger.sendDocument(chatId, {
-      buffer: new TextEncoder().encode(`${corpusFileText(lineHits)}${toFileText(all, total)}`),
+      buffer: new TextEncoder().encode(`${corpusFileText(lines2)}${toFileText(all, total)}`),
       filename: `results-${query.replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 30)}.txt`,
       caption: shown < total ? `${total} مطابقة لـ "${query}" — الملف فيه أول ${shown}` : `${total} مطابقة لـ "${query}" — كلها في الملف`,
     });
