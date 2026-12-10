@@ -211,9 +211,15 @@ export function githubReleaseStore({
       if (!name) throw new Error(`تنزيل القطعة ${assetId} فشل: ${res.status}`);
     }
     if (!name) throw new Error('تنزيل قطعة من غير id ولا اسم');
+    // ⚠️ فرق كبير بين "القطعة مش موجودة" و"التنزيل فشل دلوقتي" (429/403/5xx).
+    // قبل كده الاتنين كانوا بيرموا نفس الخطأ، واللي فوق كان بيشيل القطعة من
+    // المانيڤست — يعني قطعة موجودة على الريلز كانت بتضيع من الفهرس بسبب
+    // حدّ طلبات مؤقت. دلوقتي بنقول بصراحة: notFound بس لما مفيش أثر ليها.
+    let seenSomewhere = false;
     for (const rel of await ourReleases()) {
       const hit = await findAsset(rel.id, name);
       if (!hit) continue;
+      seenSomewhere = true;
       const res = await fetchImpl(`${api}/repos/${repo}/releases/assets/${hit.id}`, {
         headers: { ...headers, Accept: 'application/octet-stream' },
         redirect: 'follow',
@@ -222,8 +228,15 @@ export function githubReleaseStore({
         log(`🔁 ${name} اتلقت على ${rel.tag} (الـ id اللي في المانيڤست كان قديم)`);
         return Buffer.from(await res.arrayBuffer());
       }
+      const why = `تنزيل ${name} من ${rel.tag} فشل مؤقتًا: ${res.status}`;
+      const err = new Error(why);
+      err.transient = true;
+      err.status = res.status;
+      throw err;
     }
-    throw new Error(`القطعة ${name} مش موجودة في أي ريلز`);
+    const err = new Error(seenSomewhere ? `القطعة ${name} موجودة بس مش قابلة للتنزيل` : `القطعة ${name} مش موجودة في أي ريلز`);
+    err.notFound = !seenSomewhere;
+    throw err;
   }
 
   return { upload, download, list, available: true, _reset: () => { current = null; nameIndex = null; } };

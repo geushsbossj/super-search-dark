@@ -127,9 +127,15 @@ export function createCorpus({
           writeFileSync(path, gunzipSync(enc));
         } catch (err) {
           failed += 1;
-          dropped += 1;
-          known.delete(n); // قطعة مش موجودة في أي ريلز: بنشيلها من المانيڤست بدل ما تفشل كل تشغيل
-          log(`❌ قطعة ${n} مش موجودة في أي ريلز — اتشالت من المانيڤست: ${String(err?.message || err).slice(0, 120)}`);
+          // ⚠️ بنشيل القطعة من المانيڤست بس لما تكون مش موجودة فعلًا. فشل
+          // تنزيل مؤقت (429/403/5xx) كان بيشيل قطع موجودة من الفهرس.
+          if (err?.notFound) {
+            dropped += 1;
+            known.delete(n);
+            log(`❌ قطعة ${n} مش موجودة في أي ريلز — اتشالت من المانيڤست: ${String(err?.message || err).slice(0, 120)}`);
+          } else {
+            log(`⚠️ قطعة ${n} موجودة بس التنزيل فشل دلوقتي — هتفضل في المانيڤست: ${String(err?.message || err).slice(0, 120)}`);
+          }
           continue;
         }
       }
