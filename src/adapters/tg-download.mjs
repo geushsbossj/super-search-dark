@@ -2,7 +2,7 @@
 //
 // الفرق المهم: السيرفر المحلي بيرجّع مسار مطلق على الديسك في getFile،
 // فمفيش تنزيل تاني ومفيش حد 20 ميجا. الملف بيتقري من الديسك وبعدين بيتشال.
-import { readFileSync, unlinkSync, statfsSync, copyFileSync, createWriteStream, statSync, existsSync, linkSync } from 'node:fs';
+import { readFileSync, unlinkSync, statfsSync, copyFileSync, createReadStream, createWriteStream, statSync, existsSync, linkSync } from 'node:fs';
 import { join } from 'node:path';
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
@@ -199,12 +199,35 @@ export async function probeFile({ api, token, fileId, fetchImpl = fetch }) {
   return { path: String(info.result?.file_path || ''), size: Number(info.result?.file_size || 0) };
 }
 
+
+/**
+ * نسخ ملف كبير من غير ما نجمّد البوت.
+ * copyFileSync على ملف 4 جيجا بيقفل حلقة الأحداث دقايق طويلة: النبضة والحفظ
+ * وحارس التعليق كلهم بيقفوا، فالبوت بيبان ميّت من برّه والحارس ما يقدرش
+ * يتصرّف. بننسخ بستريم وبنقول البايتات اللي بتتحرك.
+ * @returns {Promise<number>} عدد البايتات المنسوخة
+ */
+export async function copyFileWithProgress(src, dest, { onByte = null, everyMs = 2000 } = {}) {
+  const total = statSync(src).size;
+  let done = 0;
+  let last = 0;
+  const rs = createReadStream(src, { highWaterMark: 4 * 1024 * 1024 });
+  rs.on('data', (chunk) => {
+    done += chunk.length;
+    const now = Date.now();
+    if (onByte && (now - last >= everyMs || done === total)) { last = now; try { onByte(done, total); } catch { /* اللوج مش قاتل */ } }
+  });
+  await pipeline(rs, createWriteStream(dest));
+  if (onByte) { try { onByte(done, total); } catch { /* مش قاتل */ } }
+  return done;
+}
+
 /**
  * نفس التنزيل، بس على الديسك: مفيش بافر في الذاكرة.
  * مع السيرفر المحلي الملف على الديسك أصلاً، فبننسخه بدل ما نقراه كله.
  * @returns {Promise<number>} حجم الملف الناتج بالبايت
  */
-export async function downloadFileToPath({ api, token, fileId, dest, fetchImpl = fetch, exec = execFileSync, onPath = null }) {
+export async function downloadFileToPath({ api, token, fileId, dest, fetchImpl = fetch, exec = execFileSync, onPath = null, onByte = null }) {
   const base = String(api || 'https://api.telegram.org').replace(/\/+$/, '');
   const info = await getFileInfo(base, token, fileId, fetchImpl);
   if (!info?.ok) throw new Error(info?.description || 'getFile فشل');
@@ -219,7 +242,8 @@ export async function downloadFileToPath({ api, token, fileId, dest, fetchImpl =
     try {
       linkSync(host, dest);
     } catch {
-      copyFileSync(host, dest);
+      // لينك مش ممكن (أقراص مختلفة) — نسخ بستريم، مش copyFileSync
+      await copyFileWithProgress(host, dest, { onByte });
     }
     // ⚠️ نسخة السيرفر المحلي ممكن تكون فاضية أو ناقصة (تنزيل اتقطع قبل كده
     // واتخزن). قبل كده كنا بنرجّع صفر بايت وبنضم الجزء الفاضي على باقي

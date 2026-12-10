@@ -27,6 +27,7 @@ import { createHash } from 'node:crypto';
 import { createCorpus } from './corpus.mjs';
 import { githubReleaseStore } from './gha-corpus.mjs';
 import { lockDecision } from './run-lock.mjs';
+import { gitCall } from './git-call.mjs';
 import { NO_PROGRESS, progressKey, lastProgressLineOf } from './stall-guard.mjs';
 
 const STATE_DIR = process.env.STATE_DIR || '/tmp/reven-state';
@@ -135,9 +136,7 @@ for (const level of ['log', 'error']) {
   };
 }
 
-function git(args, cwd) {
-  return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-}
+const git = (args, cwd) => gitCall(args, cwd);
 
 function remoteUrl() {
   // في الاختبار المحلي بنوجّه الـ push لمستودع محلي بدل GitHub
@@ -365,7 +364,19 @@ export function saveState(dbPath) {
     } catch {
       git(['commit', '-q', '-m', `state ${new Date().toISOString()}`], STATE_DIR);
     }
-    git(['push', '-q', '--force', 'origin', `HEAD:${branch}`], STATE_DIR);
+    // الدفع ممكن يتعلّق أو يفشل؛ بنحاول مرتين بس عشان ما نضيّعش الدورة كلها،
+    // ولو فشل الاتنين بنقولها بصراحة والتشغيل بيكمّل (الحفظ الجاي بيحاول تاني).
+    let pushed = false;
+    for (let attempt = 1; attempt <= 2 && !pushed; attempt += 1) {
+      try {
+        git(['push', '-q', '--force', 'origin', `HEAD:${branch}`], STATE_DIR);
+        pushed = true;
+      } catch (err) {
+        const msg = String(err?.message || err).split('\n')[0].slice(0, 120);
+        console.log(`⚠️ دفع الحالة فشل (محاولة ${attempt}/2): ${msg}`);
+        if (attempt === 2) throw err;
+      }
+    }
     console.log(`الداتابيز اتحفظت على فرع ${branch} (${mb.toFixed(1)} ميجا).`);
     return true;
   } catch (err) {
