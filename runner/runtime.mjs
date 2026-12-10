@@ -597,7 +597,7 @@ export function createRuntime(envIn) {
         // الكتاب اللي نصه في الفهرس أصلاً مش بنضيفه تاني: كل إعادة قراية كانت
         // بتعمل نسخة جديدة، والبحث كان بيرجّع نفس الكتاب مرتين.
         // محسوب مفهرس لو موجود وفي نفس الوقت نصه المفهرس قريب من اللي اتقرا
-        const idxMap = corp && corp.uidChars ? corp.uidChars() : null;
+        const idxMap = corp && corp.uidChars ? await corp.uidChars() : null;
         const indexedChars = idxMap ? (idxMap.get(String(job.uid)) || 0) : 0;
         const alreadyIndexed = Boolean(corp && corp.has && corp.has(job.uid)
           && indexedChars >= Number(applied.text_chars || 0) * 0.8);

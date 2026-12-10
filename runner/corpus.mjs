@@ -157,7 +157,7 @@ export function createCorpus({
 
   // ── إضافة نص ملف كامل ──
   async function add(rawUid, text, rawMeta = {}) {
-    uidCharsCache = null;
+    const beforeSegs = segments.slice();
     const uid = cleanText(rawUid);
     const meta = { ...rawMeta, title: cleanText(rawMeta?.title), ext: cleanText(rawMeta?.ext) };
     const body = String(text || '');
@@ -240,13 +240,15 @@ export function createCorpus({
     seg.items += 1;
     seg.bytes = statSync(seg.path).size;
     if (current === seg && seg.bytes >= segMaxBytes) await close();
+    // الكاش بيتحدّث بالفرق: القطع اللي اتكتبت في الإضافة دي بس
+    bumpUidChars(uid, segments.filter((x) => !beforeSegs.includes(x)));
     return { added: true, lines: n };
   }
 
   // ── ملف كبير: كل نواة تبني قطعتها لوحدها، والكل بيدخل نفس المانيڤست ──
   // مفيش دمج: البحث أصلاً بيدوّر في كل القطع وبيجمع النتايج.
   async function addSharded(rawUid, text, rawMeta = {}, workers = 0) {
-    uidCharsCache = null;
+    const beforeSegs = segments.slice();
     const uid = cleanText(rawUid);
     const meta = { ...rawMeta, title: cleanText(rawMeta?.title), ext: cleanText(rawMeta?.ext) };
     const body = String(text || '');
@@ -303,6 +305,7 @@ export function createCorpus({
       total += Number(r.lines) || 0;
     }
     try { rmSync(tmp, { recursive: true, force: true }); } catch { /* مش قاتل */ }
+    bumpUidChars(uid, segments.filter((x) => !beforeSegs.includes(x)));
     log(`🧩 ${uid}: ${total} سطر على ${made.length} قطعة في ${((Date.now() - t0) / 1000).toFixed(1)} ث`);
     return { added: true, lines: total, segments: made.length };
   }
@@ -479,10 +482,18 @@ export function createCorpus({
   // الحقيقة من جوّه القطع نفسها: كام كتاب وكام حرف متسجّلين فعلاً في الفهرس.
   // stats().items بيعتمد على مانيڤست، والمانيڤست ممكن يكون ناقص — فالعدّ ده
   // هو الرقم اللي يتقال عنه "باحِث".
-  function totals() {
+  // ⚠️ العدّ ده بيمشي على كل القطع (278 قطعة · 175 مليون سطر = حوالي 10
+  // دقايق). لو عملناه في سطر واحد العملية كلها بتتجمّد: مفيش نبضة، مفيش رد
+  // على رسالة، والحارس الداخلي نفسه بيقف (المؤقتات بتتنفّس مع الـ event
+  // loop). فبنستنى لحظة كل كام قطعة عشان البوت يفضل حي وهو بيعدّ.
+  const breathe = () => new Promise((r) => setImmediate(r));
+  const YIELD_EVERY = 6;
+
+  async function totals() {
     const books = new Set();
     let lines = 0;
     let chars = 0;
+    let i = 0;
     for (const seg of segments) {
       try {
         const r = seg.db.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(length(text)), 0) AS c FROM lines').get();
@@ -490,15 +501,19 @@ export function createCorpus({
         chars += Number(r?.c) || 0;
         for (const u of seg.db.prepare('SELECT DISTINCT uid FROM lines').all()) books.add(String(u.uid));
       } catch { /* قطعة مش مقروءة */ }
+      i += 1;
+      if (i % YIELD_EVERY === 0) await breathe();
     }
     return { books: books.size, lines, chars };
   }
 
-  // كام حرف مفهرس لكل كتاب، من جوّه القطع (بيتجمّع مرة ويتخزن)
+  // كام حرف مفهرس لكل كتاب، من جوّه القطع: بيتجمّع مرة واحدة، وبعد كده
+  // بيتحدّث بالملف اللي بيتضاف بس — مش بيتشال كله كل ملف زي الأول.
   let uidCharsCache = null;
-  function uidChars() {
+  async function uidChars() {
     if (uidCharsCache) return uidCharsCache;
     const m = new Map();
+    let i = 0;
     for (const seg of segments) {
       try {
         for (const r of seg.db.prepare('SELECT uid, COALESCE(SUM(length(text)), 0) AS c FROM lines GROUP BY uid').all()) {
@@ -506,19 +521,45 @@ export function createCorpus({
           m.set(k, (m.get(k) || 0) + Number(r.c));
         }
       } catch { /* قطعة مش مقروءة */ }
+      i += 1;
+      if (i % YIELD_EVERY === 0) await breathe();
     }
     uidCharsCache = m;
     return m;
   }
 
+  // مجموع الحروف اللي دخلت القطع دي لكتاب واحد — بنحدّث بيه الكاش بالفرق
+  // بدل ما نعيد العدّ كله.
+  function charsOfUid(segs, rawUid) {
+    let c = 0;
+    for (const seg of segs) {
+      try {
+        const r = seg.db.prepare('SELECT COALESCE(SUM(length(text)), 0) AS c FROM lines WHERE uid = ?').get(String(rawUid));
+        c += Number(r?.c) || 0;
+      } catch { /* مش قاتل */ }
+    }
+    return c;
+  }
+
+  // بعد إضافة كتاب: زوّد عدده في الكاش بدل ما نصفّره. لو الكاش لسه ما اتعملش
+  // بنسيبه فاضي، وأول uidChars() بيعدّ كل حاجة صح من الأول.
+  function bumpUidChars(rawUid, segs) {
+    if (!uidCharsCache) return;
+    const k = String(rawUid);
+    uidCharsCache.set(k, Number(uidCharsCache.get(k) || 0) + charsOfUid(segs, rawUid));
+  }
+
   // كل الكتب اللي نصها موجود فعلاً في القطع المحمّلة. ده اللي بيتقارن بيه
   // اللي البوت فاكره إنه محفوظ.
-  function knownUids() {
+  async function knownUids() {
     const out = new Set();
+    let i = 0;
     for (const seg of segments) {
       try {
         for (const u of seg.db.prepare('SELECT DISTINCT uid FROM lines').all()) out.add(String(u.uid));
       } catch { /* قطعة مش مقروءة */ }
+      i += 1;
+      if (i % YIELD_EVERY === 0) await breathe();
     }
     return out;
   }
@@ -587,7 +628,7 @@ export function createCorpus({
   const NICE = ['/usr/bin/nice', '/bin/nice'].find((p2) => { try { return existsSync(p2); } catch { return false; } }) || '';
 
   async function addShardedFromPath(rawUid, filePath, rawMeta = {}, workers = 0) {
-    uidCharsCache = null;
+    const beforeSegs = segments.slice();
     const uid = cleanText(rawUid);
     const meta = { ...rawMeta, title: cleanText(rawMeta?.title), ext: cleanText(rawMeta?.ext) };
     const size = statSync(filePath).size;
@@ -657,10 +698,11 @@ export function createCorpus({
       log(`🧱 ${uid}: جزء ${done}/${results.length} اترفع (${Number(r.lines) || 0} سطر)`);
     }
     try { rmSync(tmp, { recursive: true, force: true }); } catch { /* مش قاتل */ }
+    bumpUidChars(uid, segments.filter((x) => !beforeSegs.includes(x)));
     log(`📐 ${uid}: ملف ${size} بايت · حدود ${bounds.length - 1} · سطور كل جزء ${results.map((r) => r.lines).join('/')}`);
     log(`🧩 ${uid}: ${total} سطر على ${made.length} قطعة في ${((Date.now() - t0) / 1000).toFixed(1)} ث`);
     return { added: true, lines: total, segments: made.length };
   }
 
-  return { load, add, addSharded, addShardedFromPath, close, flush, search, stats, totals, knownUids, uidChars, files, has, _segments: segments, _dir: dir };
+  return { load, add, addSharded, addShardedFromPath, close, flush, search, stats, totals, knownUids, uidChars, bumpUidChars, files, has, _segments: segments, _dir: dir };
 }

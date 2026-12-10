@@ -588,13 +588,13 @@ async function main() {
     log(`كوربس: ${cs.segments} قطعة · ${cs.items} ملف · ${(cs.bytes / 1048576).toFixed(1)} ميجا (اتحمل ${corpusLoaded.loaded}، فشل ${corpusLoaded.failed})`);
     // العدّ الحقيقي من جوّه القطع: كام كتاب وكام حرف بيتلاقوه بالبحث دلوقتي
     try {
-      const t = corpus.totals ? corpus.totals() : null;
+      const t = corpus.totals ? await corpus.totals() : null;
       if (t) log(`كوربس حقيقي: ${t.books} كتاب · ${t.lines} سطر · ${t.chars} حرف`);
     } catch { /* مش قاتل */ }
     // اللي البوت فاكره محفوظ ونصه مش في القطع فعلاً: بنشيل علامته، ودورة
     // الطابور بعد كده بترجّعه يتقرا ويتفهرس من جديد بدل ما يفضل ضايع.
     try {
-      const present = corpus.knownUids ? corpus.knownUids() : null;
+      const present = corpus.knownUids ? await corpus.knownUids() : null;
       if (present) {
         const marked = await store.corpusMarked();
         const missing = marked.filter((u) => !present.has(String(u)));
@@ -605,7 +605,7 @@ async function main() {
         // وفيه كتب في الفهرس بس نصها ناقص (سطر واحد طويل كان بيتقص عند 4000
         // حرف): بنقارن اللي مفهرس فعلاً باللي اتقرا.
         try {
-          const chars = corpus.uidChars ? corpus.uidChars() : new Map();
+          const chars = corpus.uidChars ? await corpus.uidChars() : new Map();
           const dbChars = await store.textCharsByUid();
           const thin = [];
           for (const [uid, c] of chars) {
