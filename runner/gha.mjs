@@ -26,6 +26,7 @@ import { keyFromEnv, encryptBuffer, decryptBuffer } from './state-crypto.mjs';
 import { createHash } from 'node:crypto';
 import { createCorpus } from './corpus.mjs';
 import { githubReleaseStore } from './gha-corpus.mjs';
+import { lockDecision } from './run-lock.mjs';
 
 const STATE_DIR = process.env.STATE_DIR || '/tmp/reven-state';
 const STATE_FILE = 'reven.db';
@@ -455,6 +456,22 @@ async function main() {
   // الداتابيز بترجع من الفرع **قبل** ما نفتحها، عشان نفتح النسخة الصح.
   const dbPath = process.env.DB_PATH || join(ROOT, 'data', 'reven.db');
   restoreState(dbPath);
+
+  // ── حارس القفل (مطفي افتراضيًا: STALE_LOCK_GUARD=1) ──
+  // بيتشغّل قبل أي كتابة خالص: لو فيه تشغيل حي على نفس الفهرس، التشغيل ده
+  // بيخرج من غير ما يلمس أي حاجة. شوف runner/run-lock.mjs.
+  if (String(process.env.STALE_LOCK_GUARD || '') === '1') {
+    let beat = 0;
+    try { beat = Number(readFileSync(join(STATE_DIR, 'heartbeat.txt'), 'utf8')) || 0; } catch { beat = 0; }
+    const d = lockDecision({ prevBeat: beat });
+    if (!d.take) {
+      console.log(`⏸️ مش هبدأ: النبضة اللي على الفرع عمرها ${d.ageSec} ثانية — فيه تشغيل حي على نفس الفهرس. خرجت من غير ما أكتب حاجة.`);
+      process.exit(0);
+    }
+    console.log(d.reason === 'free'
+      ? '🔓 القفل: مفيش تشغيل قبله'
+      : `🔓 القفل: التشغيل اللي قبله ساكت من ${Math.round(Number(d.ageSec) / 60)} دقيقة — استلمت القفل`);
+  }
 
   const rt = createRuntime();
   const { app, env, log, extractionPass, pollLoop, requestStop, DB_PATH, store, installCommands, messenger, corpusRef } = rt;
