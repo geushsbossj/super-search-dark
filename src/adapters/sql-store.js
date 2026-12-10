@@ -83,6 +83,18 @@ export function createSqlStore(db, options = {}) {
     return list;
   }
 
+  // شيل مالك. الحساب الأصلي (owner_id) ما بيتشالش: هو اللي بيمنع البوت
+  // إنه يبدأ من الصفر لو القايمة اتلخبطت.
+  async function delOwner(userId) {
+    const id = String(userId || '').trim();
+    if (!id) return { ok: false, why: 'no_id', list: await getOwners() };
+    const original = String((await getSetting('owner_id')) || '');
+    if (original && id === original) return { ok: false, why: 'original', list: await getOwners() };
+    const list = (await getOwners()).filter((x) => String(x) !== id);
+    await setSetting('owners', JSON.stringify(list));
+    return { ok: true, list };
+  }
+
   async function claimOwner(userId) {
     const existing = await getSetting('owner_id');
     if (existing) return existing;
@@ -1141,7 +1153,7 @@ export function createSqlStore(db, options = {}) {
   }
 
   return {
-    getSetting, setSetting, delSetting, claimOwner, getOwners, addOwner,
+    getSetting, setSetting, delSetting, claimOwner, getOwners, addOwner, delOwner,
     addItem, getItem, itemByUniqueId, requeueExtract, doneSince, applySliceDone, archiveLeftovers, markOcr, markOcrSweep, ocrPending, saveClassification, deleteByUid, retryByUid,
     claimNext, finishItem,
     searchCandidates, recent, listRecent, listByCategory, listReview,

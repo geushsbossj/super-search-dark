@@ -377,6 +377,54 @@ async function handleUpdateInner({ store, messenger, config, origin }, update) {
       return;
     }
 
+    // ── إدارة المالكين (المالك بس) ──
+    // /owner                 → القايمة
+    // /owner add 123456789   → حد بيشوف كل حاجة زي المالك
+    // /owner del 123456789   → يتشال في ثانية
+    // الآيدي رقم تيليجرام، مش يوزرنيم.
+    case '/owner': {
+      const bits = String(arg || '').trim().split(/\s+/).filter(Boolean);
+      const sub = (bits[0] || '').toLowerCase();
+      const target = bits[1] || '';
+      const original = String((await store.getSetting('owner_id')) || '');
+      if (!sub || sub === 'list' || sub === 'قايمة') {
+        const list = await store.getOwners();
+        const rows = list.map((x) => `• ${x}${String(x) === original ? ' (الأصلي)' : ''}`);
+        await messenger.sendText(
+          chatId,
+          `المالكين (${list.length}):\n${rows.join('\n')}\n\nزيادة: /owner add الآيدي · شيل: /owner del الآيدي`,
+        );
+        return;
+      }
+      if (!target) {
+        await messenger.sendText(chatId, T.needArg('/owner add 123456789'));
+        return;
+      }
+      if (!/^\d{3,20}$/.test(target)) {
+        await messenger.sendText(
+          chatId,
+          'المطلوب آيدي رقمي (أرقام بس). اليوزرنيم مش بيتحول لآيدي — أول ما يبعت للبوت أي رسالة، الآيدي بتاعه بيتسجل وأقدر أضيفه.',
+        );
+        return;
+      }
+      if (sub === 'add' || sub === 'ضيف') {
+        const list = await store.addOwner(target);
+        await messenger.sendText(chatId, `اتضاف ${target} كمالك. المالكين بقوا ${list.length}.`);
+        return;
+      }
+      if (sub === 'del' || sub === 'شيل' || sub === 'remove') {
+        const r = await store.delOwner(target);
+        if (!r.ok && r.why === 'original') {
+          await messenger.sendText(chatId, 'الحساب الأصلي ما بيتشالش — ده اللي بيمنع الفهرس إنه يبدأ من الصفر.');
+          return;
+        }
+        await messenger.sendText(chatId, `اتشال ${target}. المالكين بقوا ${r.list.length}.`);
+        return;
+      }
+      await messenger.sendText(chatId, T.needArg('/owner add 123456789  ·  /owner del 123456789  ·  /owner'));
+      return;
+    }
+
     case '/setup': {
       const hookUrl = `${origin}${WEBHOOK_PATH}`;
       const r = await setupWebhook({ store, messenger }, hookUrl);

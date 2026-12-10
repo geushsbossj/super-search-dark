@@ -883,6 +883,21 @@ export function createRuntime(envIn) {
               const who = update.message?.from?.id ?? update.channel_post?.chat?.id ?? '?';
               const body = update.message?.text ?? (update.channel_post?.caption || update.channel_post?.document?.file_name || '');
               log(`تحديث ${update.update_id} · ${kind} · من ${shortChat(who)} (${String(body || '').length} حرف)`);
+              // مرسل مش على قايمة المالكين: بنسجّل الآيدي الكامل والاسم، عشان
+              // إضافة حد تبقى بالرقم بالظبط. اللوج ده مشفّر على فرع state
+              // (الريبو عام، فمافيش نص صريح)، ومحدش بيشوفه غير التشغيل.
+              try {
+                const from = update.message?.from;
+                if (from && from.id) {
+                  const owners = (await store.getOwners()).map(String);
+                  if (!owners.includes(String(from.id))) {
+                    const uname = from.username ? `@${from.username}` : 'من غير يوزرنيم';
+                    const name = [from.first_name, from.last_name].filter(Boolean).join(' ');
+                    const when = from.id && update.message?.date ? new Date(Number(update.message.date) * 1000).toISOString() : '';
+                    log(`👤 مرسل مش في القايمة: ${from.id} · ${uname} · ${name || 'من غير اسم'} · ${when}`);
+                  }
+                }
+              } catch { /* السطر ده مش قاتل */ }
               // قياس زمن الرد: عمر الرسالة (من وقت ما اتبعتت) + وقت المعالجة.
               // من غير الرقم ده أي كلام عن "بطيء" يبقى تخمين.
               const sentAt = Number(update.message?.date || update.channel_post?.date || 0);
