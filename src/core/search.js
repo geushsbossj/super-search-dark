@@ -358,7 +358,7 @@ function groupEntities(rows) {
   return [...map.values()];
 }
 
-function build(scored, entityRows, chunkRows, tokens, filters) {
+function build(scored, entityRows, chunkRows, tokens, filters, opts = {}) {
   const items = scored.map((x) => x.row);
   for (const c of chunkRows) {
     const item = chunkToItem(c, tokens);
@@ -383,6 +383,15 @@ function build(scored, entityRows, chunkRows, tokens, filters) {
       const line = lineByUid.get(h.uid);
       if (line) h.line = line;
     }
+  }
+  // ⚠️ الترتيب النهائي على كل النتايج مع بعض: النتيجة اللي جاية من جوه الملف
+  // (مقطع) كانت بتتحط ورا اللي جاية من الاسم، وملف اسمه زي الكويري كان
+  // بيتدفن في الآخر لمجرد إنه اتلقى من المحتوى. v2 بيحسب لكل نتيجة نفس
+  // الوزن (اسم + عبارة + حداثة) ويرتّب الكل بيه.
+  if (opts.rankV2 !== false) {
+    const phrase = opts.phrase || '';
+    items.sort((a, b) => scoreRowV2(b, tokens, phrase) - scoreRowV2(a, tokens, phrase)
+      || (Number(b.added_at) || 0) - (Number(a.added_at) || 0));
   }
   let kind = 'none';
   if (groups.length) kind = 'entity';
@@ -415,7 +424,7 @@ export async function smartSearch(store, rawQuery, opts = {}) {
   const hasFilters = Object.keys(filters).length > 0;
 
   const finish = (scored, ents, chunks) => {
-    const res = build(scored, ents, chunks, tokens, filters);
+    const res = build(scored, ents, chunks, tokens, filters, opts);
     res.items = res.items.slice(0, limit);
     return res;
   };
