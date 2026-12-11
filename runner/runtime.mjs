@@ -252,6 +252,19 @@ export function createRuntime(envIn) {
     } catch { return Math.max(0, Number(fallback) || 0); }
   };
   const spaceGuard = createSpaceGuard({ freeBytes: () => freeDiskBytes('/tmp'), reap: reapFor });
+  // تنضيف بدري: الأرضية (٢٥ جيجا) بتحمي التشغيل من الموت، بس وقتها الشغل
+  // بيقف. بنفكّ النسخ المحفوظة أول ما الفاضي ينزل ٧٠ جيجا عشان ما نوصلش لها.
+  const EARLY_REAP_BYTES = Number(process.env.EARLY_REAP_BYTES || 70 * 1024 * 1024 * 1024);
+  let reaping = false;
+  setInterval(async () => {
+    if (reaping) return;
+    try {
+      const free = freeDiskBytes('/tmp');
+      if (!Number.isFinite(free) || free >= EARLY_REAP_BYTES) return;
+      reaping = true;
+      await reapFor(EARLY_REAP_BYTES - free);
+    } catch { /* التنضيف مش قاتل */ } finally { reaping = false; }
+  }, 120 * 1000);
 
   async function extractionPass(limit = 5, concurrency = Number(env.EXTRACT_CONCURRENCY || 1)) {
     // مرحلة الأرشيف الكامل بتتعلّم في الإعدادات، والاستخراج بيمشي على وضعها
@@ -797,7 +810,11 @@ export function createRuntime(envIn) {
           const freeB = freeDiskBytes('/tmp');
           // 60 جيجا مش 25: النسخ المحفوظة كانت بتنزّل الفاضي لحد 7 جيجا،
           // والملفات الكبيرة كانت بتترمي "مفيش مساحة" وهي قابلة للقراية.
-          const tight = !shouldKeepServerCopy({ isArchive: isArch, freeBytes: freeB });
+          // مفيش نسخة سيرفر بتفضل بعد ما الملف يتفهرس: الملف الأصلي في تيليجرام،
+          // ونسخة تانية على الديسك معناها مساحة أقل لملفات جديدة. المرور العميق
+          // بينزّله تاني لو احتاجه (نص دقيقة) — أرخص من إن الديسك يقف.
+          const keepMin = Number(process.env.KEEP_CACHE_MIN_BYTES || 0);
+          const tight = !shouldKeepServerCopy({ isArchive: isArch, freeBytes: freeB, thresholdBytes: keepMin });
           for (const cp of cachePaths) {
             try {
               if (isArch && !tight) {

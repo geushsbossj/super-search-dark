@@ -847,9 +847,16 @@ export function createCorpus({
     // غير أي سطر، فأي مراقب (أو الواتش دوج) يفتكره واقف ويقوم مبوّظ الشغل.
     // بنطبع سطر قبل ما نبدأ وسطر بعد كل جزء بيترفع.
     log(`⏳ ${uid}: بناء ${results.length} جزء من ملف ${size} بايت`);
-    await sealing;
     const total = lineSum.n;
-    try { rmSync(tmp, { recursive: true, force: true }); } catch { /* مش قاتل */ }
+    // المجلد المؤقت بيتشال مهما حصل: لو الرفع فشل، الأجزاء الخام كانت بتفضل
+    // على الديسك ومحدش بيمسحها.
+    try {
+      await sealing;
+      try { rmSync(tmp, { recursive: true, force: true }); } catch { /* مش قاتل */ }
+    } catch (err) {
+      try { rmSync(tmp, { recursive: true, force: true }); } catch { /* مش قاتل */ }
+      throw err;
+    }
     bumpUidChars(uid, segments.filter((x) => !beforeSegs.includes(x)));
     log(`📐 ${uid}: ملف ${size} بايت · حدود ${bounds.length - 1} · سطور كل جزء ${results.map((r) => r.lines).join('/')}`);
     log(`🧩 ${uid}: ${total} سطر على ${made.length} قطعة في ${((Date.now() - t0) / 1000).toFixed(1)} ث`);
