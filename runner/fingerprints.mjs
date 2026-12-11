@@ -9,31 +9,56 @@ export const FP_BLOCK = Number(process.env.CORPUS_FP_BLOCK || 100);
 
 const assetName = (block) => `fp-${String(block).padStart(4, '0')}.json.gz`;
 
-export function createFingerprintStore({ download = null, upload = null, log = () => {} } = {}) {
+export function createFingerprintStore({ download = null, upload = null, list = null, log = () => {} } = {}) {
   /** @type {Map<number, string>} رقم القطعة → بصمة base64 */
   const byPiece = new Map();
   const dirty = new Set();
   let maxBlock = -1;
 
+  function absorb(buf, label) {
+    const obj = JSON.parse(gunzipSync(buf).toString('utf8'));
+    for (const [n, b64] of Object.entries(obj || {})) byPiece.set(Number(n), String(b64));
+    const m = /fp-(\d+)\.json\.gz$/.exec(String(label));
+    if (m) maxBlock = Math.max(maxBlock, Number(m[1]));
+    return Object.keys(obj || {}).length;
+  }
+
+  // التحميل: بنسأل الريل عن ملفات البصمات كلها. البلوكات مش متسلسلة (بلوك
+  // جديد بيبدأ من رقم القطعة اللي اتقفلت)، فالسؤال بالترتيب كان بيقف عند أول
+  // رقم ناقص ويرجع صفر.
   async function loadAll() {
     if (!download) return { blocks: 0, pieces: 0 };
-    let blocks = 0;
-    for (let b = 0; ; b += 1) {
-      let buf;
+    const names = [];
+    if (list) {
       try {
-        buf = await download(assetName(b), assetName(b));
+        const assets = await list();
+        for (const a of assets || []) if (/^fp-\d+\.json\.gz$/.test(a.name)) names.push(a.name);
       } catch (err) {
-        if (b === 0 && err && !err.notFound) log(`⚠️ بصمات: أول بلوك فشل تحميله — ${String(err?.message || err).slice(0, 100)}`);
-        break;
+        log(`⚠️ بصمات: قايمة الملفات فشلت — ${String(err?.message || err).slice(0, 100)}`);
       }
-      try {
-        const obj = JSON.parse(gunzipSync(buf).toString('utf8'));
-        for (const [n, b64] of Object.entries(obj || {})) byPiece.set(Number(n), String(b64));
-        blocks += 1;
-        maxBlock = b;
-      } catch (err) {
-        log(`⚠️ بصمات: بلوك ${b} مش مقروء — ${String(err?.message || err).slice(0, 100)}`);
-        break;
+    }
+    names.sort();
+    let blocks = 0;
+    if (names.length) {
+      for (const name of names) {
+        try {
+          absorb(await download(name, name), name);
+          blocks += 1;
+        } catch (err) {
+          log(`⚠️ بصمات: ${name} مش مقروء — ${String(err?.message || err).slice(0, 100)}`);
+        }
+      }
+    } else {
+      // احتياطي: من غير قايمة، بنجرّب الأرقام بالترتيب وبنسمح بفجوات.
+      let misses = 0;
+      for (let b = 0; misses < 5; b += 1) {
+        try {
+          absorb(await download(assetName(b), assetName(b)), assetName(b));
+          blocks += 1;
+          misses = 0;
+        } catch {
+          misses += 1;
+        }
       }
     }
     return { blocks, pieces: byPiece.size };

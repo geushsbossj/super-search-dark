@@ -37,5 +37,17 @@ const d = createFingerprintStore({ upload, download, log: () => {} });
 const r = await d.loadAll();
 ok('بلوك ناقص مش بيوقف التحميل', r.pieces === 1, JSON.stringify(r));
 
+// بلوكات مش متسلسلة: بلوك ٢٢ موجود وباقي الأرقام لأ. لازم يتلاقى.
+const assets2 = new Map();
+const up2 = async (name, buf) => { assets2.set(name, buf); return { asset: name }; };
+const down2 = async (id, name) => { if (!assets2.has(name)) { const e = new Error('nf'); e.notFound = true; throw e; } return assets2.get(name); };
+const list2 = async () => [...assets2.keys()].map((name) => ({ name }));
+const e1 = createFingerprintStore({ upload: up2, download: down2, list: list2 });
+e1.set(2254, toBase64(f1));
+await e1.save();
+const e2 = createFingerprintStore({ upload: up2, download: down2, list: list2 });
+const r2 = await e2.loadAll();
+ok('بلوك ٢٢ لوحده بيتلاقى', r2.pieces === 1 && e2.has(2254), JSON.stringify(r2));
+
 console.log(`\nالنتيجة: ${pass} نجح، ${fail} فشل`);
 process.exit(fail ? 1 : 0);

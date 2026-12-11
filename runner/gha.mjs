@@ -638,6 +638,7 @@ async function main() {
   const fpStore = createFingerprintStore({
     download: fpRelease.download,
     upload: fpRelease.upload,
+    list: fpRelease.list,
     log: (m) => console.log(m),
   });
   const fpReady = fpStore.loadAll().then((r) => {
