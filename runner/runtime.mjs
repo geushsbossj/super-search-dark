@@ -813,7 +813,9 @@ export function createRuntime(envIn) {
           // مفيش نسخة سيرفر بتفضل بعد ما الملف يتفهرس: الملف الأصلي في تيليجرام،
           // ونسخة تانية على الديسك معناها مساحة أقل لملفات جديدة. المرور العميق
           // بينزّله تاني لو احتاجه (نص دقيقة) — أرخص من إن الديسك يقف.
-          const keepMin = Number(process.env.KEEP_CACHE_MIN_BYTES || 0);
+          // ‏shouldKeepServerCopy بيرجّع "نسيبها" لما الفاضي >= الحد، فالحد
+          // اللانهائي معناه: ما نسيبهاش أبدًا.
+          const keepMin = Number(process.env.KEEP_CACHE_MIN_BYTES || Number.POSITIVE_INFINITY);
           const tight = !shouldKeepServerCopy({ isArchive: isArch, freeBytes: freeB, thresholdBytes: keepMin });
           for (const cp of cachePaths) {
             try {
