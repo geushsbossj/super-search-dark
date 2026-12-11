@@ -696,8 +696,13 @@ async function main() {
   // تعبئة بصمات القطع القديمة: في الخلفية ورا البوت، عدد محدود في التشغيل،
   // وبتكمل من حيث وقفت. القطعة بتتنزّل في ملف مؤقت (مش مسارها) عشان ما
   // نقراش نص نصّه مكتوب لو كانت بتتنزّل.
-  const FP_BUILD = Number(process.env.CORPUS_FP_BUILD || 0);
-  let pauseIndex = String(process.env.CORPUS_PAUSE_INDEX || '') === '1';
+  // وضع البناء بيتحفظ في الحالة، مش في مدخلات التشغيل: التشغيل بيموت فجأة
+  // (زي ما بيحصل)، والتشغيل اللي بعده بيبدأ من غير مدخلات، فكان البناء بيقف
+  // والفهرسة ترجع من غير ما حد يطلب. المحفوظ بيخلّي أي تشغيل يكمّل صح.
+  let buildModeSetting = '';
+  try { buildModeSetting = String((await store.getSetting('build_mode')) || ''); } catch { /* مش قاتل */ }
+  const FP_BUILD = Number(process.env.CORPUS_FP_BUILD || (buildModeSetting === '1' ? 2500 : 0));
+  let pauseIndex = String(process.env.CORPUS_PAUSE_INDEX || '') === '1' || (buildModeSetting === '1' && !process.env.CORPUS_BUILD_OPEN_ONLY);
   const PAUSE_INDEX = pauseIndex;
   // البناء بيمشي على القطع اللي التحميل فتحها بس، والفهرسة شغالة عادي في نفس
   // الوقت — من غير تنزيل زيادة للبناء يزنق على تنزيل الملفات.
@@ -715,6 +720,7 @@ async function main() {
       let done = 0;
       buildState.active = true;
       buildState.left = 1;
+      try { await store.setSetting('build_mode', '1'); } catch { /* مش قاتل */ }
       for (let round = 0; round < 2000; round += 1) {
         const buildUntil = (typeof until === 'number' ? until : Date.now() + 3600000);
         if (PAUSE_INDEX && Date.now() > buildUntil - 90000) {
@@ -730,6 +736,7 @@ async function main() {
           // طول البناء بتتفهرس من غير أي زرار.
           pauseIndex = false;
           buildState.active = false;
+          try { await store.setSetting('build_mode', '0'); } catch { /* مش قاتل */ }
           log('🧠 البناء خلص — الفهرسة رجعت والطابور هيتفهرس لوحده');
         }
         if (PAUSE_INDEX) log(`🧠 بصمات: ${done} قطعة في التشغيل ده · باقي ${Math.max(0, r.left)} من ${r.total}`);
