@@ -371,7 +371,8 @@ export function createSqlStore(db, options = {}) {
         -- على كده). أولوية الجديد بتتظبط في القسم اللي فوق، مش بالترتيب ده.
         -- الأحدث من ساعة الأول: الملف اللي المالك رافعه دلوقتي يتقرا على طول
         -- مهما كان حجمه (ده "الجديد الأول" اللي طلبه).
-        ORDER BY (CASE WHEN COALESCE(added_at, 0) >= ${Math.floor(Date.now() / 1000) - 3600} THEN 0 ELSE 1 END),
+        ORDER BY (CASE WHEN COALESCE(added_at, 0) >= ${Math.floor(Date.now() / 1000) - 7 * 86400} THEN 0 ELSE 1 END),
+                 (CASE WHEN COALESCE(added_at, 0) >= ${Math.floor(Date.now() / 1000) - 7 * 86400} THEN COALESCE(added_at, 0) ELSE 0 END) DESC,
                  (CASE WHEN COALESCE(text_chars, 0) < 20000 THEN 0 ELSE 1 END),
                  (CASE WHEN COALESCE(text_chars, 0) > 0 AND COALESCE(corpus_at, 0) = 0 THEN 0 ELSE 1 END),
                  -- الصغير قبل الكبير: العدّ اللي بيتابع المالك بيزيد بسرعة،
@@ -944,6 +945,26 @@ export function createSqlStore(db, options = {}) {
     };
   }
 
+  // تقسيم الطابور بالأعمار: الجديد آخر ٧ أيام والقديم، وكمان أكبر الأنواع
+  // اللي لسه ما اتقريتش — عشان نعرف إذا كان الحجم كله شوية ملفات ضخمة.
+  async function queueAge(chatId = null) {
+    const scope = chatId ? 'AND chat_id = ?' : '';
+    const args = chatId ? [Number(chatId)] : [];
+    const base = `COALESCE(text_chars, 0) = 0 AND COALESCE(text_status, '') != 'skipped' ${scope}`;
+    let maxRow = { m: 0 };
+    try { maxRow = (await all(`SELECT COALESCE(MAX(added_at), 0) AS m FROM items WHERE ${base}`, ...args))[0] || { m: 0 }; } catch { /* مش قاتل */ }
+    const scale = Number(maxRow.m) > 1e12 ? 1000 : 1; // added_at ممكن يكون بالمللي
+    const now = Math.floor(Date.now() / 1000);
+    const cut = now - 7 * 86400;
+    const recent = (await all(`SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM items WHERE ${base} AND COALESCE(added_at, 0) / ${scale} >= ?`, ...args, cut))[0] || { n: 0, bytes: 0 };
+    const older = (await all(`SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM items WHERE ${base} AND COALESCE(added_at, 0) / ${scale} < ?`, ...args, cut))[0] || { n: 0, bytes: 0 };
+    const byExt = await all(
+      `SELECT COALESCE(ext, '') AS ext, COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM items WHERE ${base} GROUP BY COALESCE(ext, '') ORDER BY bytes DESC LIMIT 6`,
+      ...args,
+    );
+    return { recent, older, byExt };
+  }
+
   async function stats() {
     const byStatus = await all(
       'SELECT status, COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM items GROUP BY status',
@@ -1168,7 +1189,7 @@ export function createSqlStore(db, options = {}) {
     searchCandidates, recent, listRecent, listByCategory, listReview,
     takeJobs, ingestText, deferItem, setFileId, requeueTruncated, requeueArchiveFormatErrors, requeueCapped, requeueThinText, corpusMarked, unmarkCorpus, textCharsByUid,
     searchChunks, searchEntities, countMatches, markCorpus, needCorpus, requeueCorpus, requeueStranded, smallCorpusItems, unqueueSmallForCorpus,
-    stats, extBreakdown, charStats, realQueue, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped, listUnsupportedSkipped, listPartSet, markPartsJoined, markJoinedPartsAll, countByFileId, scrubErrorTokens,
+    stats, extBreakdown, charStats, realQueue, queueAge, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped, listUnsupportedSkipped, listPartSet, markPartsJoined, markJoinedPartsAll, countByFileId, scrubErrorTokens,
   };
 }
 

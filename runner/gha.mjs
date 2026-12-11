@@ -913,6 +913,11 @@ async function main() {
     const rq = await store.realQueue(scope);
     log(`طابور حقيقي: ${rq.pending.n} ملف · ${mb(rq.pending.bytes)} ميجا لسه ما اتقروش · متخطى: ${rq.skipped.n} ملف · ${mb(rq.skipped.bytes)} ميجا`);
     log(`نص بره الكوربس: ${rq.textNotInCorpus.n} ملف · ${mb(rq.textNotInCorpus.bytes)} ميجا · في الكوربس: ${rq.inCorpus.n} ملف · ${mb(rq.inCorpus.bytes)} ميجا`);
+    try {
+      const qa = await store.queueAge(scope);
+      const exts = qa.byExt.map((r) => `${r.ext || 'بدون امتداد'} ${r.n} ملف ${mb(r.bytes)}ميجا`).join(' · ');
+      log(`طابور بالأعمار: آخر ٧ أيام ${qa.recent.n} ملف ${mb(qa.recent.bytes)} ميجا · أقدم ${qa.older.n} ملف ${mb(qa.older.bytes)} ميجا · أكبر الأنواع: ${exts}`);
+    } catch (err) { log(`طابور بالأعمار فشل: ${String(err?.message || err).slice(0, 80)}`); }
   } catch (err) {
     log(`عيّنة النص فشلت: ${String(err?.message || err).slice(0, 120)}`);
   }
