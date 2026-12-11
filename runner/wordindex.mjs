@@ -32,18 +32,24 @@ export function createWordIndexStore({ download = null, upload = null, list = nu
   const dirty = new Set();
   const versionOf = new Map();
 
-  function absorb(buf, label) {
+  function absorb(buf, label, metaOnly = false) {
     const obj = JSON.parse(gunzipSync(buf).toString('utf8'));
     for (const [word, ids] of Object.entries(obj || {})) {
-      let set = byWord.get(word);
-      if (!set) { set = new Set(); byWord.set(word, set); }
-      for (const n of ids) { set.add(Number(n)); pieces.add(Number(n)); }
+      // ⚠️ الوضع الخفيف: بنسجّل بس أنهي قطع ليها فهرس، من غير خريطة الكلمات.
+      // خريطة ١٦ مليون كلمة كانت بتاكل جيجابايتات من الكومة والتشغيل بيموت
+      // بـ out of memory. الكلمات بتحتاجها بس لما الفتح الانتقائي يتشغّل.
+      if (!metaOnly) {
+        let set = byWord.get(word);
+        if (!set) { set = new Set(); byWord.set(word, set); }
+        for (const n of ids) set.add(Number(n));
+      }
+      for (const n of ids) pieces.add(Number(n));
     }
     const m = nameRe.exec(String(label));
     if (m) versionOf.set(Number(m[1]), Math.max(versionOf.get(Number(m[1])) ?? -1, Number(m[2])));
   }
 
-  async function loadAll() {
+  async function loadAll({ metaOnly = false } = {}) {
     if (!download) return { blocks: 0, words: 0, pieces: 0 };
     const names = [];
     const ids = new Map();
@@ -66,7 +72,7 @@ export function createWordIndexStore({ download = null, upload = null, list = nu
     let blocks = 0;
     for (const name of names) {
       try {
-        absorb(await download(ids.get(name) || name, name), name);
+        absorb(await download(ids.get(name) || name, name), name, metaOnly);
         blocks += 1;
       } catch (err) {
         log(`⚠️ فهرس الكلمات: ${name} مش مقروء — ${String(err?.message || err).slice(0, 100)}`);

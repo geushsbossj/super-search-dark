@@ -662,7 +662,7 @@ async function main() {
     list: wiRelease.list,
     log: (m) => console.log(m),
   });
-  const wiReady = wiStore.loadAll().then((r) => {
+  const wiReady = wiStore.loadAll({ metaOnly: String(process.env.CORPUS_SELECTIVE || '') !== '1' }).then((r) => {
     log(`📚 فهرس كلمات: ${r.words} كلمة · ${r.pieces} قطعة من ${r.blocks} ملف`);
     return r;
   }).catch((err) => {
