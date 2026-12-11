@@ -121,6 +121,7 @@ export function createCorpus({
   const SELECTIVE = /^(1|true|yes)$/i.test(String(process.env.CORPUS_SELECTIVE || ''));
   const SEL_BUDGET = Number(process.env.CORPUS_SELECTIVE_BYTES || 40 * 1024 ** 3);
   const openedOrder = []; // أقدم قطعة مفتوحة الأول — بتتشال أول لما الديسك يضيق
+  let loadDone = false; // التحميل خلص: القطع اللي على الديسك كاملة
 
   async function load() {
     let loaded = 0;
@@ -170,6 +171,7 @@ export function createCorpus({
     }
     segments.sort((a, b) => a.n - b.n);
     missingPieces = failed;
+    loadDone = true;
     return { loaded, failed };
   }
 
@@ -327,7 +329,7 @@ export function createCorpus({
     for (const r of results) {
       const n = nextN++;
       const db = openSegment(r.out);
-      const seg = { n, db, path: r.out, items: 1, bytes: 0 };
+      const seg = { n, db, path: r.out, items: 1, bytes: 0, fp: r.fp || null };
       segments.push(seg);
       const sealed = await sealSegment(seg);
       made.push(sealed);
@@ -411,27 +413,20 @@ export function createCorpus({
   // القطع اللي اتعملت قبل البصمات مالهاش بصمة. بننزّل القطعة، نحسبها، نمسح
   // النسخة المحلية على طول، ونحفظ. بتكمل من حيث وقفت في التشغيل اللي بعده.
   async function fpBackfill({ limit = 40 } = {}) {
-    if (!fpStore || !download) return { done: 0, left: 0, total: 0 };
-    const todo = (manifest || []).filter((m) => !fpStore.has(Number(m.n)));
-    const total = todo.length;
+    if (!fpStore) return { done: 0, left: 0, total: 0 };
+    // ⚠️ بنبصم بس القطع اللي التحميل فتحها خلاص. البصم من قطعة لسه بتتنزّل
+    // بيقرا نص ناقص، والبصمة الناقصة بتقول "الكلمة مش هنا" وهي موجودة — وده
+    // أسوأ غلط ممكن في البحث. القطع المفتوحة كاملة بطبيعتها.
+    const candidates = segments.filter((seg) => seg !== current && !fpStore.has(Number(seg.n)));
+    const total = candidates.length;
     let done = 0;
-    for (const meta of todo.slice(0, Math.max(0, Number(limit) || 0))) {
-      const n = Number(meta.n);
-      const path = pathOf(n);
-      const had = existsSync(path);
+    for (const seg of candidates.slice(0, Math.max(0, Number(limit) || 0))) {
       try {
-        if (!had) {
-          const enc = await download(meta.asset, SEG_ASSET(n));
-          writeFileSync(path, gunzipSync(enc));
-        }
-        const db = openSegment(path);
-        fpStore.set(n, fpFromDb(db));
-        try { db.close(); } catch { /* مقفولة */ }
+        fpStore.set(Number(seg.n), fpFromDb(seg.db));
         done += 1;
       } catch (err) {
-        log(`⚠️ بصمة قطعة ${n} فشلت: ${String(err?.message || err).slice(0, 100)}`);
+        log(`⚠️ بصمة قطعة ${seg.n} فشلت: ${String(err?.message || err).slice(0, 100)}`);
       }
-      if (!had) { try { rmSync(path, { force: true }); } catch { /* مش مشكلة */ } }
       if (done && done % 20 === 0) await fpStore.save();
     }
     await fpStore.save();
@@ -994,5 +989,5 @@ export function createCorpus({
     return { added: true, lines: total, segments: made.length };
   }
 
-  return { load, add, addSharded, addShardedFromPath, close, flush, search, ensurePiecesFor, fpBackfill, stats, totals, knownUids, uidChars, bumpUidChars, counts, hydrateCounts, files, has, _segments: segments, _dir: dir };
+  return { load, add, addSharded, addShardedFromPath, close, flush, search, ensurePiecesFor, fpBackfill, loadState: () => ({ done: loadDone, segments: segments.length }), stats, totals, knownUids, uidChars, bumpUidChars, counts, hydrateCounts, files, has, _segments: segments, _dir: dir };
 }
