@@ -917,6 +917,7 @@ async function main() {
       const qa = await store.queueAge(scope);
       const exts = qa.byExt.map((r) => `${r.ext || 'بدون امتداد'} ${r.n} ملف ${mb(r.bytes)}ميجا`).join(' · ');
       log(`طابور بالأعمار: آخر ٧ أيام ${qa.recent.n} ملف ${mb(qa.recent.bytes)} ميجا · أقدم ${qa.older.n} ملف ${mb(qa.older.bytes)} ميجا · أكبر الأنواع: ${exts}`);
+      log(`طابور بالنوع: ${(qa.buckets || []).map((b) => `${b.label} ${b.n} ملف ${mb(b.bytes)} ميجا`).join(' · ')}`);
     } catch (err) { log(`طابور بالأعمار فشل: ${String(err?.message || err).slice(0, 80)}`); }
   } catch (err) {
     log(`عيّنة النص فشلت: ${String(err?.message || err).slice(0, 120)}`);

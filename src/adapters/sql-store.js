@@ -962,7 +962,28 @@ export function createSqlStore(db, options = {}) {
       `SELECT COALESCE(ext, '') AS ext, COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM items WHERE ${base} GROUP BY COALESCE(ext, '') ORDER BY bytes DESC LIMIT 6`,
       ...args,
     );
-    return { recent, older, byExt };
+    // تقسيم باللي بيدّي نص فعلًا: مستندات نص، فيديو وصوت (مش بيدّوا نص)،
+    // ومضغوط (بيتفك وبيتقري جوّه، فبيدّي نص برضه)، والباقي.
+    const T = "'pdf','docx','doc','pptx','ppt','xlsx','xls','txt','srt','vtt','epub','md','rtf','csv','html','htm','json','xml'";
+    const M = "'mp4','mkv','avi','mov','m4v','webm','wmv','flv','mp3','m4a','wav','ogg','flac','aac','opus','amr','ts'";
+    const A = "'zip','rar','7z','gz','tar','bz2','xz','001','002','003','004','005','006','007','008','009','010'";
+    const bucketRow = async (label, list) => {
+      const r = (await all(
+        `SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM items
+          WHERE ${base} AND lower(COALESCE(ext, '')) IN (${list})`, ...args))[0] || { n: 0, bytes: 0 };
+      return { label, n: Number(r.n) || 0, bytes: Number(r.bytes) || 0 };
+    };
+    const buckets = [
+      await bucketRow('نص', T),
+      await bucketRow('فيديو وصوت', M),
+      await bucketRow('مضغوط', A),
+    ];
+    buckets.push({
+      label: 'تاني',
+      n: Number(recent.n) - buckets.reduce((a, b) => a + b.n, 0),
+      bytes: Number(recent.bytes) - buckets.reduce((a, b) => a + b.bytes, 0),
+    });
+    return { recent, older, byExt, buckets };
   }
 
   async function stats() {
