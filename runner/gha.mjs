@@ -702,7 +702,10 @@ async function main() {
   let buildModeSetting = '';
   try { buildModeSetting = String((await store.getSetting('build_mode')) || ''); } catch { /* مش قاتل */ }
   const FP_BUILD = Number(process.env.CORPUS_FP_BUILD || (buildModeSetting === '1' ? 2500 : 0));
-  let pauseIndex = String(process.env.CORPUS_PAUSE_INDEX || '') === '1' || (buildModeSetting === '1' && !process.env.CORPUS_BUILD_OPEN_ONLY);
+  // ⚠️ وضع البناء المحفوظ بيكمّل البناء بس — مش بيوقف الفهرسة. الإيقاف بقى
+  // بحاجة صريحة (CORPUS_PAUSE_INDEX=1). قبل كده، أي تشغيل بيبدأ لوحده بعد
+  // موت كان بيرجع لوضع وقف الفهرسة من غير ما حد يطلبه.
+  let pauseIndex = String(process.env.CORPUS_PAUSE_INDEX || '') === '1';
   const PAUSE_INDEX = pauseIndex;
   // البناء بيمشي على القطع اللي التحميل فتحها بس، والفهرسة شغالة عادي في نفس
   // الوقت — من غير تنزيل زيادة للبناء يزنق على تنزيل الملفات.
