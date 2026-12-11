@@ -1,6 +1,6 @@
 // بصمة القطعة: لازم ما تنفيش كلمة موجودة أبدًا (نفي مؤكد)، والغلط الوحيد
 // المسموح إنها تقول "ممكن" لكلمة مش موجودة.
-import { createFilter, addText, addToken, mayContain, mayContainAll, toBase64, fromBase64, FP_BYTES, saturated } from '../src/core/fingerprint.mjs';
+import { createFilter, addText, addToken, mayContain, mayContainAll, toBase64, fromBase64, FP_BYTES, saturated, indexable } from '../src/core/fingerprint.mjs';
 
 let pass = 0, fail = 0;
 const ok = (n, c, x = '') => { if (c) { pass++; console.log(`  PASS  ${n}`); } else { fail++; console.log(`  FAIL  ${n} -> ${x}`); } };
@@ -41,6 +41,15 @@ const full = createFilter(32 * 1024);
 for (let i = 0; i < 400000; i += 1) addToken(full, `t${i}`);
 ok('البصمة المليانة بتتعرف', saturated(full));
 ok('البصمة العادية مش مليانة', !saturated(createFilter()) && !saturated(f));
+
+// اللي بيدخل البصمة: كلام وأرقام قصيرة بس.
+ok('كلمة عربية تدخل', indexable('بايثون'));
+ok('رقم قصير يدخل', indexable('2024'));
+ok('هاش طويل ما يدخلش', !indexable('deadbeefdeadbeef') && !indexable('a1b2c3d4e5f6a7b8c9'));
+ok('حرف واحد ما يدخلش', !indexable('x') && !indexable('ال'));
+const fw = createFilter();
+addText(fw, 'كتاب بايثون 2024 deadbeefdeadbeef');
+ok('النص بيدخل كلماته بس', mayContain(fw, 'بايثون') && mayContain(fw, '2024') && !mayContain(fw, 'deadbeefdeadbeef'));
 
 console.log(`\nالنتيجة: ${pass} نجح، ${fail} فشل`);
 process.exit(fail ? 1 : 0);

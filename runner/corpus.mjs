@@ -21,7 +21,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, 
 import { normalizeAr, searchTokens } from '../src/core/normalize.js';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
-import { createFilter, addText, toBase64, fromBase64, mayContain, saturated } from '../src/core/fingerprint.mjs';
+import { createFilter, addText, toBase64, fromBase64, mayContain, saturated, indexable } from '../src/core/fingerprint.mjs';
 import { gzip as gzipCb } from 'node:zlib';
 import { promisify } from 'node:util';
 
@@ -530,11 +530,13 @@ export function createCorpus({
   // نوصل لحد الديسك المسموح.
   async function ensurePiecesFor(tokens = [], { budget = SEL_BUDGET } = {}) {
     if (!SELECTIVE || !fpStore || !download) return { opened: 0, candidates: 0 };
+    // كلمات البحث اللي البصمة تعرف تجاوب عليها. اللي مش موجود في البصمة
+    // (هاش أو معرّف طويل) مش بنستخدمه في الاختيار، لكنه مش بيمنع البحث.
     const clean = tokens
       .filter(Boolean)
       .map((t) => String(t).replace(/["*()]/g, ' ').trim())
-      .filter(Boolean);
-    if (!clean.length) return { opened: 0, candidates: 0 };
+      .filter((t) => t && indexable(t));
+    if (!clean.length) return { opened: 0, candidates: 0, none: true };
     const alt = (t) => (t.startsWith('\u0627\u0644') && t.length > 4 ? [t, t.slice(2)] : [t, `\u0627\u0644${t}`]);
     const open = new Set(segments.map((s) => s.n));
     const score = new Map();

@@ -10,7 +10,7 @@ import { gzipSync, gunzipSync } from 'node:zlib';
 export const FP_BLOCK = Number(process.env.CORPUS_FP_BLOCK || 20);
 // رقم نسخة البصمة في اسم الملف: تغيير شكل البصمة لازم يبقى اسم جديد، وإلا
 // البصمات القديمة هتتحمّل مع الجديدة.
-export const FP_VERSION = process.env.CORPUS_FP_VERSION || 'v3';
+export const FP_VERSION = process.env.CORPUS_FP_VERSION || 'v4';
 
 // اسم الملف فيه رقم نسخة: ريلز ما بيسمحش بكتابة فوق ملف موجود، وبلوك واحد
 // بيتحفظ أكتر من مرة (كل ما تتحفظ ٢٠ قطعة). من غير رقم النسخة كان أول رفع

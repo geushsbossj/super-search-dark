@@ -58,6 +58,24 @@ export function addToken(filter, token) {
   return filter;
 }
 
+// الكلمات اللي تستاهل تدخل البصمة: كلام حقيقي أو أرقام قصيرة. الهاشات
+// والمعرّفات والتوكنات الطويلة مش بتتكتب في بحث، وهي اللي كانت بتملّي
+// البصمة: في قطعة واحدة ٧٦٥ ألف توكن مختلف، منهم ٧٩ ألف كلمة حقيقية بس.
+const WORD_RE = /^\p{L}{3,40}$/u;
+const NUM_RE = /^\p{N}{1,6}$/u;
+const MIXED_RE = /^(?=.*\p{L})(?=.*\p{N})[\p{L}\p{N}]{2,12}$/u;
+
+const HEXLIKE_RE = /^[0-9a-f]{16,}$/i;
+
+export function indexable(token) {
+  const t = String(token || '');
+  if (!t) return false;
+  if (HEXLIKE_RE.test(t)) return false;
+  if (WORD_RE.test(t)) return true;
+  if (NUM_RE.test(t)) return true;
+  return MIXED_RE.test(t);
+}
+
 /** بتضيف كلمات سطر من غير تقسيم لمصفوفة كبيرة. */
 export function addText(filter, text) {
   const s = String(text || '');
@@ -66,7 +84,11 @@ export function addText(filter, text) {
     const c = i < s.length ? s.charCodeAt(i) : 32;
     const sep = c <= 32 || c === 0x60c || c === 0x61b || c === 0x61f || (c >= 33 && c <= 47) || (c >= 58 && c <= 64) || (c >= 91 && c <= 96) || (c >= 123 && c <= 126);
     if (sep) {
-      if (start >= 0) { addToken(filter, s.slice(start, i)); start = -1; }
+      if (start >= 0) {
+        const tok = s.slice(start, i);
+        if (indexable(tok)) addToken(filter, tok);
+        start = -1;
+      }
     } else if (start < 0) start = i;
   }
   return filter;
