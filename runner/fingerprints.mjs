@@ -38,10 +38,15 @@ export function createFingerprintStore({ download = null, upload = null, list = 
   async function loadAll() {
     if (!download) return { blocks: 0, pieces: 0 };
     const names = [];
+    const ids = new Map();
     if (list) {
       try {
         const assets = await list();
-        for (const a of assets || []) if (nameRe.test(a.name)) names.push(a.name);
+        for (const a of assets || []) {
+          if (!nameRe.test(a.name)) continue;
+          names.push(a.name);
+          ids.set(a.name, a.asset);
+        }
       } catch (err) {
         log(`⚠️ بصمات: قايمة الملفات فشلت — ${String(err?.message || err).slice(0, 100)}`);
       }
@@ -56,7 +61,7 @@ export function createFingerprintStore({ download = null, upload = null, list = 
     if (names.length) {
       for (const name of names) {
         try {
-          absorb(await download(name, name), name);
+          absorb(await download(ids.get(name), name), name);
           blocks += 1;
         } catch (err) {
           log(`⚠️ بصمات: ${name} مش مقروء — ${String(err?.message || err).slice(0, 100)}`);
