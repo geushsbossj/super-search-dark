@@ -21,6 +21,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, 
 import { normalizeAr, searchTokens } from '../src/core/normalize.js';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
+import { createFilter, addText, toBase64, fromBase64, mayContain } from '../src/core/fingerprint.mjs';
 import { gzip as gzipCb } from 'node:zlib';
 import { promisify } from 'node:util';
 
@@ -87,6 +88,7 @@ export function createCorpus({
   download = null,
   manifest = [],
   onManifest = async () => {},
+  fpStore = null,
   log = () => {},
 } = {}) {
   mkdirSync(dir, { recursive: true });
@@ -112,6 +114,14 @@ export function createCorpus({
   }
 
   // ── التحميل أول ما نشتغل: القطع المحفوظة بترجع من مكانها ──
+  // ── التحميل الانتقائي ──
+  // بدل ما كل تشغيل ينزّل الـ٩٦ جيجا كلهم قبل ما يرد على أول رسالة، بنحمّل
+  // بصمات القطع (٥٠ ميجا) وبنفتح بس القطع اللي على الديسك. القطعة بتتنزّل
+  // أول ما بحث يحتاجها.
+  const SELECTIVE = /^(1|true|yes)$/i.test(String(process.env.CORPUS_SELECTIVE || ''));
+  const SEL_BUDGET = Number(process.env.CORPUS_SELECTIVE_BYTES || 40 * 1024 ** 3);
+  const openedOrder = []; // أقدم قطعة مفتوحة الأول — بتتشال أول لما الديسك يضيق
+
   async function load() {
     let loaded = 0;
     let failed = 0;
@@ -119,6 +129,7 @@ export function createCorpus({
     for (const meta of manifest || []) {
       const n = Number(meta.n);
       const path = pathOf(n);
+      if (!existsSync(path) && SELECTIVE) continue; // هتتنزّل وقت الحاجة
       if (!existsSync(path)) {
         if (!download || !meta.asset) { failed += 1; continue; }
         try {
@@ -143,6 +154,7 @@ export function createCorpus({
       try {
         const db = openSegment(path);
         segments.push({ n, db, path, items: Number(meta.items) || 0, bytes: Number(meta.bytes) || 0 });
+        openedOrder.push(n);
         loaded += 1;
       } catch (err) {
         failed += 1;
@@ -381,8 +393,56 @@ export function createCorpus({
     const meta = { n: seg.n, asset, items: seg.items, bytes, raw_bytes: raw.length };
     known.set(seg.n, meta);
     seg.bytes = bytes;
+    // بصمة القطعة: لو العامل حسبها وقت البناء بناخدها زي ما هي، وإلا بنحسبها
+    // من السطور اللي على الديسك (مرة واحدة، وقت القفل).
+    if (fpStore && !fpStore.has(seg.n)) {
+      try {
+        fpStore.set(seg.n, seg.fp || fpFromDb(seg.db));
+      } catch (err) {
+        log(`⚠️ بصمة القطعة ${seg.n} مش اتقاست: ${String(err?.message || err).slice(0, 100)}`);
+      }
+      try { await fpStore.save(); } catch { /* الحفظ الجاي هياخدها */ }
+    }
     try { await onManifest([...known.values()].sort((a, b) => a.n - b.n)); } catch { /* الحفظ مش قاتل */ }
     return meta;
+  }
+
+  // ── تعبئة بصمات القطع القديمة ──
+  // القطع اللي اتعملت قبل البصمات مالهاش بصمة. بننزّل القطعة، نحسبها، نمسح
+  // النسخة المحلية على طول، ونحفظ. بتكمل من حيث وقفت في التشغيل اللي بعده.
+  async function fpBackfill({ limit = 40 } = {}) {
+    if (!fpStore || !download) return { done: 0, left: 0, total: 0 };
+    const todo = (manifest || []).filter((m) => !fpStore.has(Number(m.n)));
+    const total = todo.length;
+    let done = 0;
+    for (const meta of todo.slice(0, Math.max(0, Number(limit) || 0))) {
+      const n = Number(meta.n);
+      const path = pathOf(n);
+      const had = existsSync(path);
+      try {
+        if (!had) {
+          const enc = await download(meta.asset, SEG_ASSET(n));
+          writeFileSync(path, gunzipSync(enc));
+        }
+        const db = openSegment(path);
+        fpStore.set(n, fpFromDb(db));
+        try { db.close(); } catch { /* مقفولة */ }
+        done += 1;
+      } catch (err) {
+        log(`⚠️ بصمة قطعة ${n} فشلت: ${String(err?.message || err).slice(0, 100)}`);
+      }
+      if (!had) { try { rmSync(path, { force: true }); } catch { /* مش مشكلة */ } }
+      if (done && done % 20 === 0) await fpStore.save();
+    }
+    await fpStore.save();
+    return { done, left: total - done, total };
+  }
+
+  function fpFromDb(db) {
+    const f = createFilter();
+    const rows = db.prepare('SELECT text FROM lines').all();
+    for (const r of rows) addText(f, r.text);
+    return toBase64(f);
   }
 
   async function close() {
@@ -424,6 +484,77 @@ export function createCorpus({
       if (/^(https?:|[\w.+-]+@)/i.test(parts[0])) return true;
     }
     return false;
+  }
+
+  // ── تنزيل القطع اللي البحث محتاجها بس ──
+  // البصمة بتقول القطعة فيها الكلمة أو لأ من غير ما نفتحها. القطع اللي فيها
+  // كل كلمات البحث بتتنزّل الأول، وبعدين اللي فيها أكتر عدد منها، لحد ما
+  // نوصل لحد الديسك المسموح.
+  async function ensurePiecesFor(tokens = [], { budget = SEL_BUDGET } = {}) {
+    if (!SELECTIVE || !fpStore || !download) return { opened: 0, candidates: 0 };
+    const clean = tokens
+      .filter(Boolean)
+      .map((t) => String(t).replace(/["*()]/g, ' ').trim())
+      .filter(Boolean);
+    if (!clean.length) return { opened: 0, candidates: 0 };
+    const alt = (t) => (t.startsWith('\u0627\u0644') && t.length > 4 ? [t, t.slice(2)] : [t, `\u0627\u0644${t}`]);
+    const open = new Set(segments.map((s) => s.n));
+    const score = new Map();
+    for (const meta of manifest || []) {
+      const n = Number(meta.n);
+      if (open.has(n)) continue;
+      const b64 = fpStore.get(n);
+      if (!b64) continue;
+      let f;
+      try { f = fromBase64(b64); } catch { continue; }
+      let c = 0;
+      for (const t of clean) if (alt(t).some((v) => mayContain(f, v))) c += 1;
+      if (c) score.set(n, c === clean.length ? c + 1 : c);
+    }
+    const order = [...score.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0] - b[0])
+      .map(([n]) => n);
+    if (!order.length) return { opened: 0, candidates: 0 };
+    const byN = new Map((manifest || []).map((m) => [Number(m.n), m]));
+    let opened = 0;
+    for (const n of order) {
+      const meta = byN.get(n) || {};
+      const want = Number(meta.bytes) || 0;
+      await makeRoom(want, budget);
+      const path = pathOf(n);
+      try {
+        const enc = await download(meta.asset, SEG_ASSET(n));
+        writeFileSync(path, gunzipSync(enc));
+        const db = openSegment(path);
+        segments.push({ n, db, path, items: Number(meta.items) || 0, bytes: want });
+        openedOrder.push(n);
+        opened += 1;
+      } catch (err) {
+        // فشل تنزيل مش بيشيل القطعة من المانيڤست — هنجربها في بحث تاني.
+        log(`⚠️ قطعة ${n} محتاجة للبحث بس تنزيلها فشل: ${String(err?.message || err).slice(0, 100)}`);
+      }
+    }
+    segments.sort((a, b) => a.n - b.n);
+    return { opened, candidates: order.length };
+  }
+
+  // بيفضّي مساحة على الديسك بشيل أقدم قطعة مفتوحة (النسخة الأصلية على الريلز).
+  async function makeRoom(want, budget) {
+    let used = 0;
+    for (const seg of segments) { try { used += statSync(seg.path).size; } catch { /* اتشالت */ } }
+    while (used + want > budget && openedOrder.length > 1) {
+      const oldN = openedOrder.shift();
+      const i = segments.findIndex((s) => s.n === oldN);
+      if (i < 0) continue;
+      const seg = segments[i];
+      let sz = 0;
+      try { sz = statSync(seg.path).size; } catch { /* خلاص */ }
+      try { seg.db.close(); } catch { /* مقفولة */ }
+      try { rmSync(seg.path, { force: true }); } catch { /* مش مشكلة */ }
+      segments.splice(i, 1);
+      used -= sz;
+    }
+    return used;
   }
 
   function search(tokens = [], { limit = 8, perSegment = 5 } = {}) {
@@ -863,5 +994,5 @@ export function createCorpus({
     return { added: true, lines: total, segments: made.length };
   }
 
-  return { load, add, addSharded, addShardedFromPath, close, flush, search, stats, totals, knownUids, uidChars, bumpUidChars, counts, hydrateCounts, files, has, _segments: segments, _dir: dir };
+  return { load, add, addSharded, addShardedFromPath, close, flush, search, ensurePiecesFor, fpBackfill, stats, totals, knownUids, uidChars, bumpUidChars, counts, hydrateCounts, files, has, _segments: segments, _dir: dir };
 }

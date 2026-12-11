@@ -29,6 +29,7 @@ import { freemem, totalmem } from 'node:os';
 import { keyFromEnv, encryptBuffer, decryptBuffer } from './state-crypto.mjs';
 import { createHash } from 'node:crypto';
 import { createCorpus } from './corpus.mjs';
+import { createFingerprintStore } from './fingerprints.mjs';
 import { githubReleaseStore } from './gha-corpus.mjs';
 import { lockDecision } from './run-lock.mjs';
 import { gitCall } from './git-call.mjs';
@@ -631,6 +632,22 @@ async function main() {
       log(`⚠️ قايمة قطع الريلز فشلت: ${String(err?.message || err).slice(0, 100)}`);
     }
   }
+  // بصمات القطع: بتتحمّل من ريلز لوحدها (١٧ ملف صغير) عشان البحث يعرف القطعة
+  // فيها الكلمة من غير ما ينزّل الـ٩٦ جيجا.
+  const fpRelease = githubReleaseStore({ repo, token, tag: `${corpusTag}-fp`, log: (m) => console.log(m) });
+  const fpStore = createFingerprintStore({
+    download: fpRelease.download,
+    upload: fpRelease.upload,
+    log: (m) => console.log(m),
+  });
+  const fpReady = fpStore.loadAll().then((r) => {
+    log(`🧠 بصمات: ${r.pieces} قطعة من ${r.blocks} ملف`);
+    return r;
+  }).catch((err) => {
+    log(`⚠️ بصمات: التحميل فشل — ${String(err?.message || err).slice(0, 100)}`);
+    return { blocks: 0, pieces: 0 };
+  });
+
   const corpus = createCorpus({
     dir: process.env.CORPUS_DIR || '/tmp/reven-corpus',
     segMaxBytes: Number(process.env.CORPUS_SEG_MAX || 0) || undefined,
@@ -638,6 +655,7 @@ async function main() {
     download: relStore.download,
     manifest,
     onManifest: async (m) => { try { await store.setSetting(manifestKey, JSON.stringify(m)); } catch { /* الحفظ الجاي هياخده */ } },
+    fpStore,
     log: (m) => console.log(m),
   });
   // ⚠️ مش بنستنى تحميل الكوربس قبل ما نبدأ السحب: تحميل 800 ميجا بياخد

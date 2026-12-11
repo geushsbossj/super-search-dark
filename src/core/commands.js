@@ -710,6 +710,11 @@ export async function searchAndReply({ store, messenger, chatId }, query, kinds 
   let lineHits = [];
   try {
     if (store.corpus && full.tokens && full.tokens.length) {
+      // التحميل الانتقائي: بننزّل بس القطع اللي البصمة قالت إن فيها الكلمات.
+      // لما يكون مقفول، الدالة بترجع على طول ومفيش أي تغيير.
+      if (store.corpus.ensurePiecesFor) {
+        try { await store.corpus.ensurePiecesFor(full.tokens); } catch { /* البحث بيكمل بالقطع اللي موجودة */ }
+      }
       lineHits = store.corpus.search(full.tokens, { limit: 8 });
     }
   } catch { lineHits = []; }

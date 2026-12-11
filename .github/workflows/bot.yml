@@ -44,6 +44,9 @@ on:
       state_branch:
         description: 'فرع الحالة (فاضي = حسب الشريحة)'
         required: false
+      fpbuild:
+        description: 'كام قطعة تتبصم في التشغيل ده (فاضي = مفيش). بيشتغل في الخلفية.'
+        required: false
 
 # كل شريحة ليها مجموعة لوحدها، وإلا جيت هَب كان هيسطّر الشغلانات ورا بعض.
 concurrency:
@@ -184,6 +187,7 @@ jobs:
           POLL: ${{ inputs.poll || '' }}
           STATE_BRANCH: ${{ inputs.state_branch || '' }}
           SEARCH_SELFTEST: ${{ inputs.search_selftest || '' }}
+          CORPUS_FP_BUILD: ${{ inputs.fpbuild || '' }}
           SETUP_CODE: ${{ secrets.SETUP_CODE }}
           ALLOWED_CHANNELS: ${{ vars.ALLOWED_CHANNELS }}
           OWNER_IDS: ${{ vars.OWNER_IDS }}
