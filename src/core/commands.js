@@ -786,7 +786,7 @@ export async function searchAndReply({ store, messenger, chatId }, query, kinds 
     .sort((a, b) => (b.score || 0) - (a.score || 0))
     .slice(0, 3)
     .map((h) => ({ uid: h.uid, title: h.title, clean_title: h.title, line: h.line, snippet: h.line }));
-  const answer = [...ranked, ...contentOnly].slice(0, 5);
+  const answer = [...ranked, ...contentOnly].slice(0, 8);
   // العدد اللي في الملف المرفق: كل اللي عدّى حكم الصلة، مش الخمسة اللي في الرد.
   const inFile = (full.fileItems || full.items || []).length + full.groups.length;
   const total = Math.max(answer.length, inFile);
@@ -802,7 +802,15 @@ export async function searchAndReply({ store, messenger, chatId }, query, kinds 
 
   const all = { ...full, items: isEntity ? flattenGroups(full.groups) : [...(full.fileItems || full.items || []), ...flattenGroups(full.groups)] };
   const lines2 = lineHits;
-  for (const msg of answerMessages(answer, lineByUid, 3800, { tokens: full.tokens, query })) await messenger.sendText(chatId, msg);
+  const msgs = answerMessages(answer, lineByUid, 3800, { tokens: full.tokens, query });
+  for (const msg of msgs) await messenger.sendText(chatId, msg);
+  // لو فيه مطابقات حقيقية أكتر من اللي اتعرض، بنقول كده في سطر واحد — عشان
+  // ما يفتكرش إن دي كل النتايج.
+  const shownCount = answer.length;
+  const moreCount = Math.max(0, (full.fileItems || []).length - shownCount);
+  if (moreCount > 0) {
+    try { await messenger.sendText(chatId, `…وفيه ${moreCount} نتيجة مطابقة كمان. ضيّق البحث بكلمة زيادة أو شوف الملف المرفق.`); } catch { /* الرد مش قاتل */ }
+  }
 
   let fileOk = false;
   if (typeof messenger.sendDocument === 'function') {
