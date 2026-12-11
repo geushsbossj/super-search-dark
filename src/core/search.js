@@ -305,7 +305,11 @@ export function queryWeights(rows, tokens) {
 
 function rowTokens(row) {
   const chunk = String(row.chunk_text || '');
-  return docTokensOf(!row.search_text && chunk ? { ...row, search_text: chunk } : row);
+  const content = docTokensOf(!row.search_text && chunk ? { ...row, search_text: chunk } : row);
+  // ⚠️ الاسم جزء من الملف: لو الملف اسمه فيه الكلمات ومحتواه لسه ما اتقراش،
+  // كان بيتشال من النتايج ويرجع "مفيش حاجة" — ده اللي كان بيضيّع نص الاستعلامات.
+  const title = String(row.clean_title || row.title || '').split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  return content.length ? content.concat(title) : title;
 }
 
 /**
