@@ -969,9 +969,10 @@ async function main() {
   const extractLimit = Number(env.EXTRACT_LIMIT || 50);
   // 6 ملفات في نفس الوقت على الأقل: الكتب صغيرة (PDF/EPUB/ DOCX) وكل ملف
   // بياخد ثواني، والتزامن المنخفض كان بيخلي الطابور يمشي بملفين في المرة.
-  // البناء شغال: الفهرسة بتبقى عامل واحد بس عشان ما تزنقش على البناء.
+  // المالك طلب فهرسة أسرع: الفهرسة بتاخد ٣ عمّال. البناء بيمشي على القطع
+  // اللي التحميل فتحها بس، فمش بينافسها على التنزيل.
   const extractConcurrency = String(env.CORPUS_BUILD_OPEN_ONLY || '') === '1'
-    ? 1
+    ? Math.max(1, Number(env.EXTRACT_CONCURRENCY || 3))
     : Math.max(1, Number(env.EXTRACT_CONCURRENCY || 2));
   const cycleEvery = Number(env.WORK_CYCLE_SECONDS || 30) * 1000;
   let cycling = false;
