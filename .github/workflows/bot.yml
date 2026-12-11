@@ -47,6 +47,9 @@ on:
       fpbuild:
         description: 'كام قطعة تتبصم في التشغيل ده (فاضي = مفيش). بيشتغل في الخلفية.'
         required: false
+      pauseindex:
+        description: '1 = وقف فهرسة الملفات الجديدة خالص (وضع بناء الفهرس). البحث شغال عادي.'
+        required: false
 
 # كل شريحة ليها مجموعة لوحدها، وإلا جيت هَب كان هيسطّر الشغلانات ورا بعض.
 concurrency:
@@ -188,6 +191,7 @@ jobs:
           STATE_BRANCH: ${{ inputs.state_branch || '' }}
           SEARCH_SELFTEST: ${{ inputs.search_selftest || '' }}
           CORPUS_FP_BUILD: ${{ inputs.fpbuild || '' }}
+          CORPUS_PAUSE_INDEX: ${{ inputs.pauseindex || '' }}
           SETUP_CODE: ${{ secrets.SETUP_CODE }}
           ALLOWED_CHANNELS: ${{ vars.ALLOWED_CHANNELS }}
           OWNER_IDS: ${{ vars.OWNER_IDS }}

@@ -421,7 +421,7 @@ export function createCorpus({
     // فهرس الكلمات: الكلمات اللي بتتكرر جوه القطعة بس.
     if (wiStore && !wiStore.has(seg.n)) {
       try {
-        wiStore.addPiece(seg.n, wordsFromDb(seg.db));
+        wiStore.addPiece(seg.n, await wordsFromDb(seg.db));
         wiPending += 1;
         if (wiPending >= 20) { wiPending = 0; await wiStore.save(); }
       } catch (err) {
@@ -435,7 +435,7 @@ export function createCorpus({
   // ── تعبئة بصمات القطع القديمة ──
   // القطع اللي اتعملت قبل البصمات مالهاش بصمة. بننزّل القطعة، نحسبها، نمسح
   // النسخة المحلية على طول، ونحفظ. بتكمل من حيث وقفت في التشغيل اللي بعده.
-  async function fpBackfill({ limit = 40, parallel = 1 } = {}) {
+  async function fpBackfill({ limit = 40, parallel = 1, noDownload = false } = {}) {
     if (!fpStore) return { done: 0, left: 0, total: 0 };
     // ⚠️ القطعة بتتنزّل في ملف مؤقت باسم مختلف عن ملف القطعة الحقيقي. لو
     // بصمناها في مسارها وهي بتتنزّل (التحميل بيكتب نفس الملف)، بنقرا نص
@@ -459,8 +459,8 @@ export function createCorpus({
             const fp = fpFromDb(openSeg.db);
             if (saturated(fp)) log(`⚠️ بصمة قطعة ${n} مليانة — مش هتتخزن`);
             else fpStore.set(n, fp);
-            if (wiStore && !wiStore.has(n)) { wiStore.addPiece(n, wordsFromDb(openSeg.db)); wiPending += 1; }
-          } else if (download && meta.asset) {
+            if (wiStore && !wiStore.has(n)) { wiStore.addPiece(n, await wordsFromDb(openSeg.db)); wiPending += 1; }
+          } else if (!noDownload && download && meta.asset) {
             const enc = await download(meta.asset, SEG_ASSET(n));
             rmSync(tmpPath, { force: true });
             writeFileSync(tmpPath, gunzipSync(enc));
@@ -468,7 +468,7 @@ export function createCorpus({
             const fp = fpFromDb(db);
             if (saturated(fp)) log(`⚠️ بصمة قطعة ${n} مليانة — مش هتتخزن`);
             else fpStore.set(n, fp);
-            if (wiStore && !wiStore.has(n)) { wiStore.addPiece(n, wordsFromDb(db)); wiPending += 1; }
+            if (wiStore && !wiStore.has(n)) { wiStore.addPiece(n, await wordsFromDb(db)); wiPending += 1; }
             try { db.close(); } catch { /* مقفولة */ }
             rmSync(tmpPath, { force: true });
           } else {
@@ -490,13 +490,18 @@ export function createCorpus({
   }
 
   // كلمات القطعة اللي بتتكرر جوه القطعة (WI_MIN_COUNT مرة على الأقل).
-  function wordsFromDb(db) {
+  // ⚠️ الدالة async وبتسيب الساحة كل ٢٠ ألف سطر: القطعة الكبيرة بتاخد ثواني،
+  // ومن غير كده البحث بيستنى في الطابور ورا الفهرس.
+  async function wordsFromDb(db) {
     const counts = new Map();
+    let n = 0;
     for (const r of db.prepare('SELECT text FROM lines').iterate()) {
       for (const tok of String(r.text || '').split(/[^\p{L}\p{N}_]+/u)) {
         if (!tok || !indexable(tok)) continue;
         counts.set(tok, (counts.get(tok) || 0) + 1);
       }
+      n += 1;
+      if (n % 20000 === 0) await new Promise((res) => setImmediate(res));
     }
     const out = [];
     for (const [w, c] of counts) if (c >= WI_MIN_COUNT) out.push(w);

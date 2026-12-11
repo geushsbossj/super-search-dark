@@ -686,13 +686,20 @@ async function main() {
   // وبتكمل من حيث وقفت. القطعة بتتنزّل في ملف مؤقت (مش مسارها) عشان ما
   // نقراش نص نصّه مكتوب لو كانت بتتنزّل.
   const FP_BUILD = Number(process.env.CORPUS_FP_BUILD || 0);
+  const PAUSE_INDEX = String(process.env.CORPUS_PAUSE_INDEX || '') === '1';
+  // وضع البناء: مفيش فهرسة لملفات جديدة خالص. البحث بيفضل شغال على الفهرس
+  // اللي التحميل فتحه زي ما هو، والبناء بيمشي على القطع المفتوحة بس — من غير
+  // تنزيل زيادة — عشان البحث ياخد كل الخط وما يستناش.
+  // وضع البناء: الفهرسة بتقف (مفيش ملفات جديدة)، والبحث بيفضل شغال على الفهرس
+  // المحمّل زي ما هو، والبناء بيمشي على القطع اللي التحميل فتحها بس — من غير
+  // أي تنزيل زيادة، عشان البحث ياخد كل الخط.
   if (FP_BUILD && !SLICE) {
     (async () => {
       await fpReady;
       await wiReady;
       let done = 0;
       for (let round = 0; round < 500; round += 1) {
-        const r = await corpus.fpBackfill({ limit: Math.min(40, FP_BUILD - done), parallel: 3 });
+        const r = await corpus.fpBackfill({ limit: Math.min(40, FP_BUILD - done), parallel: 3, noDownload: PAUSE_INDEX });
         done += r.done;
         if (!r.done || done >= FP_BUILD || r.left <= 0) {
           log(`🧠 بصمات: ${done} قطعة في التشغيل ده · باقي ${Math.max(0, r.left)} من ${r.total}`);
@@ -1068,6 +1075,7 @@ async function main() {
       let exTotal = 0;
       for (;;) {
         if (slicesOn) break;
+        if (PAUSE_INDEX) break;
         const done = await extractionPass(extractLimit, extractConcurrency);
         exTotal += done;
         if (!done) break;
@@ -1076,7 +1084,7 @@ async function main() {
       if (exTotal) log(`استخراج: خلّص ${exTotal} ملف`);
       // ── المرحلة التانية: تغطية كل مدخلات الأرشيف ──
       // بتشتغل بس لما الطابور العادي يفضى، فالسرعة العادية ما بتتأثرش.
-      if (!indexReq && WORK_KIND !== 'ocr') {
+      if (!indexReq && !PAUSE_INDEX && WORK_KIND !== 'ocr') {
         try {
           const left = [];
           // الأرشيف اللي اتقري منه جزء بس (زي 1/2826 و200/12747) بيرجع الطابور
