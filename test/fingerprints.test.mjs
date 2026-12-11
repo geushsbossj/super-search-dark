@@ -22,7 +22,7 @@ ok('مفيش بلوكات زيادة', assets.size === 1, [...assets.keys()].joi
 const b = createFingerprintStore({ upload, download, log: () => {} });
 const loaded = await b.loadAll();
 ok('تحميل البلوك', loaded.pieces === 1 && loaded.blocks === 1, JSON.stringify(loaded));
-ok('الكلمة لسه موجودة بعد التحميل', mayContain(fromBase64(b.get(3)), 'بايثون'));
+ok('الكلمة لسه موجودة بعد التحميل', mayContain(b.get(3), 'بايثون'));
 
 // بلوك تاني
 b.set(FP_BLOCK + 5, toBase64(f1));

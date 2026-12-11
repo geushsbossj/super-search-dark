@@ -330,7 +330,7 @@ export function createCorpus({
     for (const r of results) {
       const n = nextN++;
       const db = openSegment(r.out);
-      const seg = { n, db, path: r.out, items: 1, bytes: 0, fp: r.fp || null };
+      const seg = { n, db, path: r.out, items: 1, bytes: 0, fp: r.fp ? Buffer.from(String(r.fp), 'base64') : null };
       segments.push(seg);
       const sealed = await sealSegment(seg);
       made.push(sealed);
@@ -400,10 +400,10 @@ export function createCorpus({
     // من السطور اللي على الديسك (مرة واحدة، وقت القفل).
     if (fpStore && !fpStore.has(seg.n)) {
       try {
-        const b64 = seg.fp || fpFromDb(seg.db);
+        const fp = seg.fp || fpFromDb(seg.db);
         // بصمة مليانة = بتقول "موجودة" لكل كلمة، مش بنخزّنها.
-        if (saturated(fromBase64(b64))) log(`⚠️ بصمة القطعة ${seg.n} مليانة — مش هتتخزن`);
-        else fpStore.set(seg.n, b64);
+        if (saturated(fp)) log(`⚠️ بصمة القطعة ${seg.n} مليانة — مش هتتخزن`);
+        else fpStore.set(seg.n, fp);
       } catch (err) {
         log(`⚠️ بصمة القطعة ${seg.n} مش اتقاست: ${String(err?.message || err).slice(0, 100)}`);
       }
@@ -443,17 +443,17 @@ export function createCorpus({
         const openSeg = segments.find((seg) => Number(seg.n) === n && seg !== current);
         try {
           if (openSeg) {
-            const b64 = fpFromDb(openSeg.db);
-            if (saturated(fromBase64(b64))) log(`⚠️ بصمة قطعة ${n} مليانة — مش هتتخزن`);
-            else fpStore.set(n, b64);
+            const fp = fpFromDb(openSeg.db);
+            if (saturated(fp)) log(`⚠️ بصمة قطعة ${n} مليانة — مش هتتخزن`);
+            else fpStore.set(n, fp);
           } else if (download && meta.asset) {
             const enc = await download(meta.asset, SEG_ASSET(n));
             rmSync(tmpPath, { force: true });
             writeFileSync(tmpPath, gunzipSync(enc));
             const db = openSegment(tmpPath);
-            const b64 = fpFromDb(db);
-            if (saturated(fromBase64(b64))) log(`⚠️ بصمة قطعة ${n} مليانة — مش هتتخزن`);
-            else fpStore.set(n, b64);
+            const fp = fpFromDb(db);
+            if (saturated(fp)) log(`⚠️ بصمة قطعة ${n} مليانة — مش هتتخزن`);
+            else fpStore.set(n, fp);
             try { db.close(); } catch { /* مقفولة */ }
             rmSync(tmpPath, { force: true });
           } else {
@@ -477,7 +477,7 @@ export function createCorpus({
     const f = createFilter();
     const rows = db.prepare('SELECT text FROM lines').all();
     for (const r of rows) addText(f, r.text);
-    return toBase64(f);
+    return Buffer.from(f.buffer, f.byteOffset, f.length);
   }
 
   async function close() {
@@ -541,10 +541,8 @@ export function createCorpus({
     for (const meta of manifest || []) {
       const n = Number(meta.n);
       if (open.has(n)) continue;
-      const b64 = fpStore.get(n);
-      if (!b64) continue;
-      let f;
-      try { f = fromBase64(b64); } catch { continue; }
+      const f = fpStore.get(n);
+      if (!f) continue;
       let c = 0;
       for (const t of clean) if (alt(t).some((v) => mayContain(f, v))) c += 1;
       if (c) score.set(n, c === clean.length ? c + 1 : c);

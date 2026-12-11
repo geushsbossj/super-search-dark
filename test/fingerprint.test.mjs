@@ -37,8 +37,8 @@ ok('نسبة الغلط أقل من ٢٠٪', fp / 5000 < 0.2, `${(fp / 50).toFix
 ok('مفيش نفي غلط على ٢٠ ألف كلمة', real.every((w) => mayContain(rnd, w)));
 
 // البصمة المليانة بقت تقول "موجودة" لكل حاجة: لازم نعرف نرفضها.
-const full = createFilter();
-for (let i = 0; i < 2000000; i += 1) addToken(full, `t${i}`);
+const full = createFilter(32 * 1024);
+for (let i = 0; i < 400000; i += 1) addToken(full, `t${i}`);
 ok('البصمة المليانة بتتعرف', saturated(full));
 ok('البصمة العادية مش مليانة', !saturated(createFilter()) && !saturated(f));
 

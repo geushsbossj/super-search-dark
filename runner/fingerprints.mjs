@@ -5,10 +5,12 @@
 // تتحفظ قطعة جديدة، والتحميل في أول التشغيل ١٧ ملف صغير بدل ٩٦ جيجا.
 import { gzipSync, gunzipSync } from 'node:zlib';
 
-export const FP_BLOCK = Number(process.env.CORPUS_FP_BLOCK || 100);
+// بلوك ٢٠ قطعة: البلوك الواحد بيبقى حوالي ٢٤ ميجا، وكل حفظ بيرفع بلوك واحد.
+// لو البلوك ١٠٠ كان كل حفظ بيرفع ١٢٠ ميجا.
+export const FP_BLOCK = Number(process.env.CORPUS_FP_BLOCK || 20);
 // رقم نسخة البصمة في اسم الملف: تغيير شكل البصمة لازم يبقى اسم جديد، وإلا
 // البصمات القديمة هتتحمّل مع الجديدة.
-export const FP_VERSION = process.env.CORPUS_FP_VERSION || 'v2';
+export const FP_VERSION = process.env.CORPUS_FP_VERSION || 'v3';
 
 // اسم الملف فيه رقم نسخة: ريلز ما بيسمحش بكتابة فوق ملف موجود، وبلوك واحد
 // بيتحفظ أكتر من مرة (كل ما تتحفظ ٢٠ قطعة). من غير رقم النسخة كان أول رفع
@@ -25,7 +27,7 @@ export function createFingerprintStore({ download = null, upload = null, list = 
 
   function absorb(buf, label) {
     const obj = JSON.parse(gunzipSync(buf).toString('utf8'));
-    for (const [n, b64] of Object.entries(obj || {})) byPiece.set(Number(n), String(b64));
+    for (const [n, b64] of Object.entries(obj || {})) byPiece.set(Number(n), Buffer.from(String(b64), 'base64'));
     const m = nameRe.exec(String(label));
     if (m) {
       const block = Number(m[1]);
@@ -99,8 +101,10 @@ export function createFingerprintStore({ download = null, upload = null, list = 
   const has = (n) => byPiece.has(Number(n));
   const size = () => byPiece.size;
 
-  function set(n, b64) {
-    byPiece.set(Number(n), String(b64));
+  function set(n, value) {
+    // بنخزّن البصمة Buffer مش نص: النص base64 بيكبّرها تلت وبياخد ضعف الذاكرة.
+    const buf = Buffer.isBuffer(value) ? value : Buffer.from(String(value), 'base64');
+    byPiece.set(Number(n), buf);
     dirty.add(Math.floor(Number(n) / FP_BLOCK));
   }
 
@@ -110,7 +114,7 @@ export function createFingerprintStore({ download = null, upload = null, list = 
     let n = 0;
     for (const block of [...dirty].sort((a, b) => a - b)) {
       const obj = {};
-      for (const [piece, b64] of byPiece) if (Math.floor(piece / FP_BLOCK) === block) obj[piece] = b64;
+      for (const [piece, buf] of byPiece) if (Math.floor(piece / FP_BLOCK) === block) obj[piece] = buf.toString('base64');
       const gz = gzipSync(Buffer.from(JSON.stringify(obj), 'utf8'));
       const version = (versionOf.get(block) ?? -1) + 1;
       try {
