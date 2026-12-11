@@ -474,9 +474,12 @@ export function createCorpus({
     // ناقص، والبصمة الناقصة بتقول "الكلمة مش هنا" وهي موجودة.
     // في وضع البناء بنشتغل على القطع اللي التحميل فتحها بس — مفيش تنزيل،
     // فمفيش زحمة على خط البحث. القطعة اللي لسه مقفولة بتتساب للفة الجاية.
+    // البصمة اللي بتبقى مليانة مش بتتخزن، فالقطعة كانت بتتحسب "ناقصة" كل لفة
+    // وتتعاد من الأول. بنسجّلها هنا عشان ما تتكررش.
+    const fpSaturated = new Set();
     const todo = openOnly
       ? segments
-        .filter((seg) => seg !== current && (!fpStore.has(Number(seg.n)) || (wiStore && !wiStore.has(Number(seg.n)))))
+        .filter((seg) => seg !== current && ((!fpStore.has(Number(seg.n)) && !fpSaturated.has(Number(seg.n))) || (wiStore && !wiStore.has(Number(seg.n)))))
         .map((seg) => ({ n: seg.n, asset: null }))
       : (manifest || []).filter((m) => !fpStore.has(Number(m.n)) || (wiStore && !wiStore.has(Number(m.n))));
     const total = todo.length;
@@ -495,7 +498,7 @@ export function createCorpus({
         try {
           if (openSeg) {
             const fp = fpFromDb(openSeg.db);
-            if (saturated(fp)) log(`⚠️ بصمة قطعة ${n} مليانة — مش هتتخزن`);
+            if (saturated(fp)) { fpSaturated.add(n); log(`⚠️ بصمة قطعة ${n} مليانة — مش هتتخزن`); }
             else fpStore.set(n, fp);
             if (wiStore && !wiStore.has(n)) {
               wiStore.addPiece(n, await wordsFromDb(openSeg.db));
@@ -508,7 +511,7 @@ export function createCorpus({
             writeFileSync(tmpPath, gunzipSync(enc));
             const db = openSegment(tmpPath);
             const fp = fpFromDb(db);
-            if (saturated(fp)) log(`⚠️ بصمة قطعة ${n} مليانة — مش هتتخزن`);
+            if (saturated(fp)) { fpSaturated.add(n); log(`⚠️ بصمة قطعة ${n} مليانة — مش هتتخزن`); }
             else fpStore.set(n, fp);
             if (wiStore && !wiStore.has(n)) { wiStore.addPiece(n, await wordsFromDb(db)); wiPending += 1; }
             try { db.close(); } catch { /* مقفولة */ }
@@ -544,7 +547,7 @@ export function createCorpus({
                 try {
                   if (msg?.ok) {
                     if (msg.fp) fpStore.set(Number(msg.n), msg.fp);
-                    else log(`⚠️ بصمة قطعة ${msg.n} مليانة — مش هتتخزن`);
+                    else { fpSaturated.add(Number(msg.n)); log(`⚠️ بصمة قطعة ${msg.n} مليانة — مش هتتخزن`); }
                     if (wiStore && !wiStore.has(Number(msg.n))) { wiStore.addPiece(Number(msg.n), msg.words); wiPending += 1; }
                     done += 1;
                     if (done % 20 === 0) { await save(); if (wiPending) { wiPending = 0; await wiStore.save().catch(() => {}); } }

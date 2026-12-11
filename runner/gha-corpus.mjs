@@ -202,6 +202,11 @@ export function githubReleaseStore({
   // القطعة بتتدوّر بالـ id الأول؛ لو مش موجودة (اتمسحت، أو الـ id في
   // المانيڤست بقى قديم) بندوّر عليها بالاسم في كل الريلز. مش بنسكت على
   // قطعة مش لاقيينها: بنرمي خطأ فيه اسمها.
+  // ⚠️ القطعة اللي اتأكدنا إنها مش موجودة في أي ريلز ما بنبحثش عنها تاني في نفس
+  // التشغيل: البحث عنها بيلف على كل الريلز وكل الأصول، وكل مرة بيوقف التحميل
+  // دقيقة أو أكتر. ١٢ قطعة ناقصة كانت بتوقف التنزيل دقايق كل ما تعدي عليها.
+  const missingNames = new Set();
+
   async function download(assetId, name = null) {
     if (assetId) {
       const res = await fetchImpl(`${api}/repos/${repo}/releases/assets/${assetId}`, {
@@ -212,6 +217,11 @@ export function githubReleaseStore({
       if (!name) throw new Error(`تنزيل القطعة ${assetId} فشل: ${res.status}`);
     }
     if (!name) throw new Error('تنزيل قطعة من غير id ولا اسم');
+    if (missingNames.has(name)) {
+      const err = new Error(`القطعة ${name} مش موجودة في أي ريلز`);
+      err.notFound = true;
+      throw err;
+    }
     // ⚠️ فرق كبير بين "القطعة مش موجودة" و"التنزيل فشل دلوقتي" (429/403/5xx).
     // قبل كده الاتنين كانوا بيرموا نفس الخطأ، واللي فوق كان بيشيل القطعة من
     // المانيڤست — يعني قطعة موجودة على الريلز كانت بتضيع من الفهرس بسبب
@@ -235,6 +245,7 @@ export function githubReleaseStore({
       err.status = res.status;
       throw err;
     }
+    if (!seenSomewhere) missingNames.add(name);
     const err = new Error(seenSomewhere ? `القطعة ${name} موجودة بس مش قابلة للتنزيل` : `القطعة ${name} مش موجودة في أي ريلز`);
     err.notFound = !seenSomewhere;
     throw err;
