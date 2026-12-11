@@ -453,7 +453,10 @@ export async function chainNextRun() {
   const body = { ref };
   if (loop && loop !== '20700') body.inputs = { loop_seconds: loop };
   if (buildState.active) {
-    body.inputs = { ...(body.inputs || {}), fpbuild: '2500', pauseindex: '1' };
+    const extra = { fpbuild: '2500' };
+    if (String(process.env.CORPUS_PAUSE_INDEX || '') === '1') extra.pauseindex = '1';
+    if (String(process.env.CORPUS_BUILD_OPEN_ONLY || '') === '1') extra.buildopen = '1';
+    body.inputs = { ...(body.inputs || {}), ...extra };
     console.log(`🧠 البناء لسه ناقص (باقي ${buildState.left}) — التشغيل الجاي هيكمّل في وضع البناء`);
   }
 
@@ -696,6 +699,9 @@ async function main() {
   const FP_BUILD = Number(process.env.CORPUS_FP_BUILD || 0);
   let pauseIndex = String(process.env.CORPUS_PAUSE_INDEX || '') === '1';
   const PAUSE_INDEX = pauseIndex;
+  // البناء بيمشي على القطع اللي التحميل فتحها بس، والفهرسة شغالة عادي في نفس
+  // الوقت — من غير تنزيل زيادة للبناء يزنق على تنزيل الملفات.
+  const BUILD_OPEN_ONLY = String(process.env.CORPUS_BUILD_OPEN_ONLY || '') === '1';
   // وضع البناء: مفيش فهرسة لملفات جديدة خالص. البحث بيفضل شغال على الفهرس
   // اللي التحميل فتحه زي ما هو، والبناء بيمشي على القطع المفتوحة بس — من غير
   // تنزيل زيادة — عشان البحث ياخد كل الخط وما يستناش.
@@ -716,10 +722,10 @@ async function main() {
           buildState.active = true;
           break;
         }
-        const r = await corpus.fpBackfill({ limit: Math.min(40, FP_BUILD - done), parallel: 3, noDownload: PAUSE_INDEX, openOnly: PAUSE_INDEX });
+        const r = await corpus.fpBackfill({ limit: Math.min(40, FP_BUILD - done), parallel: 3, noDownload: PAUSE_INDEX || BUILD_OPEN_ONLY, openOnly: PAUSE_INDEX || BUILD_OPEN_ONLY });
         done += r.done;
         buildState.left = Math.max(0, r.left);
-        if (PAUSE_INDEX && r.left <= 0) {
+        if ((PAUSE_INDEX || BUILD_OPEN_ONLY) && r.left <= 0) {
           // البناء خلص: الفهرسة ترجع على طول، والملفات اللي اتخزنت في الطابور
           // طول البناء بتتفهرس من غير أي زرار.
           pauseIndex = false;
@@ -950,7 +956,10 @@ async function main() {
   const extractLimit = Number(env.EXTRACT_LIMIT || 50);
   // 6 ملفات في نفس الوقت على الأقل: الكتب صغيرة (PDF/EPUB/ DOCX) وكل ملف
   // بياخد ثواني، والتزامن المنخفض كان بيخلي الطابور يمشي بملفين في المرة.
-  const extractConcurrency = Math.max(1, Number(env.EXTRACT_CONCURRENCY || 2));
+  // البناء شغال: الفهرسة بتبقى عامل واحد بس عشان ما تزنقش على البناء.
+  const extractConcurrency = String(env.CORPUS_BUILD_OPEN_ONLY || '') === '1'
+    ? 1
+    : Math.max(1, Number(env.EXTRACT_CONCURRENCY || 2));
   const cycleEvery = Number(env.WORK_CYCLE_SECONDS || 30) * 1000;
   let cycling = false;
   let slicesLogged = false;

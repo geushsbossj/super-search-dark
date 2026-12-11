@@ -50,6 +50,9 @@ on:
       pauseindex:
         description: '1 = وقف فهرسة الملفات الجديدة خالص (وضع بناء الفهرس). البحث شغال عادي.'
         required: false
+      buildopen:
+        description: '1 = البناء يشتغل على القطع المفتوحة بس (من غير تنزيل)، والفهرسة شغالة عادي.'
+        required: false
 
 # كل شريحة ليها مجموعة لوحدها، وإلا جيت هَب كان هيسطّر الشغلانات ورا بعض.
 concurrency:
@@ -192,6 +195,7 @@ jobs:
           SEARCH_SELFTEST: ${{ inputs.search_selftest || '' }}
           CORPUS_FP_BUILD: ${{ inputs.fpbuild || '' }}
           CORPUS_PAUSE_INDEX: ${{ inputs.pauseindex || '' }}
+          CORPUS_BUILD_OPEN_ONLY: ${{ inputs.buildopen || '' }}
           SETUP_CODE: ${{ secrets.SETUP_CODE }}
           ALLOWED_CHANNELS: ${{ vars.ALLOWED_CHANNELS }}
           OWNER_IDS: ${{ vars.OWNER_IDS }}
