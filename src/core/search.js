@@ -118,8 +118,11 @@ function tokenScore(docTokens, q) {
   let best = 0;
   const scoreOne = (d) => {
     if (d === q) return 100;
+    const fd = foldChars(d);
+    if (fd !== d && fd === q) return 100;
     if (d.startsWith(q)) return 70;
-    if (q.length >= 3 && d.includes(q)) return 45;
+    if (fd.startsWith(q)) return 70;
+    if (q.length >= 3 && (d.includes(q) || fd.includes(q))) return 45;
     if (q.length >= 3) {
       const dist = editDistance(q, d, maxDist);
       if (dist <= maxDist) return dist === 1 ? 35 : 18;
@@ -142,8 +145,18 @@ function tokenScore(docTokens, q) {
   return best;
 }
 
+// طيّ الحروف اللي بتتكتب بأكتر من شكل: النص المخزّن ممكن يكون فيه "ة" أو
+// "ى" أو همزة، وكلمة البحث بتوصل مطبَّعة. المقارنة الحرفية كانت بتفشل
+// فالكلمة نفسها تتحسب غلطة.
+const FOLD = { '\u0623': '\u0627', '\u0625': '\u0627', '\u0622': '\u0627', '\u0671': '\u0627', '\u0649': '\u064A', '\u0629': '\u0647', '\u0624': '\u0648', '\u0626': '\u064A' };
+function foldChars(t) {
+  return String(t).replace(/[\u0623\u0625\u0622\u0671\u0649\u0629\u0624\u0626]/g, (c) => FOLD[c] || c).replace(/\u0640/g, '');
+}
+
 function docTokensOf(row) {
-  return String(row.search_text || '').split(' ').filter(Boolean);
+  // التقسيم على أي حاجة مش حرف أو رقم: النص الخام جاي من ملف فيه "session=abc123;"
+  // كلمة واحدة، وكلمة البحث بتوصل "session" و"abc123" منفصلين.
+  return String(row.search_text || '').split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 }
 
 /**
@@ -232,13 +245,198 @@ export function scoreRowV2(row, tokens, phrase = '') {
   return Math.round((base + bonus) * 10) / 10;
 }
 
+// ── v3: الكلمة النادرة هي اللي بتحدّد النتيجة ──
+// المشكلة الأصلية: كل كلمة كانت بتاخد نفس الوزن (١٠٠ للتطابق التام)، فكلمة
+// زي "كورس" أو "دبلومة" موجودة في نص القناة كانت بتساوي كلمة زي "سيلز" أو
+// اسم مدرب. النتيجة: أي ملف فيه الكلمة العامة كان بيرجع كأنه نتيجة.
+// الحل: وزن الكلمة من عدد الملفات اللي فيها (df) جوه مرشحين البحث، والحكم
+// على الصف بالتغطية الموزونة: الكلمة النادرة إلزامية، والعامة بتضيف وزن صغير.
+
+// كلمات بتتكرر في أسماء ملفات القناة كلها، فمش بتميّز ملف عن ملف.
+// مش بتتشال من البحث (ممكن يكون هو عايزها)، بس وزنها محدود.
+const STRUCTURAL_WORDS = [
+  'كورس', 'كورسات', 'دورة', 'دورات', 'دبلومة', 'دبلومات', 'شرح', 'ملف', 'ملفات',
+  'تحميل', 'كامل', 'كاملة', 'فيديو', 'فيديوهات', 'محاضرة', 'محاضرات', 'سلسلة',
+  'دروس', 'درس', 'برنامج', 'برامج', 'pdf', 'mp4', 'zip', 'rar', 'part', 'vol',
+  'course', 'courses', 'training', 'program',
+];
+const STRUCTURAL = new Set(STRUCTURAL_WORDS.map((w) => normalizeForSearch(w)).filter(Boolean));
+
+// تطابق قوي: الكلمة نفسها أو بدايتها. مش أي حاجة جوه كلمة تانية.
+function strongMatch(docTokens, q) {
+  for (const d of docTokens) {
+    if (d === q || foldChars(d) === q) return true;
+    if (q.length >= 3 && (d.startsWith(q) || foldChars(d).startsWith(q))) return true;
+    if (d.length > 4 && d.startsWith('\u0627\u0644')) {
+      const bare = d.slice(2);
+      if (bare === q) return true;
+      if (q.length >= 3 && bare.startsWith(q)) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * أوزان كلمات الكويري من ندرتها في مرشحين البحث.
+ * df = كام مرشح فيه الكلمة، فالكلمة اللي في كلهم وزنها يقرب من صفر.
+ * @returns {{df: Map, weights: Map, sum: number, distinctive: string[], pool: number}}
+ */
+export function queryWeights(rows, tokens) {
+  const list = rows || [];
+  const pool = Math.max(1, list.length);
+  const df = new Map(tokens.map((t) => [t, 0]));
+  const docSets = list.map((r) => new Set(docTokensOf(r)));
+  for (const set of docSets) {
+    const arr = [...set];
+    for (const t of tokens) if (strongMatch(arr, t)) df.set(t, df.get(t) + 1);
+  }
+  const denom = Math.log(1 + pool);
+  const weights = new Map();
+  for (const t of tokens) {
+    const d = df.get(t) || 0;
+    let w = denom > 0 ? Math.log(1 + pool / (d + 0.5)) / denom : 1;
+    if (STRUCTURAL.has(t)) w = Math.min(w, 0.12);
+    weights.set(t, Math.round(w * 100) / 100);
+  }
+  const sum = tokens.reduce((a, t) => a + (weights.get(t) || 0), 0);
+  const distinctive = tokens.filter((t) => (weights.get(t) || 0) >= 0.55);
+  return { df, weights, sum, distinctive, pool };
+}
+
+function rowTokens(row) {
+  const chunk = String(row.chunk_text || '');
+  return docTokensOf(!row.search_text && chunk ? { ...row, search_text: chunk } : row);
+}
+
+/**
+ * الصف ده نتيجة ولا لأ؟ الكلمة النادرة لازم تتطابق (تطابق قوي)، والتغطية
+ * الموزونة لازم تعدّي الحد. fuzzy بتسمح بمطابقة الغلطة، وبتتستخدم في مراحل
+ * تحمّل الغلطات بس — مش في البحث العادي.
+ */
+export function qualifies(row, tokens, weights, opts = {}) {
+  const docTokens = rowTokens(row);
+  if (!docTokens.length || !tokens.length) return false;
+  const need = opts.fuzzy ? 35 : 70;
+  let got = 0;
+  let sum = 0;
+  let allStrong = true;
+  for (const q of tokens) {
+    const w = weights.get(q) ?? 1;
+    sum += w;
+    const lvl = tokenScore(docTokens, q);
+    if (lvl > 0) got += w * (lvl / 100);
+    if (lvl < need) allStrong = false;
+  }
+  if (!sum) return false;
+  const cov = got / sum;
+  const distinctive = tokens.filter((t) => (weights.get(t) ?? 1) >= 0.55);
+  // مفيش كلمة مميزة (كلها عامة): لازم الكلمات كلها تتطابق، مش واحدة منهم
+  if (!distinctive.length) return allStrong;
+  const distinctiveStrong = distinctive.every((q) => tokenScore(docTokens, q) >= need);
+  // في مرحلة الغلطات بنسمح بمطابقة الغلطة (٣٥) بس نفس القاعدة: الكلمة
+  // المميزة إلزامية، والكلمة العامة مش شرط.
+  if (opts.fuzzy) return distinctiveStrong;
+  return distinctiveStrong && cov >= 0.7;
+}
+
+/**
+ * درجة v3: تغطية موزونة (٠..١٠٠) + وزن الاسم + العبارة كاملة، والحداثة
+ * بتفصل في التعادل بس. الحداثة كانت بتاخد ٥٠ نقطة، فملف جديد ملهوش علاقة
+ * كان بيغلب مطابقة اسم قديمة.
+ */
+export function scoreRowV3(row, tokens, weights, phrase = '', opts = {}) {
+  const docTokens = rowTokens(row);
+  if (!docTokens.length || !tokens.length) return 0;
+  let got = 0;
+  let sum = 0;
+  for (const q of tokens) {
+    const w = weights.get(q) ?? 1;
+    sum += w;
+    got += w * (tokenScore(docTokens, q) / 100);
+  }
+  if (!got || !sum) return 0;
+  const cov = got / sum;
+  const title = normalizeForSearch(row.clean_title || row.title || '');
+  const titleTokens = title.split(' ').filter(Boolean);
+  let tGot = 0;
+  let tSum = 0;
+  for (const q of tokens) {
+    const w = weights.get(q) ?? 1;
+    tSum += w;
+    if (tokenScore(titleTokens, q) >= 70) tGot += w;
+  }
+  const titleCov = tSum ? tGot / tSum : 0;
+  const ph = normalizeForSearch(phrase || '');
+  let score = cov * 100;
+  // مطابقة جوه المحتوى بس (الملف اسمه ما فيهوش الكلمات) دليل أضعف من مطابقة
+  // في الاسم، وقوتها من عدد المقاطع اللي طابقت: مرة واحدة في ملف كبير مش
+  // زي كتاب كامل عن نفس الموضوع.
+  if (!row.search_text && !opts.fuzzy) {
+    const hits = Math.max(1, Number(row.hits || 1));
+    score *= Math.min(1, 0.45 + 0.15 * (hits - 1));
+  }
+  score += titleCov * 25;
+  if (ph && title && title.includes(ph)) score += 20;
+  if (ph && title === ph) score += 40;
+  const ageDays = (Date.now() / 1000 - (Number(row.added_at) || 0)) / 86400;
+  if (ageDays >= 0 && ageDays < 14) score += ((14 - ageDays) / 14) * 6;
+  score += Math.min(4, (Number(row.confidence) || 0) / 25);
+  return Math.round(score * 10) / 10;
+}
+
+/**
+ * سقف النتايج: بنشيل الضعيف مش بنعرضه. النتيجة لازم تعدّي حد أدنى مطلق
+ * وتكون قريبة من أحسن نتيجة، واللي بعد كده بيتقص.
+ */
+export function cutTail(scored, opts = {}) {
+  const minScore = opts.minScore ?? 45;
+  const keepRatio = opts.keepRatio ?? 0.65;
+  const limit = opts.limit ?? 5;
+  const list = (scored || []).filter((x) => x.score >= minScore);
+  if (!list.length) return [];
+  const best = list[0].score;
+  return list.filter((x) => x.score >= best * keepRatio).slice(0, limit);
+}
+
 export function rank(rows, tokens, opts = {}) {
   const v2 = opts.rankV2 !== false;
   const phrase = opts.phrase || '';
+  const weights = opts.weights || null;
   return (rows || [])
-    .map((row) => ({ row, score: v2 ? scoreRowV2(row, tokens, phrase) : scoreRow(row, tokens) }))
+    .filter((row) => (weights ? qualifies(row, tokens, weights, { fuzzy: Boolean(opts.fuzzy) }) : true))
+    .map((row) => ({
+      row,
+      score: weights
+        ? scoreRowV3(row, tokens, weights, phrase, { fuzzy: Boolean(opts.fuzzy) })
+        : (v2 ? scoreRowV2(row, tokens, phrase) : scoreRow(row, tokens)),
+    }))
     .filter((x) => x.score > 0)
     .sort((a, b) => b.score - a.score || (b.row.added_at || 0) - (a.row.added_at || 0));
+}
+
+// دمج مرشحين من أكتر من استعلام من غير تكرار (بالحفاظ على ترتيب FTS)
+function mergeRows(...lists) {
+  const seen = new Set();
+  const out = [];
+  for (const list of lists) {
+    for (const row of list || []) {
+      const k = String(row.uid);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push(row);
+    }
+  }
+  return out;
+}
+
+// عدد المطابقات لكل ملف — وزن دليل المحتوى
+function countByUid(rows) {
+  const map = new Map();
+  for (const r of rows || []) {
+    const k = String(r.uid);
+    map.set(k, (map.get(k) || 0) + 1);
+  }
+  return map;
 }
 
 function mergeScored(a, b) {
@@ -327,6 +525,9 @@ function chunkToItem(c, tokens) {
     snippet: contextAround(raw, start, tokens[0]?.length || 0),
     line: fullLineAt(raw, start),
     char_start: Number(c.char_start || 0) + start,
+    // كام مقطع في نفس الملف طابق: مطابقة واحدة جوه ملف من ألف صفحة دليل ضعيف،
+    // وعشرين مقطع دليل قوي.
+    hits: Number(c.hits || 1),
   };
 }
 
@@ -369,6 +570,7 @@ function groupEntities(rows) {
 
 function build(scored, entityRows, chunkRows, tokens, filters, opts = {}) {
   const items = scored.map((x) => x.row);
+  let fileItems = items.slice(0, opts.fileLimit || 200);
   for (const c of chunkRows) {
     const item = chunkToItem(c, tokens);
     const existing = items.find((x) => x.uid === item.uid);
@@ -399,17 +601,45 @@ function build(scored, entityRows, chunkRows, tokens, filters, opts = {}) {
   // الوزن (اسم + عبارة + حداثة) ويرتّب الكل بيه.
   if (opts.rankV2 !== false) {
     const phrase = opts.phrase || '';
+    const weights = opts.weights || null;
     // الدرجة بتتحسب مرة واحدة لكل نتيجة قبل الترتيب: حسابها جوه المقارنة
     // كان بيعيد تقسيم نص الملف لكل مقارنة (مئات المرات للنتيجة الواحدة).
     const sc = new Map();
-    for (const it of items) if (!sc.has(it.uid)) sc.set(it.uid, scoreRowV2(it, tokens, phrase));
+    for (const it of items) {
+      let s;
+      if (weights) {
+        // نفس حكم المرشحين على النتيجة النهائية: الضعيف مابيتعرضش أصلًا.
+        const ok = qualifies(it, tokens, weights, { fuzzy: Boolean(opts.fuzzy) });
+        s = ok ? scoreRowV3(it, tokens, weights, phrase, { fuzzy: Boolean(opts.fuzzy) }) : 0;
+      } else {
+        s = scoreRowV2(it, tokens, phrase);
+      }
+      // نفس الملف ممكن يوصل مرتين (من الاسم ومن المحتوى): بناخد أحسن درجة،
+      // مش أول واحدة — كانت الأولى بتغلب فمطابقة الاسم كانت بتضيع.
+      const prev = sc.get(it.uid);
+      if (prev === undefined || s > prev) sc.set(it.uid, s);
+    }
     items.sort((a, b) => (sc.get(b.uid) || 0) - (sc.get(a.uid) || 0)
       || (Number(b.added_at) || 0) - (Number(a.added_at) || 0));
+    // الترتيب الكامل بيتحفظ للملف المرفق؛ الرد نفسه بياخد أحسن شوية بس.
+    fileItems = items.slice(0, opts.fileLimit || 200);
+    if (weights) {
+      // سقف حقيقي: أحسن شوية نتايج بس، مش كل اللي فيه أي كلمة
+      const cut = cutTail(items.map((it) => ({ row: it, score: sc.get(it.uid) || 0 })), {
+        limit: opts.answerLimit || 6,
+        // مرحلة الغلطات: الدرجة نفسها أقل بطبيعتها (٣٥ بدل ١٠٠)، فالحد الأدنى
+        // بيتنزّل معاها بدل ما يتشال.
+        minScore: opts.fuzzy ? 30 : 45,
+        keepRatio: opts.fuzzy ? 0.5 : 0.65,
+      });
+      const keep = new Set(cut.map((x) => x.row.uid));
+      items.splice(0, items.length, ...items.filter((it) => keep.has(it.uid)));
+    }
   }
   let kind = 'none';
   if (groups.length) kind = 'entity';
   else if (items.length) kind = chunkRows.length && !scored.length ? 'content' : matchLabel(items[0], tokens);
-  return { items, groups, kind, tokens, filters };
+  return { items, groups, kind, tokens, filters, fileItems };
 }
 
 /**
@@ -436,9 +666,12 @@ export async function smartSearch(store, rawQuery, opts = {}) {
   const kinds = opts.kinds || null;
   const hasFilters = Object.keys(filters).length > 0;
 
-  const finish = (scored, ents, chunks) => {
-    const res = build(scored, ents, chunks, tokens, filters, opts);
+  const finish = (scored, ents, chunks, extra = {}) => {
+    const res = build(scored, ents, chunks, tokens, filters, { ...opts, ...extra, weights });
     res.items = res.items.slice(0, limit);
+    // أوزان الكلمات بتطلع مع النتيجة عشان البحث النصي الكامل يستخدم نفس
+    // التمييز بين الكلمة النادرة والعامة بدل ما يشترط كل الكلمات.
+    res.weights = weights;
     return res;
   };
 
@@ -447,17 +680,24 @@ export async function smartSearch(store, rawQuery, opts = {}) {
   const candLimit = Math.min(Math.max(40, limit * 2), 400);
 
   // 1) الاسم والتاجات + 2) الكيانات + 3) المحتوى
-  const rankOpts = { rankV2: opts.rankV2 !== false, phrase };
-  const scored0 = rank(
-    await store.searchCandidates({ tokens, mode: 'all', filters, limit: candLimit }),
-    tokens,
-    rankOpts,
-  );
+  //
+  // مرشحين البحث بيجيلوا على حاجتين: «كل الكلمات» (أدق) و«أي كلمة» (أوسع)،
+  // والاتنين مرتبين بـ FTS نفسه. الاتنين بيدخلوا حساب وزن الكلمات، عشان
+  // الكلمة اللي في كل الملفات (كورس، دبلومة، شرح) وزنها يقرب من صفر وما
+  // تبقاش هي اللي بتحكم على الملف إنه نتيجة.
+  const strictRaw = await store.searchCandidates({ tokens, mode: 'all', filters, limit: candLimit });
+  const broadRaw = await store.searchCandidates({ tokens, mode: 'any', filters, limit: candLimit });
+  const poolRows = mergeRows(strictRaw, broadRaw);
+  const weights = opts.relevance === false || !tokens.length ? null : queryWeights(poolRows, tokens).weights;
+  const rankOpts = { rankV2: opts.rankV2 !== false, phrase, weights };
+  const scored0 = rank(poolRows, tokens, rankOpts);
   let ents = [];
   let chunks = [];
   if (tokens.length) {
     ents = await store.searchEntities({ tokens, phrase, kinds, mode: 'all', limit: candLimit, chat_id: chatScope });
     chunks = await store.searchChunks({ tokens, mode: 'all', limit: candLimit, chat_id: chatScope });
+    const hitsByUid = countByUid(chunks);
+    chunks = chunks.map((c) => ({ ...c, hits: hitsByUid.get(String(c.uid)) || 1 }));
   }
   if (scored0.length >= 3 || ents.length || chunks.length) {
     return finish(scored0, ents, chunks);
@@ -475,10 +715,12 @@ export async function smartSearch(store, rawQuery, opts = {}) {
       store.searchChunks({ tokens: variants, mode: 'any', limit: 30, chat_id: chatScope }),
     ]);
     const more = moreRaw.filter((r) => coversAllTokens(r.search_text, tokens));
-    const chunks2 = chunks2Raw.filter((c) => coversAllTokens(c.chunk_text, tokens));
-    const scored = mergeScored(scored0, rank(more, tokens, rankOpts));
+    const hits2 = countByUid(chunks2Raw);
+    const chunks2 = chunks2Raw.filter((c) => coversAllTokens(c.chunk_text, tokens))
+      .map((c) => ({ ...c, hits: hits2.get(String(c.uid)) || 1 }));
+    const scored = mergeScored(scored0, rank(more, tokens, { ...rankOpts, fuzzy: true }));
     if (scored.length || ents2.length || chunks2.length) {
-      return finish(scored, ents2, chunks2);
+      return finish(scored, ents2, chunks2, { fuzzy: true });
     }
   }
 
@@ -494,10 +736,12 @@ export async function smartSearch(store, rawQuery, opts = {}) {
       store.searchChunks({ tokens: prefixes, mode: 'any', limit: 30, chat_id: chatScope }),
     ]);
     const more = moreRaw.filter((r) => coversAllTokens(r.search_text, tokens));
-    const chunks3 = chunks3Raw.filter((c) => coversAllTokens(c.chunk_text, tokens));
-    const scored = mergeScored(scored0, rank(more, tokens, rankOpts));
+    const hits3 = countByUid(chunks3Raw);
+    const chunks3 = chunks3Raw.filter((c) => coversAllTokens(c.chunk_text, tokens))
+      .map((c) => ({ ...c, hits: hits3.get(String(c.uid)) || 1 }));
+    const scored = mergeScored(scored0, rank(more, tokens, { ...rankOpts, fuzzy: true }));
     if (scored.length || ents3.length || chunks3.length) {
-      return finish(scored, ents3, chunks3);
+      return finish(scored, ents3, chunks3, { fuzzy: true });
     }
   }
 
@@ -507,7 +751,7 @@ export async function smartSearch(store, rawQuery, opts = {}) {
   //   - أقرب المرشحين (آخر ٣ ملفات اتضافوا، مهما كان الكويري)
   // والاتنين هما سبب إن الرد كان بيطلع ملفات ملهاش علاقة بالسؤال.
   if (hasFilters && scored0.length) return finish(scored0, [], []);
-  return { items: [], groups: [], kind: 'none', tokens, filters };
+  return { items: [], groups: [], kind: 'none', tokens, filters, weights };
 }
 
 // كل كلمة في الكويري ليها تطابق في النص ده؟ (تطابق تام أو بادئة أو غلطة)

@@ -616,6 +616,53 @@ export function nameHitMessages(hits = [], maxLen = 3800) {
   return out;
 }
 
+// ── الرد المرتّب ──
+// قايمة واحدة مرتّبة بالأحسن الأول: اسم الملف، سبب اختياره، والسطر اللي
+// جواه لو موجود. مفيش قسمين (أسماء فوق وسطور تحت) بيتنافسوا على مكان الرد،
+// ومفيش "أي مطابقة" بتتعرض لو ملهاش علاقة.
+export function answerMessages(items = [], lineByUid = new Map(), maxLen = 3800, opts = {}) {
+  if (!items.length) return [];
+  const tokens = opts.tokens || [];
+  const phrase = normalizeForSearch(String(opts.query || ''));
+  const clip = (t, n = 300) => {
+    const x = String(t || '').replace(/\s+/g, ' ').trim();
+    return x.length > n ? `${x.slice(0, n)}…` : x;
+  };
+  // سبب اختيار الملف: من اسمه الأول (ده أقوى دليل)، وبعده من سطر المحتوى.
+  const whyFor = (it, hit) => {
+    const t = normalizeForSearch(it.clean_title || it.title || '');
+    if (t) {
+      if (phrase && t === phrase) return 'اسم الملف نفسه';
+      if (phrase && t.includes(phrase)) return 'العبارة كاملة في الاسم';
+      if (tokens.length && tokens.every((q) => t.includes(q))) return 'كل الكلمات في الاسم';
+    }
+    if (hit && hit.why) return hit.why;
+    return '';
+  };
+  const blocks = items.map((it, i) => {
+    const title = it.clean_title || it.title || it.uid;
+    const hit = lineByUid.get(String(it.uid));
+    const why = whyFor(it, hit);
+    const pending = it.text_status && it.text_status !== 'done' ? 'لسه بيتفكّ' : '';
+    const tag = [why, pending].filter(Boolean).join(' · ');
+    const line = hit && hit.line ? hit.line : (it.line || it.snippet || '');
+    const ev = [];
+    if (hit && hit.before) ev.push(`   ${clip(hit.before, 160)}`);
+    if (line) ev.push(`   ▶ ${clip(line)}${hit && hit.lineno ? ` · سطر ${hit.lineno}` : ''}`);
+    if (hit && hit.after) ev.push(`   ${clip(hit.after, 160)}`);
+    return `${i + 1}. ${title}${tag ? ` · ${tag}` : ''}${ev.length ? `\n${ev.join('\n')}` : ''}`;
+  });
+  const head = items.length === 1 ? 'أقرب نتيجة للي كتبته:\n' : `أقرب ${items.length} نتيجة للي كتبته:\n`;
+  const out = [];
+  let buf = head;
+  for (const b of blocks) {
+    if ((buf + b).length > maxLen) { out.push(buf); buf = ''; }
+    buf += `${b}\n\n`;
+  }
+  if (buf.trim()) out.push(buf);
+  return out;
+}
+
 export function corpusMessages(hits = [], maxLen = 3800, total = 0) {
   if (!hits.length) return [];
   const clip = (t, n = 220) => {
@@ -703,7 +750,7 @@ export async function searchAndReply({ store, messenger, chatId }, query, kinds 
   // نطاق البحث = نطاق الفهرس. لو فيه قناة متثبتة، مفيش حاجة من براها بتظهر.
   const scope = await getScopeChat(store);
   const scopeFilters = scope ? { chat_id: scope } : {};
-  const full = await smartSearch(store, query, { limit: FULL, kinds, filters: scopeFilters });
+  const full = await smartSearch(store, query, { limit: FULL, answerLimit: 5, kinds, filters: scopeFilters });
   // ── كوربس النص الكامل ──
   // البحث هنا بيدور جوّه كل سطر من كل ملف، مش في أول صفحة منه بس، وكل
   // نتيجة بترجع السطر اللي فيه الكلمة والسطر اللي قبله واللي بعده.
@@ -715,22 +762,37 @@ export async function searchAndReply({ store, messenger, chatId }, query, kinds 
       if (store.corpus.ensurePiecesFor) {
         try { await store.corpus.ensurePiecesFor(full.tokens); } catch { /* البحث بيكمل بالقطع اللي موجودة */ }
       }
-      lineHits = store.corpus.search(full.tokens, { limit: 8 });
+      lineHits = store.corpus.search(full.tokens, { limit: 8, weights: full.weights });
     }
   } catch { lineHits = []; }
-  const shown = full.items.length + full.groups.length + lineHits.length;
-  // العدد الحقيقي للمطابقات. الفهرس بيرجّع أول ألف مرشح بس، فمن غير العدّ
-  // ده كنا بنقول "كلها في الملف" وفيه مطابقات اتقصّت.
-  let exact = shown;
-  try {
-    if (typeof store.countMatches === 'function' && full.tokens && full.tokens.length) {
-      exact = Math.max(shown, await store.countMatches({ tokens: full.tokens, kinds, chat_id: scope }));
-    }
-  } catch { /* العدّ مش أساسي، بنكمل باللي معانا */ }
-  const total = Math.max(shown, exact);
+  // ── الرد = الترتيب ──
+  // قبل كده الرد كان بيتغيّر لسطور المحتوى لما تلاقي أي سطر، فالترتيب
+  // (أحسن ملف) كان بيتشال من قدام المستخدم. دلوقتي في قايمة واحدة مرتبة:
+  // الملفات اللي عدّت حكم الصلة، وكل واحدة معاها السطر اللي جواها لو موجود.
+  const isEntity = Array.isArray(kinds) && kinds.length > 0;
+  const ranked = isEntity ? flattenGroups(full.groups) : [...(full.items || []), ...flattenGroups(full.groups)];
+  // السطر الأقوى لكل ملف: بيتحط تحت اسمه كدليل، مش كبديل عن الترتيب.
+  const lineByUid = new Map();
+  for (const h of lineHits) {
+    const k = String(h.uid);
+    const prev = lineByUid.get(k);
+    if (!prev || (h.score || 0) > (prev.score || 0)) lineByUid.set(k, h);
+  }
+  // لو الفهرس النصي لقى ملفات ما دخلتش الترتيب، دي نتيجة كمان — بس برضه
+  // بترتيبها، ومحدودة، ومش بتزقّ الترتيب برّا الصورة.
+  const rankedUids = new Set(ranked.map((r) => String(r.uid)));
+  const contentOnly = [...lineByUid.values()]
+    .filter((h) => !rankedUids.has(String(h.uid)))
+    .sort((a, b) => (b.score || 0) - (a.score || 0))
+    .slice(0, 3)
+    .map((h) => ({ uid: h.uid, title: h.title, clean_title: h.title, line: h.line, snippet: h.line }));
+  const answer = [...ranked, ...contentOnly].slice(0, 5);
+  // العدد اللي في الملف المرفق: كل اللي عدّى حكم الصلة، مش الخمسة اللي في الرد.
+  const inFile = (full.fileItems || full.items || []).length + full.groups.length;
+  const total = Math.max(answer.length, inFile);
   // قياس حقيقي لزمن البحث: بيتسجل في لوج التشغيل (من غير نص الكويري)
   try {
-    messenger.log?.(`بحث · ${Date.now() - t0} مللي · ${total} مطابقة · ${lineHits.length} سطر من الملفات`);
+    messenger.log?.(`بحث · ${Date.now() - t0} مللي · ${total} نتيجة · ${lineHits.length} سطر من الملفات`);
   } catch { /* القياس مش قاتل */ }
 
   if (!total) {
@@ -738,31 +800,16 @@ export async function searchAndReply({ store, messenger, chatId }, query, kinds 
     return { total: 0 };
   }
 
-  // كل المطابقات: نفس الشكل في الرسايل وفي الملف
-  const isEntity = Array.isArray(kinds) && kinds.length > 0;
-  const all = { ...full, items: isEntity ? flattenGroups(full.groups) : [...(full.items || []), ...flattenGroups(full.groups)] };
-  // أقرب ملف بالاسم قبل سطور المحتوى: الملف اللي اسمه زي اللي كتبه لازم يبان
-  // حتى لو الكلمة مش جواه. وبنشيله من سطور المحتوى عشان ما يتكررش.
-  const nameHits = !isEntity && lineHits.length ? strongNameHits(full.items, full.tokens, query) : [];
-  const nameUids = new Set(nameHits.map((h) => String(h.item.uid)));
-  const lines2 = nameHits.length ? lineHits.filter((h) => !nameUids.has(String(h.uid))) : lineHits;
-  // لما فيه سطور مطابقة جوه الملفات، دي الرد نفسه: اسم الملف + السطر.
-  // قايمة الأسماء اللي فوقها كانت بتزوّد ضجيج من غير فايدة (وموجودة في ملف النتايج)،
-  // بس الملف اللي اسمه زي اللي اتكتب لازم يبان فوق السطور — ولو مفيش سطور
-  // خالص، القايمة العادية هي الرد زي ما كانت.
-  if (lines2.length) {
-    for (const msg of nameHitMessages(nameHits, 3000)) await messenger.sendText(chatId, msg);
-    for (const msg of corpusMessages(lines2, 3800, total)) await messenger.sendText(chatId, msg);
-  } else {
-    for (const msg of toMessages(all, total)) await messenger.sendText(chatId, msg);
-  }
+  const all = { ...full, items: isEntity ? flattenGroups(full.groups) : [...(full.fileItems || full.items || []), ...flattenGroups(full.groups)] };
+  const lines2 = lineHits;
+  for (const msg of answerMessages(answer, lineByUid, 3800, { tokens: full.tokens, query })) await messenger.sendText(chatId, msg);
 
   let fileOk = false;
   if (typeof messenger.sendDocument === 'function') {
     const sent = await messenger.sendDocument(chatId, {
       buffer: new TextEncoder().encode(`${corpusFileText(lines2)}${toFileText(all, total)}`),
       filename: `results-${query.replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 30)}.txt`,
-      caption: shown < total ? `${total} مطابقة لـ "${query}" — الملف فيه أول ${shown}` : `${total} مطابقة لـ "${query}" — كلها في الملف`,
+      caption: `${total} نتيجة لـ "${query}" — الترتيب في الرسالة، والملف فيه التفاصيل`,
     });
     fileOk = Boolean(sent?.ok);
     // الملف مش قاتل: النص كله اتبعت خلاص فوق، والسبب بيتسجل

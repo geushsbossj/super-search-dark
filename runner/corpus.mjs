@@ -756,14 +756,21 @@ export function createCorpus({
     return used;
   }
 
-  function search(tokens = [], { limit = 8, perSegment = 5 } = {}) {
+  function search(tokens = [], { limit = 8, perSegment = 5, weights = null } = {}) {
     const clean = tokens
       .filter(Boolean)
       .map((t) => String(t).replace(/["*()]/g, ' ').trim())
       .filter(Boolean);
     if (!clean.length) return [];
+    // الكلمة العامة (موجودة في نص القناة) مش شرط للنتيجة: لو اشترطناها،
+    // أي سطر فيه "كورس" أو "دبلومة" بيبقى مطابقة. بنشترط الكلمات المميزة
+    // بس (اللي وزنها عالي)، والعامة بتدخل الترتيب من غير ما تبقى شرط.
+    const w = weights && typeof weights.get === 'function' ? weights : null;
+    const weightOf = (t) => (w ? (w.get(t) ?? 1) : 1);
+    const required = w ? clean.filter((t) => weightOf(t) >= 0.55) : clean;
+    const gate = required.length ? required : clean;
     // الأول: العبارة كاملة زي ما المستخدم كتبها (أدق بكتير لاسم مادة أو دكتور).
-    // لو مفيش ولا نتيجة، بنرجع لـ AND على الكلمات.
+    // لو مفيش ولا نتيجة، بنرجع لـ AND على الكلمات المميزة.
     const exprs = [];
     if (clean.length > 1) exprs.push(`"${clean.join(' ')}"`);
     // كلمات البحث بتوصل مطبَّعة (من غير "ال")، والسطر مخزّن زي ما هو. فبنحاول
@@ -771,7 +778,7 @@ export function createCorpus({
     // بيضيّع كل سطر فيه الكلمة بـ"ال" — ودي أغلب السطور.
     const alt = (t) => (t.startsWith('\u0627\u0644') && t.length > 4 ? [t, t.slice(2)] : [t, `\u0627\u0644${t}`]);
     const tokenExpr = (t) => `(${alt(t).map((v) => `"${v}"*`).join(' OR ')})`;
-    exprs.push(clean.map(tokenExpr).join(' AND '));
+    exprs.push(gate.map(tokenExpr).join(' AND '));
     const hits = [];
     for (const expr of exprs) {
       for (const seg of segments) {
@@ -808,9 +815,10 @@ export function createCorpus({
     // اتقريت بيه، فأحسن مطابقة ممكن تتشال وأي مطابقة تانية تتعرض.
     hits.sort((a, b) => b.score - a.score);
     const best = hits[0].score || 0;
-    // العتبة النسبية بتتطبق لما النتايج كتير (ضجيج)، مش لما فيه مطابقتين
-    // لملفين: القطع الصغيرة كانت بتتشال من غير داعي.
-    const floor = hits.length > 20 && best > 0 ? best * 0.35 : 0;
+    // العتبة النسبية بتتطبق على طول: السطر اللي مطابقته نص مطابقة أحسن سطر
+    // مش نتيجة، ولو كانت واحدة بس. قبل كده العتبة كانت بتشتغل لما النتايج
+    // تزيد عن ٢٠ بس، فسطر واحد ضعيف كان بيظهر كأنه أحسن نتيجة.
+    const floor = best > 0 ? best * 0.5 : 0;
     // ── وزن الاسم والحداثة ──
     // bm25 لوحده بيقيس السطر: ملف اسمه زي اللي المستخدم كتبه كان بيتغلب عليه
     // ملف تاني فيه الكلمة عابرة في سطر. هنا بنحوّل درجة السطر لمقياس ٠..١٠٠

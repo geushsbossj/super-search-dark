@@ -117,11 +117,14 @@ const exactCount = await store.countMatches({ tokens: ['routers'] });
 check('countMatches بترجّع عدد صحيح', exactCount >= 1, String(exactCount));
 const zeroCount = await store.countMatches({ tokens: ['zzzznotfound'] });
 check('countMatches صفر لما مفيش مطابقة', zeroCount === 0, String(zeroCount));
+// الرد بقى قايمة مرتبة (أحسن شوية)، مش إعلان عن عدد مطابقات الفهرس:
+// الرقم القديم (countMatches) كان بيوصل ٥٠٠ والرد مش بيعرضهم، فالمستخدم
+// كان بيقرا رقم مابيشوفهش. الرد دلوقتي بيعرض اللي عدّى حكم الصلة بس.
 const capped = { ...store, countMatches: async () => 500 };
 sent.length = 0;
 await searchAndReply({ store: capped, messenger, chatId: OWNER }, 'routers', null);
 const cappedText = sent.map((x) => String(x.text || x.caption || '')).join('\n');
-check('القايمة المقصوصة بتقول العدد الحقيقي', /500/.test(cappedText), cappedText.slice(0, 120));
+check('الرد مرتب ومحدود مش إعلان عدد', /أقرب/.test(cappedText) && !/500/.test(cappedText), cappedText.slice(0, 120));
 check('القايمة المقصوصة ما بتقولش "كلها في الملف"', !/كلها في الملف/.test(cappedText), cappedText.slice(0, 120));
 sent.length = 0;
 await searchAndReply({ store, messenger, chatId: OWNER }, 'routers', null);
