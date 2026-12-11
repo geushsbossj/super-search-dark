@@ -701,7 +701,10 @@ async function main() {
   // والفهرسة ترجع من غير ما حد يطلب. المحفوظ بيخلّي أي تشغيل يكمّل صح.
   let buildModeSetting = '';
   try { buildModeSetting = String((await store.getSetting('build_mode')) || ''); } catch { /* مش قاتل */ }
-  const FP_BUILD = Number(process.env.CORPUS_FP_BUILD || (buildModeSetting === '1' ? 2500 : 0));
+  // CORPUS_FP_BUILD=0 معناها "اقفل البناء" بجد، مش "خُد المحفوظ".
+  const FP_BUILD = String(process.env.CORPUS_FP_BUILD ?? '') !== ''
+    ? (Number(process.env.CORPUS_FP_BUILD) || 0)
+    : (buildModeSetting === '1' ? 2500 : 0);
   // ⚠️ وضع البناء المحفوظ بيكمّل البناء بس — مش بيوقف الفهرسة. الإيقاف بقى
   // بحاجة صريحة (CORPUS_PAUSE_INDEX=1). قبل كده، أي تشغيل بيبدأ لوحده بعد
   // موت كان بيرجع لوضع وقف الفهرسة من غير ما حد يطلبه.
