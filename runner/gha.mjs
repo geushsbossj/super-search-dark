@@ -1343,7 +1343,7 @@ async function main() {
             const sample = [];
             for (let i = 0; i < rows.length && sample.length < n; i += step) sample.push(rows[i]);
             const acc = { v1: [], v2: [], v3: [] };
-            const diag = { inCand: 0, titleAll: 0 };
+            const diag = { inCand: 0, titleAll: 0, rivals: [], crowded: 0 };
             const searchTokensOf = (t) => normalizeForSearch(t).split(' ').filter(Boolean);
             for (const it of sample) {
               const words = String(it.clean_title || it.title || '').replace(/\.[A-Za-z0-9]{2,5}$/, '').split(/\s+/).filter(Boolean).slice(0, 3);
@@ -1382,6 +1382,14 @@ async function main() {
                 if (candsD.some((r2) => String(r2.uid) === String(it.uid))) diag.inCand += 1;
                 const tD = normalizeForSearch(it.clean_title || it.title || '');
                 if (toksD.length && toksD.every((q) => tD.includes(q))) diag.titleAll += 1;
+                // كام ملف تاني اسمه فيه نفس الكلمات؟ لو كتير، الاستعلام ملتبس
+                // والملف الصح بيتقص مش لأنه مش مطابق.
+                const rivals = (candsD || []).filter((r2) => {
+                  const t2 = normalizeForSearch(r2.clean_title || r2.title || '');
+                  return toksD.length && toksD.every((q) => t2.includes(q));
+                }).length;
+                diag.rivals.push(rivals);
+                if (rivals >= 6) diag.crowded += 1;
               } catch { /* التشخيص مش قاتل */ }
             }
             const sum = (a) => {
@@ -1402,6 +1410,12 @@ async function main() {
             log(`reltest v2: أول واحد صح ${a2.first}/${a2.n} · أول ٣ ${a2.top3} · اتلقى ${a2.found} · متوسط الرتبة ${a2.mean}`);
             log(`reltest v3 (اللي بيشوفه المستخدم): أول واحد صح ${a3.first}/${a3.n} · أول ٣ ${a3.top3} · اتلقى ${a3.found} · متوسط الرتبة ${a3.mean}`);
             log(`reltest تشخيص: الهدف في المرشحين ${diag.inCand}/${a1.n} · اسمه فيه كل الكلمات ${diag.titleAll}/${a1.n}`);
+            try {
+              const rv = diag.rivals.slice().sort((x, y) => x - y);
+              const med = rv.length ? rv[Math.floor(rv.length / 2)] : 0;
+              const mx = rv.length ? rv[rv.length - 1] : 0;
+              log(`reltest زحمة: استعلامات فيها ٦ منافسين أو أكتر ${diag.crowded}/${a1.n} · وسيط المنافسين ${med} · أقصى ${mx}`);
+            } catch { /* مش قاتل */ }
           } else {
           const toks = q.split(/\s+/).filter(Boolean);
           const hits = store.corpus && store.corpus.search ? store.corpus.search(toks, { limit: 5 }) : [];
