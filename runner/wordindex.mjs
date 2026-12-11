@@ -1,0 +1,122 @@
+// فهرس كلمات: كلمة → أرقام القطع اللي فيها. دقيق ١٠٠٪ (مفيش "ممكن")، وبيتبني
+// بنفس مرور القطع. التخزين بلوكات زي بصمات القطع: كل بلوك ٢٠ قطعة، والملف
+// بيبقى مضغوط.
+import { gzipSync, gunzipSync } from 'node:zlib';
+import { indexable } from '../src/core/fingerprint.mjs';
+
+export const WI_BLOCK = Number(process.env.CORPUS_WI_BLOCK || 20);
+export const WI_VERSION = process.env.CORPUS_WI_VERSION || 'w1';
+
+const assetName = (block, version = 0) => `wi${WI_VERSION}-${String(block).padStart(4, '0')}-${version}.json.gz`;
+const nameRe = new RegExp(`^wi${WI_VERSION}-(\\d+)-(\\d+)\\.json\\.gz$`);
+
+/** كلمات نص واحد، من غير تكرار. */
+export function wordsOf(text) {
+  const out = new Set();
+  for (const tok of String(text || '').split(/[^\p{L}\p{N}_]+/u)) {
+    if (tok && indexable(tok)) out.add(tok);
+  }
+  return out;
+}
+
+// الفهرسة للكلمات اللي بتتكرر جوه القطعة بس. الكلمة اللي بتظهر مرة واحدة في
+// القطعة هي أغلب التوكنات (٧٠٪+) وبتكبّر الفهرس لـ٢.٢ جيجا. النادرة اللي
+// بتظهر مرة واحدة بيلقطها البصم.
+export const WI_MIN_COUNT = Number(process.env.CORPUS_WI_MIN_COUNT || 2);
+
+export function createWordIndexStore({ download = null, upload = null, list = null, log = () => {} } = {}) {
+  /** @type {Map<string, Set<number>>} كلمة → أرقام القطع */
+  const byWord = new Map();
+  /** @type {Set<number>} القطع اللي ليها فهرس */
+  const pieces = new Set();
+  const dirty = new Set();
+  const versionOf = new Map();
+
+  function absorb(buf, label) {
+    const obj = JSON.parse(gunzipSync(buf).toString('utf8'));
+    for (const [word, ids] of Object.entries(obj || {})) {
+      let set = byWord.get(word);
+      if (!set) { set = new Set(); byWord.set(word, set); }
+      for (const n of ids) { set.add(Number(n)); pieces.add(Number(n)); }
+    }
+    const m = nameRe.exec(String(label));
+    if (m) versionOf.set(Number(m[1]), Math.max(versionOf.get(Number(m[1])) ?? -1, Number(m[2])));
+  }
+
+  async function loadAll() {
+    if (!download) return { blocks: 0, words: 0, pieces: 0 };
+    const names = [];
+    const ids = new Map();
+    if (list) {
+      try {
+        for (const a of (await list()) || []) {
+          if (!nameRe.test(a.name)) continue;
+          names.push(a.name);
+          ids.set(a.name, a.asset);
+        }
+      } catch (err) {
+        log(`⚠️ فهرس الكلمات: قايمة الملفات فشلت — ${String(err?.message || err).slice(0, 100)}`);
+      }
+    }
+    names.sort((a, b) => {
+      const ma = nameRe.exec(a);
+      const mb = nameRe.exec(b);
+      return Number(ma[1]) - Number(mb[1]) || Number(ma[2]) - Number(mb[2]);
+    });
+    let blocks = 0;
+    for (const name of names) {
+      try {
+        absorb(await download(ids.get(name) || name, name), name);
+        blocks += 1;
+      } catch (err) {
+        log(`⚠️ فهرس الكلمات: ${name} مش مقروء — ${String(err?.message || err).slice(0, 100)}`);
+      }
+    }
+    return { blocks, words: byWord.size, pieces: pieces.size };
+  }
+
+  const has = (n) => pieces.has(Number(n));
+  const piecesFor = (word) => byWord.get(String(word)) || null;
+
+  /** بيضيف قطعة بكلماتها. */
+  function addPiece(n, words) {
+    const num = Number(n);
+    if (pieces.has(num)) return 0;
+    let added = 0;
+    for (const w of words) {
+      let set = byWord.get(w);
+      if (!set) { set = new Set(); byWord.set(w, set); }
+      set.add(num);
+      added += 1;
+    }
+    pieces.add(num);
+    dirty.add(Math.floor(num / WI_BLOCK));
+    return added;
+  }
+
+  /** بيرفع البلوكات اللي اتغيّرت — ملف جديد كل مرة (ريلز ما بيسمحش بالكتابة فوق ملف). */
+  async function save() {
+    if (!upload || !dirty.size) return 0;
+    let n = 0;
+    for (const block of [...dirty].sort((a, b) => a - b)) {
+      const obj = {};
+      for (const [word, ids] of byWord) {
+        const mine = [...ids].filter((p) => Math.floor(p / WI_BLOCK) === block).sort((a, b) => a - b);
+        if (mine.length) obj[word] = mine;
+      }
+      const gz = gzipSync(Buffer.from(JSON.stringify(obj), 'utf8'));
+      const version = (versionOf.get(block) ?? -1) + 1;
+      try {
+        await upload(assetName(block, version), gz);
+        versionOf.set(block, version);
+        dirty.delete(block);
+        n += 1;
+      } catch (err) {
+        log(`⚠️ فهرس الكلمات: رفع بلوك ${block} فشل — ${String(err?.message || err).slice(0, 100)}`);
+      }
+    }
+    return n;
+  }
+
+  return { loadAll, has, piecesFor, addPiece, save, size: () => pieces.size, words: () => byWord.size, _byWord: byWord };
+}

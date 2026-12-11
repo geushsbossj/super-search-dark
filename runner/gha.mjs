@@ -30,6 +30,7 @@ import { keyFromEnv, encryptBuffer, decryptBuffer } from './state-crypto.mjs';
 import { createHash } from 'node:crypto';
 import { createCorpus } from './corpus.mjs';
 import { createFingerprintStore } from './fingerprints.mjs';
+import { createWordIndexStore } from './wordindex.mjs';
 import { githubReleaseStore } from './gha-corpus.mjs';
 import { lockDecision } from './run-lock.mjs';
 import { gitCall } from './git-call.mjs';
@@ -641,6 +642,23 @@ async function main() {
     list: fpRelease.list,
     log: (m) => console.log(m),
   });
+  // فهرس الكلمات: كلمة → أرقام القطع. بيرد على الكلمات الشائعة بالظبط من غير
+  // أي تنزيل، والبصمة بقت شبكة خشنة للكلمات النادرة بس.
+  const wiRelease = githubReleaseStore({ repo, token, tag: `${corpusTag}-wi`, log: (m) => console.log(m) });
+  const wiStore = createWordIndexStore({
+    download: wiRelease.download,
+    upload: wiRelease.upload,
+    list: wiRelease.list,
+    log: (m) => console.log(m),
+  });
+  const wiReady = wiStore.loadAll().then((r) => {
+    log(`📚 فهرس كلمات: ${r.words} كلمة · ${r.pieces} قطعة من ${r.blocks} ملف`);
+    return r;
+  }).catch((err) => {
+    log(`⚠️ فهرس الكلمات: التحميل فشل — ${String(err?.message || err).slice(0, 100)}`);
+    return { blocks: 0, words: 0, pieces: 0 };
+  });
+
   const fpReady = fpStore.loadAll().then((r) => {
     log(`🧠 بصمات: ${r.pieces} قطعة من ${r.blocks} ملف`);
     return r;
@@ -657,6 +675,7 @@ async function main() {
     manifest,
     onManifest: async (m) => { try { await store.setSetting(manifestKey, JSON.stringify(m)); } catch { /* الحفظ الجاي هياخده */ } },
     fpStore,
+    wiStore,
     log: (m) => console.log(m),
   });
   // ⚠️ مش بنستنى تحميل الكوربس قبل ما نبدأ السحب: تحميل 800 ميجا بياخد
@@ -670,6 +689,7 @@ async function main() {
   if (FP_BUILD && !SLICE) {
     (async () => {
       await fpReady;
+      await wiReady;
       let done = 0;
       for (let round = 0; round < 500; round += 1) {
         const r = await corpus.fpBackfill({ limit: Math.min(40, FP_BUILD - done), parallel: 3 });

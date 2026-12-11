@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { createCorpus } from '../runner/corpus.mjs';
 import { createFingerprintStore } from '../runner/fingerprints.mjs';
+import { createWordIndexStore } from '../runner/wordindex.mjs';
 
 let pass = 0, fail = 0;
 const ok = (n, c, x = '') => { if (c) { pass++; console.log(`  PASS  ${n}`); } else { fail++; console.log(`  FAIL  ${n} -> ${x}`); } };
@@ -70,6 +71,28 @@ try {
   const sel3 = await b.ensurePiecesFor(['كروم']);
   ok('كلمة في قطعة تانية بتنزّلها', sel3.opened === 1, JSON.stringify(sel3));
   ok('والنتيجة صح', b.search(['كروم'])[0]?.uid === 'uid-one');
+
+  // ── فهرس الكلمات: الكلمة المتكررة بتحدد القطع بالظبط من غير بصمة ──
+  const wiAssets = new Map();
+  const wiUpload = async (name, buf) => { wiAssets.set(name, buf); return { asset: name }; };
+  const wiDownload = async (id, name) => { if (!wiAssets.has(name)) { const e = new Error('nf'); e.notFound = true; throw e; } return wiAssets.get(name); };
+  const wiList = async () => [...wiAssets.keys()].map((name) => ({ name, asset: name }));
+  const wiA = createWordIndexStore({ upload: wiUpload, download: wiDownload, list: wiList });
+  let wiManifest = [];
+  const d2 = createCorpus({ dir: join(work, 'd2'), upload, download, wiStore: wiA, manifest: [], onManifest: async (m) => { wiManifest = m; }, log: () => {} });
+  await d2.add('u-a', 'كتاب فيه شبكات كتير\nشبكات تاني', { title: 'شبكات' });
+  await d2.close();
+  await d2.add('u-b', 'كتاب عن الطبخ\nالطبخ سهل', { title: 'طبخ' });
+  await d2.close();
+  ok('فهرس الكلمات اتبنى', wiA.size() === 2, String(wiA.size()));
+
+  const wiB = createWordIndexStore({ upload: wiUpload, download: wiDownload, list: wiList });
+  await wiB.loadAll();
+  const d3 = createCorpus({ dir: join(work, 'd3'), upload, download, wiStore: wiB, manifest: wiManifest.slice(), log: () => {} });
+  await d3.load();
+  const ex = await d3.ensurePiecesFor(['شبكات']);
+  ok('كلمة متكررة: القطع بالظبط', ex.exact === true && ex.opened === 1, JSON.stringify(ex));
+  ok('ولقى السطر', d3.search(['شبكات'])[0]?.uid === 'u-a');
 
   delete process.env.CORPUS_SELECTIVE;
 } finally {

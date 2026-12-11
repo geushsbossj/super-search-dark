@@ -22,6 +22,7 @@ import { normalizeAr, searchTokens } from '../src/core/normalize.js';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { createFilter, addText, toBase64, fromBase64, mayContain, saturated, indexable } from '../src/core/fingerprint.mjs';
+import { WI_MIN_COUNT } from './wordindex.mjs';
 import { gzip as gzipCb } from 'node:zlib';
 import { promisify } from 'node:util';
 
@@ -89,6 +90,7 @@ export function createCorpus({
   manifest = [],
   onManifest = async () => {},
   fpStore = null,
+  wiStore = null,
   log = () => {},
 } = {}) {
   mkdirSync(dir, { recursive: true });
@@ -123,6 +125,7 @@ export function createCorpus({
   const openedOrder = []; // أقدم قطعة مفتوحة الأول — بتتشال أول لما الديسك يضيق
   let loadDone = false; // التحميل خلص: القطع اللي على الديسك كاملة
   let fpPending = 0; // بصمات لسه ما اتحفظتش
+  let wiPending = 0; // فهرس كلمات لسه ما اتحفظش
 
   async function load() {
     let loaded = 0;
@@ -415,6 +418,16 @@ export function createCorpus({
         try { await fpStore.save(); } catch { /* الحفظ الجاي هياخدها */ }
       }
     }
+    // فهرس الكلمات: الكلمات اللي بتتكرر جوه القطعة بس.
+    if (wiStore && !wiStore.has(seg.n)) {
+      try {
+        wiStore.addPiece(seg.n, wordsFromDb(seg.db));
+        wiPending += 1;
+        if (wiPending >= 20) { wiPending = 0; await wiStore.save(); }
+      } catch (err) {
+        log(`⚠️ فهرس كلمات القطعة ${seg.n} مش اتقاس: ${String(err?.message || err).slice(0, 100)}`);
+      }
+    }
     try { await onManifest([...known.values()].sort((a, b) => a.n - b.n)); } catch { /* الحفظ مش قاتل */ }
     return meta;
   }
@@ -427,7 +440,7 @@ export function createCorpus({
     // ⚠️ القطعة بتتنزّل في ملف مؤقت باسم مختلف عن ملف القطعة الحقيقي. لو
     // بصمناها في مسارها وهي بتتنزّل (التحميل بيكتب نفس الملف)، بنقرا نص
     // ناقص، والبصمة الناقصة بتقول "الكلمة مش هنا" وهي موجودة.
-    const todo = (manifest || []).filter((m) => !fpStore.has(Number(m.n)));
+    const todo = (manifest || []).filter((m) => !fpStore.has(Number(m.n)) || (wiStore && !wiStore.has(Number(m.n))));
     const total = todo.length;
     const batch = todo.slice(0, Math.max(0, Number(limit) || 0));
     let done = 0;
@@ -446,6 +459,7 @@ export function createCorpus({
             const fp = fpFromDb(openSeg.db);
             if (saturated(fp)) log(`⚠️ بصمة قطعة ${n} مليانة — مش هتتخزن`);
             else fpStore.set(n, fp);
+            if (wiStore && !wiStore.has(n)) { wiStore.addPiece(n, wordsFromDb(openSeg.db)); wiPending += 1; }
           } else if (download && meta.asset) {
             const enc = await download(meta.asset, SEG_ASSET(n));
             rmSync(tmpPath, { force: true });
@@ -454,6 +468,7 @@ export function createCorpus({
             const fp = fpFromDb(db);
             if (saturated(fp)) log(`⚠️ بصمة قطعة ${n} مليانة — مش هتتخزن`);
             else fpStore.set(n, fp);
+            if (wiStore && !wiStore.has(n)) { wiStore.addPiece(n, wordsFromDb(db)); wiPending += 1; }
             try { db.close(); } catch { /* مقفولة */ }
             rmSync(tmpPath, { force: true });
           } else {
@@ -470,7 +485,22 @@ export function createCorpus({
     const n = Math.max(1, Math.min(4, Number(parallel) || 1));
     await Promise.all(Array.from({ length: n }, (_, i) => worker(i)));
     await save();
+    if (wiPending) { wiPending = 0; try { await wiStore.save(); } catch { /* الحفظ الجاي */ } }
     return { done, left: total - done, total };
+  }
+
+  // كلمات القطعة اللي بتتكرر جوه القطعة (WI_MIN_COUNT مرة على الأقل).
+  function wordsFromDb(db) {
+    const counts = new Map();
+    for (const r of db.prepare('SELECT text FROM lines').iterate()) {
+      for (const tok of String(r.text || '').split(/[^\p{L}\p{N}_]+/u)) {
+        if (!tok || !indexable(tok)) continue;
+        counts.set(tok, (counts.get(tok) || 0) + 1);
+      }
+    }
+    const out = [];
+    for (const [w, c] of counts) if (c >= WI_MIN_COUNT) out.push(w);
+    return out;
   }
 
   function fpFromDb(db) {
@@ -501,6 +531,7 @@ export function createCorpus({
     const sealed = await sealSegment(seg);
     // قفل القطعة = نهاية دفعة: بنحفظ البصمات المعلّقة بدل ما تستنى.
     if (fpStore && fpPending) { fpPending = 0; try { await fpStore.save(); } catch { /* التشغيل الجاي */ } }
+    if (wiStore && wiPending) { wiPending = 0; try { await wiStore.save(); } catch { /* التشغيل الجاي */ } }
     return sealed;
   }
 
@@ -529,7 +560,7 @@ export function createCorpus({
   // كل كلمات البحث بتتنزّل الأول، وبعدين اللي فيها أكتر عدد منها، لحد ما
   // نوصل لحد الديسك المسموح.
   async function ensurePiecesFor(tokens = [], { budget = SEL_BUDGET } = {}) {
-    if (!SELECTIVE || !fpStore || !download) return { opened: 0, candidates: 0 };
+    if (!SELECTIVE || (!fpStore && !wiStore) || !download) return { opened: 0, candidates: 0 };
     // كلمات البحث اللي البصمة تعرف تجاوب عليها. اللي مش موجود في البصمة
     // (هاش أو معرّف طويل) مش بنستخدمه في الاختيار، لكنه مش بيمنع البحث.
     const clean = tokens
@@ -539,6 +570,42 @@ export function createCorpus({
     if (!clean.length) return { opened: 0, candidates: 0, none: true };
     const alt = (t) => (t.startsWith('\u0627\u0644') && t.length > 4 ? [t, t.slice(2)] : [t, `\u0627\u0644${t}`]);
     const open = new Set(segments.map((s) => s.n));
+    // ١) فهرس الكلمات: لو كل كلمة في البحث معروفة عنده، القطع معروفة بالظبط
+    // ومفيش أي تنزيل زيادة.
+    if (wiStore) {
+      const lists = [];
+      let exact = true;
+      for (const t of clean) {
+        let hit = null;
+        for (const v of alt(t)) { hit = wiStore.piecesFor(v); if (hit) break; }
+        if (!hit) { exact = false; break; }
+        lists.push(hit);
+      }
+      if (exact && lists.length) {
+        let cand = [...lists[0]].filter((n) => !open.has(n));
+        for (const l of lists.slice(1)) { const set = l; cand = cand.filter((n) => set.has(n)); }
+        const byN2 = new Map((manifest || []).map((m) => [Number(m.n), m]));
+        let opened = 0;
+        for (const n of cand.sort((a, b) => a - b)) {
+          const meta = byN2.get(Number(n));
+          if (!meta) continue;
+          await makeRoom(Number(meta.bytes) || 0, budget);
+          try {
+            const enc = await download(meta.asset, SEG_ASSET(Number(n)));
+            writeFileSync(pathOf(Number(n)), gunzipSync(enc));
+            const db = openSegment(pathOf(Number(n)));
+            segments.push({ n: Number(n), db, path: pathOf(Number(n)), items: Number(meta.items) || 0, bytes: Number(meta.bytes) || 0 });
+            openedOrder.push(Number(n));
+            opened += 1;
+          } catch (err) {
+            log(`⚠️ قطعة ${n} محتاجة للبحث بس تنزيلها فشل: ${String(err?.message || err).slice(0, 100)}`);
+          }
+        }
+        segments.sort((a, b) => a.n - b.n);
+        return { opened, candidates: cand.length, exact: true };
+      }
+    }
+    if (!fpStore) return { opened: 0, candidates: 0 };
     const score = new Map();
     for (const meta of manifest || []) {
       const n = Number(meta.n);
