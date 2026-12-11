@@ -122,6 +122,7 @@ export function createCorpus({
   const SEL_BUDGET = Number(process.env.CORPUS_SELECTIVE_BYTES || 40 * 1024 ** 3);
   const openedOrder = []; // أقدم قطعة مفتوحة الأول — بتتشال أول لما الديسك يضيق
   let loadDone = false; // التحميل خلص: القطع اللي على الديسك كاملة
+  let fpPending = 0; // بصمات لسه ما اتحفظتش
 
   async function load() {
     let loaded = 0;
@@ -403,7 +404,13 @@ export function createCorpus({
       } catch (err) {
         log(`⚠️ بصمة القطعة ${seg.n} مش اتقاست: ${String(err?.message || err).slice(0, 100)}`);
       }
-      try { await fpStore.save(); } catch { /* الحفظ الجاي هياخدها */ }
+      // الحفظ كل ٢٠ بصمة: كل حفظ بيعمل ملف جديد على الريلز، والحفظ بعد كل
+      // قطعة كان بيعمل ملف لكل قطعة.
+      fpPending += 1;
+      if (fpPending >= 20) {
+        fpPending = 0;
+        try { await fpStore.save(); } catch { /* الحفظ الجاي هياخدها */ }
+      }
     }
     try { await onManifest([...known.values()].sort((a, b) => a.n - b.n)); } catch { /* الحفظ مش قاتل */ }
     return meta;
@@ -458,7 +465,10 @@ export function createCorpus({
       if (i >= 0) segments.splice(i, 1);
       return null;
     }
-    return sealSegment(seg);
+    const sealed = await sealSegment(seg);
+    // قفل القطعة = نهاية دفعة: بنحفظ البصمات المعلّقة بدل ما تستنى.
+    if (fpStore && fpPending) { fpPending = 0; try { await fpStore.save(); } catch { /* التشغيل الجاي */ } }
+    return sealed;
   }
 
   // ── البحث: كل القطع، وكل نتيجة بترجع السطر اللي فيه الكلمة واللي حواليه ──
