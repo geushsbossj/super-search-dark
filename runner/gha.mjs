@@ -715,8 +715,9 @@ async function main() {
           log(`🧠 بصمات: ${done} قطعة في التشغيل ده · باقي ${Math.max(0, r.left)} من ${r.total}`);
           break;
         }
-        // وضع البناء: بنستنى التحميل يفتح قطع جديدة، والقفلة دي بتسيب البحث ياخد حقه.
-        if (PAUSE_INDEX) await new Promise((res) => setTimeout(res, 30000));
+        // وضع البناء: لو فيه قطع خلصت في اللفة دي نكمّل على طول (وقفة قصيرة تسيب
+        // البحث ياخد حقه)؛ لو مفيش قطع مفتوحة جديدة نستنى التحميل شوية.
+        if (PAUSE_INDEX) await new Promise((res) => setTimeout(res, r.done > 0 ? 3000 : 20000));
       }
     })().catch((err) => log(`⚠️ تعبئة البصمات وقفت: ${String(err?.message || err).slice(0, 120)}`));
   }

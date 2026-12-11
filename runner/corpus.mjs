@@ -465,7 +465,11 @@ export function createCorpus({
             const fp = fpFromDb(openSeg.db);
             if (saturated(fp)) log(`⚠️ بصمة قطعة ${n} مليانة — مش هتتخزن`);
             else fpStore.set(n, fp);
-            if (wiStore && !wiStore.has(n)) { wiStore.addPiece(n, await wordsFromDb(openSeg.db)); wiPending += 1; }
+            if (wiStore && !wiStore.has(n)) {
+              wiStore.addPiece(n, await wordsFromDb(openSeg.db));
+              wiPending += 1;
+              if (wiPending >= 20) { wiPending = 0; await save(); try { await wiStore.save(); } catch { /* الحفظ الجاي */ } }
+            }
           } else if (!noDownload && download && meta.asset) {
             const enc = await download(meta.asset, SEG_ASSET(n));
             rmSync(tmpPath, { force: true });
