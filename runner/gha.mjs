@@ -975,7 +975,7 @@ async function main() {
   // المالك طلب فهرسة أسرع: الفهرسة بتاخد ٣ عمّال. البناء بيمشي على القطع
   // اللي التحميل فتحها بس، فمش بينافسها على التنزيل.
   const extractConcurrency = String(env.CORPUS_BUILD_OPEN_ONLY || '') === '1'
-    ? Math.max(1, Number(env.EXTRACT_CONCURRENCY || 3))
+    ? Math.max(1, Number(env.EXTRACT_CONCURRENCY || 2))
     : Math.max(1, Number(env.EXTRACT_CONCURRENCY || 2));
   const cycleEvery = Number(env.WORK_CYCLE_SECONDS || 30) * 1000;
   let cycling = false;
