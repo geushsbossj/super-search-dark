@@ -32,7 +32,7 @@ await c.loadAll();
 ok('بلوكين', c.size() === 2, String(c.size()));
 
 // بلوك ناقص = تحميل بيرجع اللي موجود من غير ما يقع
-assets.delete('fp-0001.json.gz');
+assets.delete('fp-0001-0.json.gz');
 const d = createFingerprintStore({ upload, download, log: () => {} });
 const r = await d.loadAll();
 ok('بلوك ناقص مش بيوقف التحميل', r.pieces === 1, JSON.stringify(r));
@@ -48,6 +48,25 @@ await e1.save();
 const e2 = createFingerprintStore({ upload: up2, download: down2, list: list2 });
 const r2 = await e2.loadAll();
 ok('بلوك ٢٢ لوحده بيتلاقى', r2.pieces === 1 && e2.has(2254), JSON.stringify(r2));
+
+// نفس البلوك بيتحفظ تاني: لازم النسخة الجديدة تتحفظ وتتقرا، مش تترفض.
+const assets3 = new Map();
+const up3 = async (name, buf) => { assets3.set(name, buf); return { asset: name }; };
+const down3 = async (id, name) => { if (!assets3.has(name)) { const e = new Error('nf'); e.notFound = true; throw e; } return assets3.get(name); };
+const list3 = async () => [...assets3.keys()].map((name) => ({ name }));
+const g1 = createFingerprintStore({ upload: up3, download: down3, list: list3 });
+g1.set(7, toBase64(f1));
+await g1.save();
+const g2 = createFingerprintStore({ upload: up3, download: down3, list: list3 });
+await g2.loadAll();
+ok('النسخة الأولى وصلت', g2.has(7));
+const f2 = createFilter(); addToken(f2, 'شبكات');
+g2.set(8, toBase64(f2));
+const upCount = await g2.save();
+ok('حفظ تاني لنفس البلوك', upCount === 1 && assets3.size === 2, `${upCount} · ${[...assets3.keys()].join(',')}`);
+const g3 = createFingerprintStore({ upload: up3, download: down3, list: list3 });
+const r3 = await g3.loadAll();
+ok('القطعتين موجودين بعد التحميل', g3.has(7) && g3.has(8), JSON.stringify(r3));
 
 console.log(`\nالنتيجة: ${pass} نجح، ${fail} فشل`);
 process.exit(fail ? 1 : 0);

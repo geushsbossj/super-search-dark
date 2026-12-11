@@ -7,19 +7,28 @@ import { gzipSync, gunzipSync } from 'node:zlib';
 
 export const FP_BLOCK = Number(process.env.CORPUS_FP_BLOCK || 100);
 
-const assetName = (block) => `fp-${String(block).padStart(4, '0')}.json.gz`;
+// اسم الملف فيه رقم نسخة: ريلز ما بيسمحش بكتابة فوق ملف موجود، وبلوك واحد
+// بيتحفظ أكتر من مرة (كل ما تتحفظ ٢٠ قطعة). من غير رقم النسخة كان أول رفع
+// بيمنع كل اللي بعده، والتقدم كله كان بيضيع.
+const assetName = (block, version = 0) => `fp-${String(block).padStart(4, '0')}-${version}.json.gz`;
+const nameRe = /^fp-(\d+)-(\d+)\.json\.gz$/;
 
 export function createFingerprintStore({ download = null, upload = null, list = null, log = () => {} } = {}) {
   /** @type {Map<number, string>} رقم القطعة → بصمة base64 */
   const byPiece = new Map();
   const dirty = new Set();
   let maxBlock = -1;
+  const versionOf = new Map(); // block → أعلى رقم نسخة شفناه
 
   function absorb(buf, label) {
     const obj = JSON.parse(gunzipSync(buf).toString('utf8'));
     for (const [n, b64] of Object.entries(obj || {})) byPiece.set(Number(n), String(b64));
-    const m = /fp-(\d+)\.json\.gz$/.exec(String(label));
-    if (m) maxBlock = Math.max(maxBlock, Number(m[1]));
+    const m = nameRe.exec(String(label));
+    if (m) {
+      const block = Number(m[1]);
+      maxBlock = Math.max(maxBlock, block);
+      versionOf.set(block, Math.max(versionOf.get(block) ?? -1, Number(m[2])));
+    }
     return Object.keys(obj || {}).length;
   }
 
@@ -32,12 +41,17 @@ export function createFingerprintStore({ download = null, upload = null, list = 
     if (list) {
       try {
         const assets = await list();
-        for (const a of assets || []) if (/^fp-\d+\.json\.gz$/.test(a.name)) names.push(a.name);
+        for (const a of assets || []) if (nameRe.test(a.name)) names.push(a.name);
       } catch (err) {
         log(`⚠️ بصمات: قايمة الملفات فشلت — ${String(err?.message || err).slice(0, 100)}`);
       }
     }
-    names.sort();
+    // ترتيب: بلوك، وبعدين رقم النسخة — عشان أحدث نسخة تغلب.
+    names.sort((a, b) => {
+      const ma = nameRe.exec(a);
+      const mb = nameRe.exec(b);
+      return Number(ma[1]) - Number(mb[1]) || Number(ma[2]) - Number(mb[2]);
+    });
     let blocks = 0;
     if (names.length) {
       for (const name of names) {
@@ -81,8 +95,10 @@ export function createFingerprintStore({ download = null, upload = null, list = 
       const obj = {};
       for (const [piece, b64] of byPiece) if (Math.floor(piece / FP_BLOCK) === block) obj[piece] = b64;
       const gz = gzipSync(Buffer.from(JSON.stringify(obj), 'utf8'));
+      const version = (versionOf.get(block) ?? -1) + 1;
       try {
-        await upload(assetName(block), gz);
+        await upload(assetName(block, version), gz);
+        versionOf.set(block, version);
         dirty.delete(block);
         if (block > maxBlock) maxBlock = block;
         n += 1;
