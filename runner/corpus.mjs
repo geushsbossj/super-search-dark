@@ -14,6 +14,7 @@
 // ═══════════════════════════════════════════════════════════════════════
 
 import { DatabaseSync } from 'node:sqlite';
+import { Worker } from 'node:worker_threads';
 import { spawn } from 'node:child_process';
 import { cpus } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -495,7 +496,44 @@ export function createCorpus({
       }
     };
     const n = Math.max(1, Math.min(4, Number(parallel) || 1));
-    await Promise.all(Array.from({ length: n }, (_, i) => worker(i)));
+    if (openOnly) {
+      // وضع البناء بالعاملين: كل قطعة بتتحسب في كور لوحده.
+      const buildWorkers = async () => {
+        let cursor2 = 0;
+        const runOne = () => new Promise((resolve) => {
+          const w = new Worker(new URL('./index-worker.mjs', import.meta.url));
+          const next = () => {
+            if (cursor2 >= batch.length) { w.terminate(); resolve(); return; }
+            const meta = batch[cursor2];
+            cursor2 += 1;
+            const seg = segments.find((sg) => Number(sg.n) === Number(meta.n));
+            if (!seg || !seg.path) { setImmediate(next); return; }
+            w.once('message', (msg) => {
+              void (async () => {
+                try {
+                  if (msg?.ok) {
+                    if (msg.fp) fpStore.set(Number(msg.n), msg.fp);
+                    else log(`⚠️ بصمة قطعة ${msg.n} مليانة — مش هتتخزن`);
+                    if (wiStore && !wiStore.has(Number(msg.n))) { wiStore.addPiece(Number(msg.n), msg.words); wiPending += 1; }
+                    done += 1;
+                    if (done % 20 === 0) { await save(); if (wiPending) { wiPending = 0; await wiStore.save().catch(() => {}); } }
+                  } else {
+                    log(`⚠️ بصمة قطعة ${msg?.n} فشلت: ${String(msg?.error || '').slice(0, 100)}`);
+                  }
+                } catch { /* القطعة الجاية */ }
+                next();
+              })();
+            });
+            w.postMessage({ n: Number(meta.n), path: seg.path });
+          };
+          next();
+        });
+        await Promise.all(Array.from({ length: n }, runOne));
+      };
+      await buildWorkers();
+    } else {
+      await Promise.all(Array.from({ length: n }, (_, i) => worker(i)));
+    }
     await save();
     if (wiPending) { wiPending = 0; try { await wiStore.save(); } catch { /* الحفظ الجاي */ } }
     const left = openOnly
