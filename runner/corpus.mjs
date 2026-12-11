@@ -179,7 +179,9 @@ export function createCorpus({
         }
         loaded += 1;
         try {
-          const db = openSegment(path);
+          // ⚠️ كاش صغير لكل قطعة: ١٥٠٠ قطعة مفتوحة × ٢ ميجا = ٣ جيجا كاش لوحده،
+          // والتشغيل كان بيموت من الذاكرة. ٢٥٦ كيلو كفاية للبحث السطر بسطر.
+          const db = openSegment(path, { cacheKb: 256 });
           segments.push({ n, db, path, items: Number(meta.items) || 0, bytes: Number(meta.bytes) || 0 });
           openedOrder.push(n);
         } catch (err) {
@@ -191,7 +193,7 @@ export function createCorpus({
         continue;
       }
       try {
-        const db = openSegment(path);
+        const db = openSegment(path, { cacheKb: 256 });
         segments.push({ n, db, path, items: Number(meta.items) || 0, bytes: Number(meta.bytes) || 0 });
         openedOrder.push(n);
         loaded += 1;
