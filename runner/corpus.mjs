@@ -435,12 +435,18 @@ export function createCorpus({
   // ── تعبئة بصمات القطع القديمة ──
   // القطع اللي اتعملت قبل البصمات مالهاش بصمة. بننزّل القطعة، نحسبها، نمسح
   // النسخة المحلية على طول، ونحفظ. بتكمل من حيث وقفت في التشغيل اللي بعده.
-  async function fpBackfill({ limit = 40, parallel = 1, noDownload = false } = {}) {
+  async function fpBackfill({ limit = 40, parallel = 1, noDownload = false, openOnly = false } = {}) {
     if (!fpStore) return { done: 0, left: 0, total: 0 };
     // ⚠️ القطعة بتتنزّل في ملف مؤقت باسم مختلف عن ملف القطعة الحقيقي. لو
     // بصمناها في مسارها وهي بتتنزّل (التحميل بيكتب نفس الملف)، بنقرا نص
     // ناقص، والبصمة الناقصة بتقول "الكلمة مش هنا" وهي موجودة.
-    const todo = (manifest || []).filter((m) => !fpStore.has(Number(m.n)) || (wiStore && !wiStore.has(Number(m.n))));
+    // في وضع البناء بنشتغل على القطع اللي التحميل فتحها بس — مفيش تنزيل،
+    // فمفيش زحمة على خط البحث. القطعة اللي لسه مقفولة بتتساب للفة الجاية.
+    const todo = openOnly
+      ? segments
+        .filter((seg) => seg !== current && (!fpStore.has(Number(seg.n)) || (wiStore && !wiStore.has(Number(seg.n)))))
+        .map((seg) => ({ n: seg.n, asset: null }))
+      : (manifest || []).filter((m) => !fpStore.has(Number(m.n)) || (wiStore && !wiStore.has(Number(m.n))));
     const total = todo.length;
     const batch = todo.slice(0, Math.max(0, Number(limit) || 0));
     let done = 0;
@@ -472,6 +478,8 @@ export function createCorpus({
             try { db.close(); } catch { /* مقفولة */ }
             rmSync(tmpPath, { force: true });
           } else {
+            // وضع البناء: القطعة مش مفتوحة — بنسيبها للفة الجاية بدل ما نخرج.
+            if (openOnly || noDownload) continue;
             return;
           }
           done += 1;
@@ -486,7 +494,10 @@ export function createCorpus({
     await Promise.all(Array.from({ length: n }, (_, i) => worker(i)));
     await save();
     if (wiPending) { wiPending = 0; try { await wiStore.save(); } catch { /* الحفظ الجاي */ } }
-    return { done, left: total - done, total };
+    const left = openOnly
+      ? (manifest || []).filter((m) => !fpStore.has(Number(m.n)) || (wiStore && !wiStore.has(Number(m.n)))).length
+      : total - done;
+    return { done, left, total: openOnly ? left + done : total };
   }
 
   // كلمات القطعة اللي بتتكرر جوه القطعة (WI_MIN_COUNT مرة على الأقل).

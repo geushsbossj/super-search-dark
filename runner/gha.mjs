@@ -698,13 +698,25 @@ async function main() {
       await fpReady;
       await wiReady;
       let done = 0;
-      for (let round = 0; round < 500; round += 1) {
-        const r = await corpus.fpBackfill({ limit: Math.min(40, FP_BUILD - done), parallel: 3, noDownload: PAUSE_INDEX });
+      for (let round = 0; round < 2000; round += 1) {
+        const buildUntil = (typeof until === 'number' ? until : Date.now() + 3600000);
+        if (PAUSE_INDEX && Date.now() > buildUntil - 90000) {
+          log(`🧠 بصمات: ${done} قطعة في التشغيل ده — الوقت خلص، الباقي في التشغيل الجاي`);
+          break;
+        }
+        const r = await corpus.fpBackfill({ limit: Math.min(40, FP_BUILD - done), parallel: 3, noDownload: PAUSE_INDEX, openOnly: PAUSE_INDEX });
         done += r.done;
-        if (!r.done || done >= FP_BUILD || r.left <= 0) {
+        if (PAUSE_INDEX) log(`🧠 بصمات: ${done} قطعة في التشغيل ده · باقي ${Math.max(0, r.left)} من ${r.total}`);
+        if (done >= FP_BUILD || r.left <= 0) {
           log(`🧠 بصمات: ${done} قطعة في التشغيل ده · باقي ${Math.max(0, r.left)} من ${r.total}`);
           break;
         }
+        if (!PAUSE_INDEX && !r.done) {
+          log(`🧠 بصمات: ${done} قطعة في التشغيل ده · باقي ${Math.max(0, r.left)} من ${r.total}`);
+          break;
+        }
+        // وضع البناء: بنستنى التحميل يفتح قطع جديدة، والقفلة دي بتسيب البحث ياخد حقه.
+        if (PAUSE_INDEX) await new Promise((res) => setTimeout(res, 30000));
       }
     })().catch((err) => log(`⚠️ تعبئة البصمات وقفت: ${String(err?.message || err).slice(0, 120)}`));
   }
