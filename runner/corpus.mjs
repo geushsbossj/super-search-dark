@@ -132,21 +132,34 @@ export function createCorpus({
     let loaded = 0;
     let failed = 0;
     let dropped = 0;
-    for (const meta of manifest || []) {
-      const n = Number(meta.n);
+    // ⚠️ التنزيل كان واحد ورا التاني: قطعة كل ~٣٠ ثانية، فالفهرس الكامل كان
+    // بياخد ساعات طويلة. بنجهّز اللي بعده وهو لسه بيكمل اللي قبله، والفتح
+    // بيفضل بالترتيب زي ما هو.
+    const LOAD_POOL = Math.max(1, Math.min(8, Number(process.env.CORPUS_LOAD_POOL || 4)));
+    const list = (manifest || []).map((m) => ({ meta: m, n: Number(m.n) }));
+    const inflight = new Map();
+    const kick = (from) => {
+      for (let k = from; k < Math.min(list.length, from + LOAD_POOL); k += 1) {
+        const it = list[k];
+        if (!it || !it.meta?.asset || inflight.has(it.n) || existsSync(pathOf(it.n))) continue;
+        inflight.set(it.n, download(it.meta.asset, SEG_ASSET(it.n)).then(
+          (buf) => ({ ok: true, buf }),
+          (err) => ({ ok: false, err }),
+        ));
+      }
+    };
+    for (let idx = 0; idx < list.length; idx += 1) {
+      const { meta, n } = list[idx];
       const path = pathOf(n);
       if (!existsSync(path) && SELECTIVE) continue; // هتتنزّل وقت الحاجة
       if (!existsSync(path)) {
         if (!download || !meta.asset) { failed += 1; continue; }
-        try {
-          // الاسم بيتنادي مع الـ id: لو الـ id اللي في المانيڤست بقى قديم
-          // (قطعة اترفعت على ريلز تاني)، التخزين بيدوّر عليها بالاسم.
-          const enc = await download(meta.asset, SEG_ASSET(n));
-          writeFileSync(path, gunzipSync(enc));
-        } catch (err) {
+        kick(idx);
+        const res = inflight.has(n) ? await inflight.get(n) : { ok: false, err: new Error('مفيش تنزيل') };
+        inflight.delete(n);
+        if (!res.ok) {
           failed += 1;
-          // ⚠️ بنشيل القطعة من المانيڤست بس لما تكون مش موجودة فعلًا. فشل
-          // تنزيل مؤقت (429/403/5xx) كان بيشيل قطع موجودة من الفهرس.
+          const err = res.err;
           if (err?.notFound) {
             dropped += 1;
             known.delete(n);
@@ -156,6 +169,24 @@ export function createCorpus({
           }
           continue;
         }
+        try {
+          writeFileSync(path, gunzipSync(res.buf));
+        } catch (err) {
+          failed += 1;
+          continue;
+        }
+        loaded += 1;
+        try {
+          const db = openSegment(path);
+          segments.push({ n, db, path, items: Number(meta.items) || 0, bytes: Number(meta.bytes) || 0 });
+          openedOrder.push(n);
+        } catch (err) {
+          failed += 1;
+          dropped += 1;
+          known.delete(n);
+          log(`⚠️ قطعة ${n} مش اتفتحت — اتشالت من المانيڤست: ${String(err?.message || err).slice(0, 100)}`);
+        }
+        continue;
       }
       try {
         const db = openSegment(path);
