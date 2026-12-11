@@ -63,14 +63,23 @@ export function createFingerprintStore({ download = null, upload = null, list = 
         }
       }
     } else {
-      // احتياطي: من غير قايمة، بنجرّب الأرقام بالترتيب وبنسمح بفجوات.
+      // احتياطي: من غير قايمة، بنجرّب البلوكات بالترتيب وكل نسخ البلوك،
+      // وبنسمح بفجوات في أرقام البلوكات.
       let misses = 0;
       for (let b = 0; misses < 5; b += 1) {
-        try {
-          absorb(await download(assetName(b), assetName(b)), assetName(b));
+        let found = 0;
+        for (let v = 0; v < 200; v += 1) {
+          try {
+            absorb(await download(assetName(b, v), assetName(b, v)), assetName(b, v));
+            found += 1;
+          } catch {
+            break;
+          }
+        }
+        if (found) {
           blocks += 1;
           misses = 0;
-        } catch {
+        } else {
           misses += 1;
         }
       }
