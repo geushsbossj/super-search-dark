@@ -144,6 +144,7 @@ export function githubReleaseStore({
     for (let attempt = 0; attempt < 4; attempt += 1) {
       const rel = await writableRelease();
       const url = `${uploadApi}/repos/${repo}/releases/${rel.id}/assets?name=${encodeURIComponent(name)}`;
+      const tUp = Date.now();
       const res = await fetchImpl(url, {
         method: 'POST',
         headers: { ...headers, 'Content-Type': 'application/octet-stream' },
@@ -153,7 +154,7 @@ export function githubReleaseStore({
       if (res.ok) {
         const body = await res.json();
         rel.assets += 1;
-        log(`☁️ قطعة ${name} اترفعت (${(Number(body.size || buffer.length) / 1048576).toFixed(1)} ميجا)`);
+        log(`☁️ قطعة ${name} اترفعت (${(Number(body.size || buffer.length) / 1048576).toFixed(1)} ميجا · ${((Date.now() - tUp) / 1000).toFixed(0)} ث)`);
         if (nameIndex) nameIndex.set(String(name), { name: String(name), asset: String(body.id), bytes: Number(body.size || buffer.length), release: rel.tag });
         return { asset: String(body.id), bytes: Number(body.size || buffer.length), release: rel.tag };
       }

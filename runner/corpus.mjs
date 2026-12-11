@@ -810,6 +810,12 @@ export function createCorpus({
     }
     const t0 = Date.now();
     let tSlot = 0;
+    // الرفع بيبدأ أول ما أول جزء يخلص بناء، مش بعد ما كل الأجزاء تخلص: كل
+    // قطعة بتاخد نص دقيقة ترفع، وكان الوقت ده بيتجمع كله في الآخر بعد البناء.
+    let sealing = Promise.resolve();
+    const made = [];
+    const lineSum = { n: 0 };
+    let done = 0;
     const results = await withBuildSlot(() => { tSlot = Date.now(); return Promise.all(parts.map((p2) => new Promise((res, rej) => {
       const script = fileURLToPath(new URL('./index-chunk.mjs', import.meta.url));
       const args = [script, filePath, String(p2.from), String(p2.to), p2.out,
@@ -823,6 +829,17 @@ export function createCorpus({
         if (code !== 0) return rej(new Error(`عامل ${p2.out} وقف بـ ${code}`));
         let parsed = {};
         try { parsed = JSON.parse(out.trim() || '{}'); } catch { parsed = {}; }
+        sealing = sealing.then(async () => {
+          const n = nextN++;
+          const db = openSegment(p2.out);
+          const seg = { n, db, path: p2.out, items: 1, bytes: 0 };
+          segments.push(seg);
+          const sealed = await sealSegment(seg, { mustUpload: true });
+          made.push(sealed);
+          lineSum.n += Number(parsed.lines) || 0;
+          done += 1;
+          log(`🧱 ${uid}: جزء ${done}/${parts.length} اترفع (${Number(parsed.lines) || 0} سطر)`);
+        });
         return res({ ...parsed, out: p2.out });
       });
     }))); });
@@ -830,19 +847,8 @@ export function createCorpus({
     // غير أي سطر، فأي مراقب (أو الواتش دوج) يفتكره واقف ويقوم مبوّظ الشغل.
     // بنطبع سطر قبل ما نبدأ وسطر بعد كل جزء بيترفع.
     log(`⏳ ${uid}: بناء ${results.length} جزء من ملف ${size} بايت`);
-    let total = 0;
-    const made = [];
-    let done = 0;
-    for (const r of results) {
-      const n = nextN++;
-      const db = openSegment(r.out);
-      const seg = { n, db, path: r.out, items: 1, bytes: 0 };
-      segments.push(seg);
-      made.push(await sealSegment(seg, { mustUpload: true }));
-      total += Number(r.lines) || 0;
-      done += 1;
-      log(`🧱 ${uid}: جزء ${done}/${results.length} اترفع (${Number(r.lines) || 0} سطر)`);
-    }
+    await sealing;
+    const total = lineSum.n;
     try { rmSync(tmp, { recursive: true, force: true }); } catch { /* مش قاتل */ }
     bumpUidChars(uid, segments.filter((x) => !beforeSegs.includes(x)));
     log(`📐 ${uid}: ملف ${size} بايت · حدود ${bounds.length - 1} · سطور كل جزء ${results.map((r) => r.lines).join('/')}`);
