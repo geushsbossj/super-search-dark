@@ -32,7 +32,7 @@ await c.loadAll();
 ok('بلوكين', c.size() === 2, String(c.size()));
 
 // بلوك ناقص = تحميل بيرجع اللي موجود من غير ما يقع
-assets.delete('fp-0001-0.json.gz');
+assets.delete([...assets.keys()].find((k) => k.includes('-0001-0')) || 'fp-0001-0.json.gz');
 const d = createFingerprintStore({ upload, download, log: () => {} });
 const r = await d.loadAll();
 ok('بلوك ناقص مش بيوقف التحميل', r.pieces === 1, JSON.stringify(r));

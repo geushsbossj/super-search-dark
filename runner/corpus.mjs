@@ -21,7 +21,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, 
 import { normalizeAr, searchTokens } from '../src/core/normalize.js';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
-import { createFilter, addText, toBase64, fromBase64, mayContain } from '../src/core/fingerprint.mjs';
+import { createFilter, addText, toBase64, fromBase64, mayContain, saturated } from '../src/core/fingerprint.mjs';
 import { gzip as gzipCb } from 'node:zlib';
 import { promisify } from 'node:util';
 
@@ -400,7 +400,10 @@ export function createCorpus({
     // من السطور اللي على الديسك (مرة واحدة، وقت القفل).
     if (fpStore && !fpStore.has(seg.n)) {
       try {
-        fpStore.set(seg.n, seg.fp || fpFromDb(seg.db));
+        const b64 = seg.fp || fpFromDb(seg.db);
+        // بصمة مليانة = بتقول "موجودة" لكل كلمة، مش بنخزّنها.
+        if (saturated(fromBase64(b64))) log(`⚠️ بصمة القطعة ${seg.n} مليانة — مش هتتخزن`);
+        else fpStore.set(seg.n, b64);
       } catch (err) {
         log(`⚠️ بصمة القطعة ${seg.n} مش اتقاست: ${String(err?.message || err).slice(0, 100)}`);
       }
@@ -440,13 +443,17 @@ export function createCorpus({
         const openSeg = segments.find((seg) => Number(seg.n) === n && seg !== current);
         try {
           if (openSeg) {
-            fpStore.set(n, fpFromDb(openSeg.db));
+            const b64 = fpFromDb(openSeg.db);
+            if (saturated(fromBase64(b64))) log(`⚠️ بصمة قطعة ${n} مليانة — مش هتتخزن`);
+            else fpStore.set(n, b64);
           } else if (download && meta.asset) {
             const enc = await download(meta.asset, SEG_ASSET(n));
             rmSync(tmpPath, { force: true });
             writeFileSync(tmpPath, gunzipSync(enc));
             const db = openSegment(tmpPath);
-            fpStore.set(n, fpFromDb(db));
+            const b64 = fpFromDb(db);
+            if (saturated(fromBase64(b64))) log(`⚠️ بصمة قطعة ${n} مليانة — مش هتتخزن`);
+            else fpStore.set(n, b64);
             try { db.close(); } catch { /* مقفولة */ }
             rmSync(tmpPath, { force: true });
           } else {

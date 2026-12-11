@@ -1,6 +1,6 @@
 // بصمة القطعة: لازم ما تنفيش كلمة موجودة أبدًا (نفي مؤكد)، والغلط الوحيد
 // المسموح إنها تقول "ممكن" لكلمة مش موجودة.
-import { createFilter, addText, addToken, mayContain, mayContainAll, toBase64, fromBase64, FP_BYTES } from '../src/core/fingerprint.mjs';
+import { createFilter, addText, addToken, mayContain, mayContainAll, toBase64, fromBase64, FP_BYTES, saturated } from '../src/core/fingerprint.mjs';
 
 let pass = 0, fail = 0;
 const ok = (n, c, x = '') => { if (c) { pass++; console.log(`  PASS  ${n}`); } else { fail++; console.log(`  FAIL  ${n} -> ${x}`); } };
@@ -35,6 +35,12 @@ let fp = 0;
 for (let i = 0; i < 5000; i += 1) if (mayContain(rnd, `nope${i}zz`)) fp += 1;
 ok('نسبة الغلط أقل من ٢٠٪', fp / 5000 < 0.2, `${(fp / 50).toFixed(1)}%`);
 ok('مفيش نفي غلط على ٢٠ ألف كلمة', real.every((w) => mayContain(rnd, w)));
+
+// البصمة المليانة بقت تقول "موجودة" لكل حاجة: لازم نعرف نرفضها.
+const full = createFilter();
+for (let i = 0; i < 2000000; i += 1) addToken(full, `t${i}`);
+ok('البصمة المليانة بتتعرف', saturated(full));
+ok('البصمة العادية مش مليانة', !saturated(createFilter()) && !saturated(f));
 
 console.log(`\nالنتيجة: ${pass} نجح، ${fail} فشل`);
 process.exit(fail ? 1 : 0);

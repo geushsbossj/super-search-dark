@@ -6,12 +6,15 @@
 import { gzipSync, gunzipSync } from 'node:zlib';
 
 export const FP_BLOCK = Number(process.env.CORPUS_FP_BLOCK || 100);
+// رقم نسخة البصمة في اسم الملف: تغيير شكل البصمة لازم يبقى اسم جديد، وإلا
+// البصمات القديمة هتتحمّل مع الجديدة.
+export const FP_VERSION = process.env.CORPUS_FP_VERSION || 'v2';
 
 // اسم الملف فيه رقم نسخة: ريلز ما بيسمحش بكتابة فوق ملف موجود، وبلوك واحد
 // بيتحفظ أكتر من مرة (كل ما تتحفظ ٢٠ قطعة). من غير رقم النسخة كان أول رفع
 // بيمنع كل اللي بعده، والتقدم كله كان بيضيع.
-const assetName = (block, version = 0) => `fp-${String(block).padStart(4, '0')}-${version}.json.gz`;
-const nameRe = /^fp-(\d+)-(\d+)\.json\.gz$/;
+const assetName = (block, version = 0) => `fp${FP_VERSION}-${String(block).padStart(4, '0')}-${version}.json.gz`;
+const nameRe = new RegExp(`^fp${FP_VERSION}-(\\d+)-(\\d+)\\.json\\.gz$`);
 
 export function createFingerprintStore({ download = null, upload = null, list = null, log = () => {} } = {}) {
   /** @type {Map<number, string>} رقم القطعة → بصمة base64 */

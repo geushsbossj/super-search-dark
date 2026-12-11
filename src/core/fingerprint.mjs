@@ -12,6 +12,15 @@
 // = ٤٨ ميجا، تتقرا في ثانية، بدل ٩٦ جيجا.
 
 export const FP_BYTES = Number(process.env.CORPUS_FP_BYTES || 32 * 1024);
+
+// البصمة اللي كل بتها اتظبطت بقت تقول "موجودة" لأي كلمة — يعني ملوش لازمة.
+// القطعة الواحدة فيها حوالي مليون كلمة مختلفة، و٣٢ كيلوبايت = ٢٦٢ ألف بت،
+// فبتتملي من أول قطعة. بنرفض نخزّن بصمة زي دي بدل ما نخزّن حاجة مضللة.
+export function saturated(filter, threshold = 0.9) {
+  let bits = 0;
+  for (const b of filter) bits += POPCOUNT[b];
+  return bits / (filter.length * 8) >= threshold;
+}
 const HASHES = 3;
 
 // هاش ٣٢ بت بتلات بذور مختلفة — كفاية للفلتر، ومش محتاج كريبتو.
@@ -26,6 +35,9 @@ function hash32(str, seed) {
   h ^= h >>> 15;
   return h >>> 0;
 }
+
+const POPCOUNT = new Uint8Array(256);
+for (let i = 0; i < 256; i += 1) POPCOUNT[i] = (i & 1) + POPCOUNT[i >> 1];
 
 export function createFilter(bytes = FP_BYTES) {
   return new Uint8Array(bytes);
