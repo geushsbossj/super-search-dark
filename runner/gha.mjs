@@ -440,6 +440,10 @@ export function workflowFile(env = process.env) {
   return 'bot.yml';
 }
 
+// حالة البناء: بتخلّي التشغيل اللي بعده يورّث وضع البناء لو البناء لسه ما خلصش،
+// عشان ما يقفش في نصه لما التشغيل يخلص وقته.
+export const buildState = { active: false, left: 0 };
+
 export async function chainNextRun() {
   if (!repo || !token) return { ok: false, reason: 'مفيش repo أو token' };
   const workflow = workflowFile();
@@ -448,6 +452,10 @@ export async function chainNextRun() {
   const loop = String(process.env.LOOP_SECONDS || '');
   const body = { ref };
   if (loop && loop !== '20700') body.inputs = { loop_seconds: loop };
+  if (buildState.active) {
+    body.inputs = { ...(body.inputs || {}), fpbuild: '2500', pauseindex: '1' };
+    console.log(`🧠 البناء لسه ناقص (باقي ${buildState.left}) — التشغيل الجاي هيكمّل في وضع البناء`);
+  }
 
   const r = await dispatchAndVerify({ repo, token, workflow, body });
   if (r.ok) {
@@ -686,7 +694,8 @@ async function main() {
   // وبتكمل من حيث وقفت. القطعة بتتنزّل في ملف مؤقت (مش مسارها) عشان ما
   // نقراش نص نصّه مكتوب لو كانت بتتنزّل.
   const FP_BUILD = Number(process.env.CORPUS_FP_BUILD || 0);
-  const PAUSE_INDEX = String(process.env.CORPUS_PAUSE_INDEX || '') === '1';
+  let pauseIndex = String(process.env.CORPUS_PAUSE_INDEX || '') === '1';
+  const PAUSE_INDEX = pauseIndex;
   // وضع البناء: مفيش فهرسة لملفات جديدة خالص. البحث بيفضل شغال على الفهرس
   // اللي التحميل فتحه زي ما هو، والبناء بيمشي على القطع المفتوحة بس — من غير
   // تنزيل زيادة — عشان البحث ياخد كل الخط وما يستناش.
@@ -698,14 +707,25 @@ async function main() {
       await fpReady;
       await wiReady;
       let done = 0;
+      buildState.active = true;
+      buildState.left = 1;
       for (let round = 0; round < 2000; round += 1) {
         const buildUntil = (typeof until === 'number' ? until : Date.now() + 3600000);
         if (PAUSE_INDEX && Date.now() > buildUntil - 90000) {
           log(`🧠 بصمات: ${done} قطعة في التشغيل ده — الوقت خلص، الباقي في التشغيل الجاي`);
+          buildState.active = true;
           break;
         }
         const r = await corpus.fpBackfill({ limit: Math.min(40, FP_BUILD - done), parallel: 3, noDownload: PAUSE_INDEX, openOnly: PAUSE_INDEX });
         done += r.done;
+        buildState.left = Math.max(0, r.left);
+        if (PAUSE_INDEX && r.left <= 0) {
+          // البناء خلص: الفهرسة ترجع على طول، والملفات اللي اتخزنت في الطابور
+          // طول البناء بتتفهرس من غير أي زرار.
+          pauseIndex = false;
+          buildState.active = false;
+          log('🧠 البناء خلص — الفهرسة رجعت والطابور هيتفهرس لوحده');
+        }
         if (PAUSE_INDEX) log(`🧠 بصمات: ${done} قطعة في التشغيل ده · باقي ${Math.max(0, r.left)} من ${r.total}`);
         if (done >= FP_BUILD || r.left <= 0) {
           log(`🧠 بصمات: ${done} قطعة في التشغيل ده · باقي ${Math.max(0, r.left)} من ${r.total}`);
@@ -1088,7 +1108,7 @@ async function main() {
       let exTotal = 0;
       for (;;) {
         if (slicesOn) break;
-        if (PAUSE_INDEX) break;
+        if (pauseIndex) break;
         const done = await extractionPass(extractLimit, extractConcurrency);
         exTotal += done;
         if (!done) break;
@@ -1097,7 +1117,7 @@ async function main() {
       if (exTotal) log(`استخراج: خلّص ${exTotal} ملف`);
       // ── المرحلة التانية: تغطية كل مدخلات الأرشيف ──
       // بتشتغل بس لما الطابور العادي يفضى، فالسرعة العادية ما بتتأثرش.
-      if (!indexReq && !PAUSE_INDEX && WORK_KIND !== 'ocr') {
+      if (!indexReq && !pauseIndex && WORK_KIND !== 'ocr') {
         try {
           const left = [];
           // الأرشيف اللي اتقري منه جزء بس (زي 1/2826 و200/12747) بيرجع الطابور
