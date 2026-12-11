@@ -135,7 +135,9 @@ export function createCorpus({
     // ⚠️ التنزيل كان واحد ورا التاني: قطعة كل ~٣٠ ثانية، فالفهرس الكامل كان
     // بياخد ساعات طويلة. بنجهّز اللي بعده وهو لسه بيكمل اللي قبله، والفتح
     // بيفضل بالترتيب زي ما هو.
-    const LOAD_POOL = Math.max(1, Math.min(8, Number(process.env.CORPUS_LOAD_POOL || 4)));
+    // التنزيل المتوازي طلّع أخطاء حدّ طلبات من جيت هَب (قطع موجودة رفضت تنزيل)،
+    // والقطعة اللي ما بتنزّلش أسوأ من بناء بطيء. فالتنزيل واحد ورا التاني.
+    const LOAD_POOL = Math.max(1, Math.min(8, Number(process.env.CORPUS_LOAD_POOL || 1)));
     const list = (manifest || []).map((m) => ({ meta: m, n: Number(m.n) }));
     const inflight = new Map();
     const kick = (from) => {
