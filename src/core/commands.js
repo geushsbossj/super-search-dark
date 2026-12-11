@@ -750,7 +750,7 @@ export async function searchAndReply({ store, messenger, chatId }, query, kinds 
   // نطاق البحث = نطاق الفهرس. لو فيه قناة متثبتة، مفيش حاجة من براها بتظهر.
   const scope = await getScopeChat(store);
   const scopeFilters = scope ? { chat_id: scope } : {};
-  const full = await smartSearch(store, query, { limit: FULL, answerLimit: 5, kinds, filters: scopeFilters });
+  const full = await smartSearch(store, query, { limit: FULL, answerLimit: 8, kinds, filters: scopeFilters });
   // ── كوربس النص الكامل ──
   // البحث هنا بيدور جوّه كل سطر من كل ملف، مش في أول صفحة منه بس، وكل
   // نتيجة بترجع السطر اللي فيه الكلمة والسطر اللي قبله واللي بعده.

@@ -397,7 +397,7 @@ export function scoreRowV3(row, tokens, weights, phrase = '', opts = {}) {
  */
 export function cutTail(scored, opts = {}) {
   const minScore = opts.minScore ?? 45;
-  const keepRatio = opts.keepRatio ?? 0.65;
+  const keepRatio = opts.keepRatio ?? 0.5;
   const limit = opts.limit ?? 5;
   const list = (scored || []).filter((x) => x.score >= minScore);
   if (!list.length) return [];
