@@ -663,6 +663,24 @@ async function main() {
   // دقيقتين، وفي الدقيقتين دول البوت كان أصمّ ومحدش بياخد رد. التحميل بيكمل
   // في الخلفية، والسحب والرد بيبدأوا على طول.
   corpusRef.value = corpus;
+  // تعبئة بصمات القطع القديمة: في الخلفية ورا البوت، عدد محدود في التشغيل،
+  // وبتكمل من حيث وقفت. القطعة بتتنزّل في ملف مؤقت (مش مسارها) عشان ما
+  // نقراش نص نصّه مكتوب لو كانت بتتنزّل.
+  const FP_BUILD = Number(process.env.CORPUS_FP_BUILD || 0);
+  if (FP_BUILD && !SLICE) {
+    (async () => {
+      await fpReady;
+      let done = 0;
+      for (let round = 0; round < 500; round += 1) {
+        const r = await corpus.fpBackfill({ limit: Math.min(40, FP_BUILD - done), parallel: 3 });
+        done += r.done;
+        if (!r.done || done >= FP_BUILD || r.left <= 0) {
+          log(`🧠 بصمات: ${done} قطعة في التشغيل ده · باقي ${Math.max(0, r.left)} من ${r.total}`);
+          break;
+        }
+      }
+    })().catch((err) => log(`⚠️ تعبئة البصمات وقفت: ${String(err?.message || err).slice(0, 120)}`));
+  }
   // ⚠️ شريحة الشغل ما بتنزّلش الكوربس خالص: هي بتضيف قطع جديدة وبتستخرج نص،
   // مش بترد على بحث. تنزيل جيجا لكل شغلانة كان بيأكل كل مكسب التوازي.
   const corpusLoading = (SLICE ? Promise.resolve({ loaded: 0, failed: 0, skipped: true }) : corpus.load()).then(async (corpusLoaded) => {

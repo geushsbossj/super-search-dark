@@ -419,24 +419,50 @@ export function createCorpus({
   // ── تعبئة بصمات القطع القديمة ──
   // القطع اللي اتعملت قبل البصمات مالهاش بصمة. بننزّل القطعة، نحسبها، نمسح
   // النسخة المحلية على طول، ونحفظ. بتكمل من حيث وقفت في التشغيل اللي بعده.
-  async function fpBackfill({ limit = 40 } = {}) {
+  async function fpBackfill({ limit = 40, parallel = 1 } = {}) {
     if (!fpStore) return { done: 0, left: 0, total: 0 };
-    // ⚠️ بنبصم بس القطع اللي التحميل فتحها خلاص. البصم من قطعة لسه بتتنزّل
-    // بيقرا نص ناقص، والبصمة الناقصة بتقول "الكلمة مش هنا" وهي موجودة — وده
-    // أسوأ غلط ممكن في البحث. القطع المفتوحة كاملة بطبيعتها.
-    const candidates = segments.filter((seg) => seg !== current && !fpStore.has(Number(seg.n)));
-    const total = candidates.length;
+    // ⚠️ القطعة بتتنزّل في ملف مؤقت باسم مختلف عن ملف القطعة الحقيقي. لو
+    // بصمناها في مسارها وهي بتتنزّل (التحميل بيكتب نفس الملف)، بنقرا نص
+    // ناقص، والبصمة الناقصة بتقول "الكلمة مش هنا" وهي موجودة.
+    const todo = (manifest || []).filter((m) => !fpStore.has(Number(m.n)));
+    const total = todo.length;
+    const batch = todo.slice(0, Math.max(0, Number(limit) || 0));
     let done = 0;
-    for (const seg of candidates.slice(0, Math.max(0, Number(limit) || 0))) {
-      try {
-        fpStore.set(Number(seg.n), fpFromDb(seg.db));
-        done += 1;
-      } catch (err) {
-        log(`⚠️ بصمة قطعة ${seg.n} فشلت: ${String(err?.message || err).slice(0, 100)}`);
+    let cursor = 0;
+    let saveLock = Promise.resolve();
+    const save = () => { saveLock = saveLock.then(() => fpStore.save()).catch(() => {}); return saveLock; };
+    const worker = async (w) => {
+      const tmpPath = join(dir, `fpwork-${w}.db`);
+      while (cursor < batch.length) {
+        const meta = batch[cursor];
+        cursor += 1;
+        const n = Number(meta.n);
+        const openSeg = segments.find((seg) => Number(seg.n) === n && seg !== current);
+        try {
+          if (openSeg) {
+            fpStore.set(n, fpFromDb(openSeg.db));
+          } else if (download && meta.asset) {
+            const enc = await download(meta.asset, SEG_ASSET(n));
+            rmSync(tmpPath, { force: true });
+            writeFileSync(tmpPath, gunzipSync(enc));
+            const db = openSegment(tmpPath);
+            fpStore.set(n, fpFromDb(db));
+            try { db.close(); } catch { /* مقفولة */ }
+            rmSync(tmpPath, { force: true });
+          } else {
+            return;
+          }
+          done += 1;
+          if (done % 20 === 0) await save();
+        } catch (err) {
+          log(`⚠️ بصمة قطعة ${n} فشلت: ${String(err?.message || err).slice(0, 100)}`);
+          try { rmSync(tmpPath, { force: true }); } catch { /* مش مشكلة */ }
+        }
       }
-      if (done && done % 20 === 0) await fpStore.save();
-    }
-    await fpStore.save();
+    };
+    const n = Math.max(1, Math.min(4, Number(parallel) || 1));
+    await Promise.all(Array.from({ length: n }, (_, i) => worker(i)));
+    await save();
     return { done, left: total - done, total };
   }
 
