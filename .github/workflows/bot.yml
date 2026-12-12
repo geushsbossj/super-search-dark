@@ -238,19 +238,19 @@ jobs:
           PID=$!
           LAST=$(date +%s)
           SIZE=$(stat -c %s "$LOG" 2>/dev/null || echo 0)
-          # السكوت مش دليل تعليق، والكلام في اللوج مش دليل شغل: البوت بيكتب
-          # نبضات وهو واقف مستني عملية ما بترجعش. المقياس الحقيقي هو وقت
-          # المعالج: الشغل بياكله، والتعليق ما بياكلوش. لو ١٥ دقيقة عدّت
-          # والمعالج ماستهلكش ٥ ثواني يبقى واقف بجد.
-          CPU=$(awk '{print $14+$15}' /proc/$PID/stat 2>/dev/null || echo 0)
+          # السكوت مش دليل تعليق، والكلام في اللوج مش دليل شغل، ووقت المعالج
+          # ممكن يتقدّم ببطء في حلقة مؤقتات وهي واقفة. العلامة الحقيقية إن
+          # الحفظ الدوري (كل دقيقتين) بيتحرّك: البوت بيكتب heartbeat.txt قبل
+          # ما يدفع. لو الملف ده ما اتلمسش ٢٠ دقيقة يبقى مفيش حفظ، يبقى واقف.
+          HB=/tmp/reven-state/heartbeat.txt
           LAST=$(date +%s)
           while kill -0 "$PID" 2>/dev/null; do
             sleep 30
             NOW=$(date +%s)
-            NEWCPU=$(awk '{print $14+$15}' /proc/$PID/stat 2>/dev/null || echo 0)
-            if [ $((NEWCPU - CPU)) -ge 5 ]; then CPU=$NEWCPU; LAST=$NOW; fi
-            if [ $((NOW - LAST)) -ge 900 ]; then
-              echo "::warning::البوت واقف: ١٥ دقيقة من غير أي شغل فعلي — بنقفله عشان التشغيل اللي بعده يقوم"
+            M=$(stat -c %Y "$HB" 2>/dev/null || echo 0)
+            if [ "$M" -gt "$LAST" ]; then LAST=$M; fi
+            if [ $((NOW - LAST)) -ge 1200 ]; then
+              echo "::warning::البوت واقف: ٢٠ دقيقة من غير أي حفظ — بنقفله عشان التشغيل اللي بعده يقوم"
               kill -9 "$PID" 2>/dev/null
               break
             fi
