@@ -408,16 +408,24 @@ export function saveState(dbPath) {
     }
     // الدفع ممكن يتعلّق أو يفشل؛ بنحاول مرتين بس عشان ما نضيّعش الدورة كلها،
     // ولو فشل الاتنين بنقولها بصراحة والتشغيل بيكمّل (الحفظ الجاي بيحاول تاني).
-    let pushed = false;
-    for (let attempt = 1; attempt <= 2 && !pushed; attempt += 1) {
-      try {
-        git(['push', '-q', '--force', 'origin', `HEAD:${branch}`], STATE_DIR);
-        pushed = true;
-      } catch (err) {
-        const msg = String(err?.message || err).split('\n')[0].slice(0, 120);
-        console.log(`⚠️ دفع الحالة فشل (محاولة ${attempt}/2): ${msg}`);
-        if (attempt === 2) throw err;
-      }
+    // الدفع مش بيوقف الشغل. قبل كده كان نداء متزامن: لو الشبكة بطأت أو
+    // GitHub رفض، البوت كله يقف مستني الدفع، والفهرسة تقف معاه — ده كان
+    // سبب الوقفات المتكررة. دلوقتي بنعمل كوميت محلي (سريع) والدفع بيطلع
+    // في الخلفية لوحده، ولو فشل بيتسجل السبب والتشغيل بيكمّل.
+    let pushed = true;
+    try {
+      const child = spawn('git', ['push', '-q', '--force', 'origin', `HEAD:${branch}`], {
+        cwd: STATE_DIR, stdio: ['ignore', 'ignore', 'pipe'],
+      });
+      let errBuf = '';
+      child.stderr.on('data', (d) => { errBuf += String(d); if (errBuf.length > 4000) errBuf = errBuf.slice(-2000); });
+      child.on('exit', (code) => {
+        if (code !== 0) log(`⚠️ دفع الحالة فشل (${code}): ${String(errBuf).split('\n')[0].slice(0, 140)}`);
+      });
+      child.on('error', (e) => log(`⚠️ دفع الحالة فشل: ${String(e?.message || e).slice(0, 120)}`));
+      if (child.unref) child.unref();
+    } catch (err) {
+      log(`⚠️ دفع الحالة ما اشتغلش: ${String(err?.message || err).slice(0, 120)}`);
     }
     lastStateAt = Date.now();
     console.log(`الداتابيز اتحفظت على فرع ${branch} (${mb.toFixed(1)} ميجا).`);
