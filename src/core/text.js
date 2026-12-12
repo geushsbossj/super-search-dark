@@ -159,11 +159,16 @@ export const reviewHeader = (n) =>
 // ⚠️ الرقم الأول لازم يكون تقدّم الفهرسة، مش حجم المكتبة. "الفهرس: 884 ملف"
 // رقم ثابت (عدد الملفات في القناة) وكان بيبان كأن الشغل واقف عشر ساعات،
 // و"خلص/مستني" تحتيه حالات التصنيف مش حالات القراية.
-export const stats = (s, now, rq = null) =>
-  (rq
+// عدّاد الملفات جانب عدّاد السطور: المستخدم بيراقب الاتنين، والاتنين لازم
+// يبقوا في نفس الشاشة. السطور مكانها زي ما هي، ملفات الفهرسة جنبها.
+export const stats = (s, now, rq = null, lines = null) => {
+  const lineBit = lines && Number.isFinite(Number(lines.lines))
+    ? ` · ${Number(lines.lines).toLocaleString('en-US')} سطر في ${Number(lines.files || 0).toLocaleString('en-US')} ملف`
+    : '';
+  return (rq
     ? `الفهرسة: ${rq.readFull.n} ملف مقروء · ${rq.listed.n} متسجل بالأسماء (محتواه لسه) · ${rq.pending.n} لسه ما اتلمسش\n` +
-      `من ${s.total} ملف في القناة · ${fmtSize(s.bytes)}\n`
-    : `الفهرس: ${s.total} ملف · ${fmtSize(s.bytes)}\n`) +
+      `من ${s.total} ملف في القناة · ${fmtSize(s.bytes)}${lineBit}\n`
+    : `الفهرس: ${s.total} ملف · ${fmtSize(s.bytes)}${lineBit}\n`) +
   `القراية: خلص ${s.done} · مستني ${s.pending} · شغال ${s.working} · فشل ${s.failed}\n` +
   (s.categories && s.categories.length
     ? `\n${s.categories.map((c) => `${categoryAr(c.category)}: ${c.n}`).join(' · ')}\n`
@@ -174,6 +179,7 @@ export const stats = (s, now, rq = null) =>
   `\nآخر لفة في اللوب: ${fmtAgo(s.lastTickAt, now)}\n` +
   (s.lastTick === 'idle' ? 'الطابور فاضي، اللوب مستني شغل.\n' : '') +
   (s.lastError ? `آخر خطأ: ${short(s.lastError, 120)}` : 'مفيش أخطاء.');
+};
 
 export const STATUS_AR = {
   pending: 'مستني دوره',

@@ -301,8 +301,13 @@ async function handleUpdateInner({ store, messenger, config, origin }, update) {
       // الأرقام اللي بتوصف تقدّم الفهرسة نفسها: مقروء / متسجل بالأسماء /
       // لسه ما اتلمسش. من غيرها الرد كان بيعرض عدد الملفات الكلي بس.
       let rq = null;
-      try { rq = await store.realQueue(await getScopeChat(store)); } catch { rq = null; }
-      await messenger.sendText(chatId, T.stats(s, nowSeconds(), rq));
+      let lines = null;
+      try {
+        const sc = await getScopeChat(store);
+        rq = await store.realQueue(sc);
+        lines = await store.lineTotal(sc || null);
+      } catch { /* الأرقام مش قاتلة */ }
+      await messenger.sendText(chatId, T.stats(s, nowSeconds(), rq, lines));
       return;
     }
 

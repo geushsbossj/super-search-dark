@@ -409,6 +409,21 @@ export function createSqlStore(db, options = {}) {
     );
   }
 
+  // الملفات اللي اتسجل اسمها ولسه محتاجة قراية المحتوى. المرحلة التانية
+  // بتشتغل على دي بالتوازي مع تسجيل الأرشيف، عشان عدّاد السطور يتحرك من
+  // غير ما نستنى طابور الأرشيف يخلص.
+  async function takeListedJobs(limit = 20, chatId = null) {
+    const scope = chatId ? ' AND chat_id = ?' : '';
+    return all(
+      `SELECT uid, chat_id, message_id, file_id, title, clean_title, mime_type, size, ext, kind, tags, attempts,
+              COALESCE(text_chars, 0) AS text_chars, COALESCE(corpus_at, 0) AS corpus_at
+         FROM items WHERE text_status = 'listed'${scope}
+           AND COALESCE(retry_after, 0) <= ?
+        ORDER BY COALESCE(size, 0) ASC, id ASC LIMIT ?`,
+      ...(chatId ? [Number(chatId)] : []), now(), Number(limit) || 1,
+    );
+  }
+
   // كام أرشيف لسه ما اتسجلش (ومش مؤجّل). ده اللي بيقول إن مرحلة الأسماء
   // خلصت ولا لسه — والبوابة بتفتح للمرور الكامل لما يبقى صفر.
   async function archivePending(archiveExts = [], chatId = null) {
@@ -1315,7 +1330,7 @@ export function createSqlStore(db, options = {}) {
     addItem, getItem, itemByUniqueId, requeueExtract, doneSince, applySliceDone, archiveLeftovers, markOcr, markOcrSweep, ocrPending, saveClassification, deleteByUid, retryByUid,
     claimNext, finishItem,
     searchCandidates, recent, listRecent, listByCategory, listReview,
-    takeJobs, takeListingJobs, archivePending, markListedNonArchives, unreadForIndex, nudgeForIndex, ingestText, deferItem, setFileId, requeueTruncated, requeueArchiveFormatErrors, requeueCapped, requeueThinText, corpusMarked, unmarkCorpus, textCharsByUid,
+    takeJobs, takeListingJobs, takeListedJobs, archivePending, markListedNonArchives, unreadForIndex, nudgeForIndex, ingestText, deferItem, setFileId, requeueTruncated, requeueArchiveFormatErrors, requeueCapped, requeueThinText, corpusMarked, unmarkCorpus, textCharsByUid,
     searchChunks, searchEntities, countMatches, markCorpus, needCorpus, requeueCorpus, requeueStranded, smallCorpusItems, unqueueSmallForCorpus,
     stats, extBreakdown, charStats, realQueue, queueAge, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped, listUnsupportedSkipped, listPartSet, markPartsJoined, markJoinedPartsAll, countByFileId, scrubErrorTokens,
   };

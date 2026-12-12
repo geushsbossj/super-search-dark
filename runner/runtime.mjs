@@ -477,11 +477,22 @@ export function createRuntime(envIn) {
       }
     }
     if (listingMode) {
-      // مرحلة الأسماء: الأرشيف اللي لسه ما اتسجلش بس. اسم الملف مفهرس أصلاً،
+      // مرحلة الأسماء: الأرشيف اللي لسه ما اتسجلش. اسم الملف مفهرس أصلاً،
       // فاللي ناقص هو قايمة اللي جوّه — وهي اللي بتخلي الكورس يتلاقى باسم
       // المدرب أو المجلد اللي جوّه الأرشيف.
       const wideL = await store.takeListingJobs(limit, scope, ARCHIVE_EXT);
-      jobs = wideL.slice(0, limit);
+      const listingJobs = wideL.slice(0, Math.max(1, Math.ceil(limit / 2)));
+      // ⚠️ نصيب للقراية في نفس اللفة: الملفات اللي اسمها متسجل ومحتواها لسه.
+      // قبل كده القراية كانت مستنية طابور الأرشيف يخلص، فعدّاد السطور واقف
+      // ساعات والمستخدم بيقراه كأن البوت مات. الاتنين بقوا يمشوا مع بعض.
+      let contentJobs = [];
+      try { contentJobs = await store.takeListedJobs(Math.max(1, limit - listingJobs.length), scope); } catch { contentJobs = []; }
+      const merged = [];
+      for (let i = 0; i < Math.max(listingJobs.length, contentJobs.length); i += 1) {
+        if (listingJobs[i]) merged.push({ ...listingJobs[i], __list: true });
+        if (contentJobs[i]) merged.push({ ...contentJobs[i], __list: false });
+      }
+      jobs = merged;
     }
     if (kindSet) {
       // الـ OCR مقفول: علامات قديمة ما تمنعش الشغلانة العادية من الأرشيف.
@@ -489,7 +500,12 @@ export function createRuntime(envIn) {
     }
     if (!jobs.length) return 0;
     const workers = Math.max(1, Math.min(concurrency, jobs.length));
-    log(`${listingMode ? '📇 مرحلة الأسماء' : 'استخراج'}: ${jobs.length} ملف · ${workers} في نفس الوقت`);
+    if (listingMode) {
+      const nl = jobs.filter((j) => j.__list).length;
+      log(`📇 أسماء ${nl} ملف · 📖 قراية ${jobs.length - nl} ملف · ${workers} في نفس الوقت`);
+    } else {
+      log(`استخراج: ${jobs.length} ملف · ${workers} في نفس الوقت`);
+    }
     let done = 0;
     let skippedByDeadline = false;
     const triesByUid = new Map(); // محاولات الملفات المؤقتة في اللفة الواحدة
@@ -524,7 +540,7 @@ export function createRuntime(envIn) {
       // في مرحلة الأسماء الملف ما يتسجّلش 'failed': المحتوى لسه ما اتقراش
       // أصلاً، و'failed' معناها إنه خرج من الطابور. بيتعلّم 'listed' بسببه
       // والمرور الكامل بيرجع له.
-      await store.ingestText(job.uid, { status: keep ? 'queued' : (listingMode ? 'listed' : 'failed'), error: reason, extracted_at: now() });
+      await store.ingestText(job.uid, { status: keep ? 'queued' : (job.__list ? 'listed' : 'failed'), error: reason, extracted_at: now() });
     };
     const work = async (job) => {
       // ⚠️ اللوج بيمشي على stdout بتاع GitHub Actions، والريبو عام — يعني أي
@@ -751,7 +767,7 @@ export function createRuntime(envIn) {
         const stopExtractWatch = textPath ? watchBytes(label, [() => sizeOfFile(textPath)], { verb: '📄', unit: 'ميجا نص' }) : () => {};
         let extracted;
         try {
-          if (listingMode && isArchive(joinedExt || job.ext)) {
+          if (job.__list && isArchive(joinedExt || job.ext)) {
             // قايمة اللي جوّه بس: من غير فكّ ولا قراية أي مدخل. في الوركر
             // زي الفكّ العادي، عشان 7z على أرشيف جيجا ما يجمّدش الرد على
             // الرسايل.
@@ -805,7 +821,7 @@ export function createRuntime(envIn) {
         // مرحلة الأسماء: 'listed' مش 'done'. الملف اتسجل اسمه وقايمة اللي
         // جوّه، ومحتواه لسه ما اتقراش — وأي حاجة بتسأل "اتقرا؟" لازم تشوف
         // 'done' بس، عشان ما نبلّغش عن ملف مقروء نص قراية.
-        if (listingMode) {
+        if (job.__list) {
           applied.status = 'listed';
           if (!Number(applied.text_chars || 0)) applied.text_chars = String(text || '').length;
           applied.lines = Number((files || []).find((f) => f.status === 'listed')?.count || applied.lines || 0);
@@ -962,7 +978,7 @@ export function createRuntime(envIn) {
           await store.ingestText(job.uid, { status: 'queued', error: reason, extracted_at: now() });
           return;
         }
-        if (listingMode) {
+        if (job.__list) {
           // قايمة المداخل مش مقروءة (باسورد، ملف باظ، أداة ناقصة): الملف
           // بيتعلّم 'listed' بسببه — المرور الكامل بيرجع له ويحاول يقرا
           // محتواه. مفيش ملف بيتشال من الطابور بسبب مرحلة الأسماء.

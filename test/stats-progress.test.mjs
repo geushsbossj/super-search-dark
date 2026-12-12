@@ -15,6 +15,10 @@ check('فيه اللي لسه ما اتلمسش', /114 لسه ما اتلمسش/
 check('حجم المكتبة سطر تاني', /من 884 ملف في القناة/.test(withRq));
 check('حالات القراية مش التصنيف', /القراية: خلص/.test(withRq));
 
+const withLines = stats(s, 0, rq, { lines: 1946755417, files: 660 });
+check('عدّاد السطور جانب عدّاد الملفات', /1,946,755,417 سطر في 660 ملف/.test(withLines), withLines.split('\n')[1]);
+check('السطور مش بديل عن الملفات', /368 ملف مقروء/.test(withLines.split('\n')[0]));
+
 const withoutRq = stats(s, 0);
 check('من غير rq لسه بيشتغل', /الفهرس: 884/.test(withoutRq), withoutRq.split('\n')[0]);
 

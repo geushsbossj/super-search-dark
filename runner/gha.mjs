@@ -1461,12 +1461,14 @@ async function main() {
               log(`reltest زحمة: استعلامات فيها ٦ منافسين أو أكتر ${diag.crowded}/${a1.n} · وسيط المنافسين ${med} · أقصى ${mx}`);
             } catch { /* مش قاتل */ }
           } else {
-          const toks = q.split(/\s+/).filter(Boolean);
-          const hits = store.corpus && store.corpus.search ? store.corpus.search(toks, { limit: 5 }) : [];
-          const h = hits[0];
-          const line = String((h && (h.line ?? h.text)) || '');
-          log(`بحث اختبار: "${q}" · ${hits.length} نتيجة${h ? ` · امتداد ${h.ext || '?'} · سطر ${line.length} حرف` : ''}`);
-          if (line) log(`مقتطف البحث: ${line.replace(/\s+/g, ' ').slice(0, 180)}`);
+          // كذا استعلام بفاصل | — بنطبع أرقام بس: الكود والامتداد وعدد النتايج.
+          // ممنوع نص من الملفات هنا: لوج Actions عام وأي حد بيقراه.
+          for (const one of q.split('|').map((x) => x.trim()).filter(Boolean)) {
+            const toks = one.split(/\s+/).filter(Boolean);
+            const hits = store.corpus && store.corpus.search ? store.corpus.search(toks, { limit: 10 }) : [];
+            const top = hits.slice(0, 5).map((h, i) => `${i + 1}.${h.uid || '?'}/${h.ext || '?'}`).join(' ');
+            log(`بحث اختبار: "${one}" · ${hits.length} نتيجة · الترتيب ${top || 'مفيش'}`);
+          }
           }
         } catch (err) {
           log(`بحث اختبار فشل: ${String(err?.message || err).slice(0, 120)}`);
