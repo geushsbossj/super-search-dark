@@ -1163,7 +1163,9 @@ async function main() {
       for (;;) {
         if (slicesOn) break;
         if (pauseIndex) break;
-        const done = await extractionPass(extractLimit, extractConcurrency);
+        // السقف هنا كمان: ما نبدأش ملف جديد بعد آخر اللحظات، عشان التشغيل
+        // يقف في وقته ويبعت اللي بعده بدل ما يتقتل في نص الشغل.
+        const done = await extractionPass(extractLimit, extractConcurrency, { deadline: until });
         exTotal += done;
         if (!done) break;
         if (Date.now() > exDeadline) { log(`استخراج: وقفنا على ${exTotal} — الباقي اللفة الجاية`); break; }

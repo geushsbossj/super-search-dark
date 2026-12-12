@@ -387,7 +387,11 @@ export function createRuntime(envIn) {
     } catch { /* التنضيف مش قاتل */ } finally { reaping = false; }
   }, 120 * 1000);
 
-  async function extractionPass(limit = 5, concurrency = Number(env.EXTRACT_CONCURRENCY || 1)) {
+  // deadline: آخر لحظة مسموح نبدأ فيها ملف جديد. من غيرها الاستخراج بيسحب
+  // لحد 300 ملف في النداء الواحد، فالتشغيل ما بيقدرش يقف في وقته ويتقتل على
+  // سقف الـ 350 دقيقة وهو في نص ملف — وده اللي خلّى تشغيل كامل (47 دقيقة)
+  // يخلص صفر ملفات.
+  async function extractionPass(limit = 5, concurrency = Number(env.EXTRACT_CONCURRENCY || 1), opts = {}) {
     // مرحلة الأرشيف الكامل بتتعلّم في الإعدادات، والاستخراج بيمشي على وضعها
     // التغطية الكاملة دايمًا: كل مدخل في الأرشيف بيتقري، مش عينة. الإعداد
     // القديم (full_archive) بقى مش مؤثر — ده كان بيسيب 200 مدخل بس.
@@ -487,6 +491,7 @@ export function createRuntime(envIn) {
     const workers = Math.max(1, Math.min(concurrency, jobs.length));
     log(`${listingMode ? '📇 مرحلة الأسماء' : 'استخراج'}: ${jobs.length} ملف · ${workers} في نفس الوقت`);
     let done = 0;
+    let skippedByDeadline = false;
     const triesByUid = new Map(); // محاولات الملفات المؤقتة في اللفة الواحدة
     const queue = [...jobs];
     // ملف كبير واحد في المرة. مساحة الـ runner (~14 جيجا) ما بتستحملش اتنين
@@ -1015,11 +1020,19 @@ export function createRuntime(envIn) {
         }
       }
     };
+    const stopAt = Number(opts.deadline || 0) || 0;
     await Promise.all(
       Array.from({ length: workers }, async () => {
         for (;;) {
           const job = queue.shift();
           if (!job) return;
+          // الوقت خلص: الملفات اللي في الإيد بتخلص، واللي لسه ما بدأش يفضل في
+          // الطابور بحالته — مفيش ملف بيتعلم خلص وهو ما اتلمسش.
+          if (stopAt && Date.now() > stopAt) {
+            if (!skippedByDeadline) log(`  ⏸ الوقت خلص — ${queue.length + 1} ملف فضل للّفة الجاية`);
+            skippedByDeadline = true;
+            return;
+          }
           if (Number(job.size || 0) > DISK_SINGLE_MIN) await withBigLock(() => work(job));
           else await work(job);
         }
