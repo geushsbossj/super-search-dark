@@ -871,7 +871,18 @@ async function main() {
 
   // الحفظ: القطعة الحالية بتتقفل وتترفع الأول، وبعدين الداتابيز
   async function saveAll() {
-    try { await corpus.close(); } catch (err) { log(`⚠️ قفل القطعة فشل: ${String(err?.message || err).slice(0, 100)}`); }
+    // قفل القطعة بيرفعها على الريلز. الرفع نداء شبكة، والنداء من غير سقف
+    // وقت بيعلّق للأبد: البوت كله بيقف مستني سوكيت ما بيردّش، ووقت المعالج
+    // بيفضل صفر. ده اللي كان بيوقف التشغيل نص ساعة وهو بيكتب نبضات.
+    const closeMs = Number(process.env.CLOSE_TIMEOUT_MS || 240000);
+    try {
+      let timer = null;
+      const cap = new Promise((_, rej) => {
+        timer = setTimeout(() => rej(new Error(`قفل القطعة عدّى ${Math.round(closeMs / 1000)} ث`)), closeMs);
+        if (timer.unref) timer.unref();
+      });
+      try { await Promise.race([corpus.close(), cap]); } finally { if (timer) clearTimeout(timer); }
+    } catch (err) { log(`⚠️ قفل القطعة فشل: ${String(err?.message || err).slice(0, 100)}`); }
     return saveState(snapshotDb(store, DB_PATH));
   }
 
