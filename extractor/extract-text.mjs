@@ -12,9 +12,10 @@
 // ═══════════════════════════════════════════════════════════════════════
 
 import { inflateRawSync } from 'node:zlib';
+import { StringDecoder } from 'node:string_decoder';
 import { extractArchive, extractArchiveAtPath, ARCHIVE_EXT } from './archive.mjs';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, readFileSync, rmSync, openSync, readSync, closeSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, rmSync, openSync, readSync, closeSync, appendFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isOcrMode, pdfToTextOcr, OCR_LANGS } from './ocr.mjs';
@@ -119,6 +120,41 @@ export function sniffArchiveExt(path) {
   return '';
 }
 
+
+// نص عادي كبير: بنقراه قطعة قطعة ونكتبه على الديسك.
+// V8 بيرفض أي سلسلة أكبر من نص جيجا (0x1fffffe8 حرف)، وده اللي كان بيقتل
+// كل ملف فوق حوالي نص جيجا. القراءة قطعة قطعة بتقرا الملف كله زي ما هو.
+function decodeTextFileToPath(src, dst) {
+  const CHUNK = 8 * 1024 * 1024;
+  const fd = openSync(src, 'r');
+  let chars = 0;
+  let enc = 'utf8';
+  let skip = 0;
+  try {
+    const head = Buffer.alloc(2);
+    const hn = readSync(fd, head, 0, 2, 0);
+    if (hn === 2 && head[0] === 0xff && head[1] === 0xfe) { enc = 'utf16le'; skip = 2; }
+    else if (hn === 2 && head[0] === 0xfe && head[1] === 0xff) return 0; // UTF-16 BE: نسيب المسار القديم
+    writeFileSync(dst, '');
+    const dec = new StringDecoder(enc);
+    const buf = Buffer.alloc(CHUNK);
+    let pos = skip;
+    for (;;) {
+      const n = readSync(fd, buf, 0, CHUNK, pos);
+      if (!n) break;
+      pos += n;
+      let out = dec.write(n === CHUNK ? buf : buf.subarray(0, n));
+      if (!out) continue;
+      if (chars === 0 && out.charCodeAt(0) === 0xfeff) out = out.slice(1);
+      appendFileSync(dst, out);
+      chars += out.length;
+    }
+    const tail = dec.end();
+    if (tail) { appendFileSync(dst, tail); chars += tail.length; }
+  } finally { closeSync(fd); }
+  return chars;
+}
+
 export function extractTextFromPath({ path, ext, mime = '', passwords = [], selective = false, textPath = null, slice = false }) {
   const named = String(ext || '').toLowerCase();
   // النوع الحقيقي من البايتات بيكسب لما الاتنين أرشيفات مختلفة (اسم .zip وجوه rar)
@@ -133,6 +169,10 @@ export function extractTextFromPath({ path, ext, mime = '', passwords = [], sele
     }
     if (!arc.text) throw new Error(arc.reason || 'الأرشيف فاضي');
     return { text: arc.text, method: arc.method, files: arc.files, passwordUsed: arc.passwordUsed };
+  }
+  if (textPath && (TEXT_EXT.includes(e) || String(mime).toLowerCase().startsWith('text/'))) {
+    const chars = decodeTextFileToPath(path, textPath);
+    if (chars) return { text: '', textPath, chars, method: 'plain' };
   }
   return extractText({ buffer: readFileSync(path), ext: e, mime, passwords });
 }
