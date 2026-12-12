@@ -238,18 +238,19 @@ jobs:
           PID=$!
           LAST=$(date +%s)
           SIZE=$(stat -c %s "$LOG" 2>/dev/null || echo 0)
-          # السكوت مش دليل تعليق: فهرسة ملف كبير بتاخد دقايق من غير أي سطر.
-          # فبنبص على وقت المعالج كمان: لو البايتات ثابتة والـCPU بيتحرك
-          # يبقى شغال، مش متعلق. القتل بس لما الاتنين يبقوا واقفين.
+          # السكوت مش دليل تعليق، والكلام في اللوج مش دليل شغل: البوت بيكتب
+          # نبضات وهو واقف مستني عملية ما بترجعش. المقياس الحقيقي هو وقت
+          # المعالج: الشغل بياكله، والتعليق ما بياكلوش. لو ١٥ دقيقة عدّت
+          # والمعالج ماستهلكش ٥ ثواني يبقى واقف بجد.
           CPU=$(awk '{print $14+$15}' /proc/$PID/stat 2>/dev/null || echo 0)
+          LAST=$(date +%s)
           while kill -0 "$PID" 2>/dev/null; do
             sleep 30
             NOW=$(date +%s)
-            NEW=$(stat -c %s "$LOG" 2>/dev/null || echo 0)
             NEWCPU=$(awk '{print $14+$15}' /proc/$PID/stat 2>/dev/null || echo 0)
-            if [ "$NEW" != "$SIZE" ] || [ "$NEWCPU" != "$CPU" ]; then SIZE=$NEW; CPU=$NEWCPU; LAST=$NOW; fi
+            if [ $((NEWCPU - CPU)) -ge 5 ]; then CPU=$NEWCPU; LAST=$NOW; fi
             if [ $((NOW - LAST)) -ge 900 ]; then
-              echo "::warning::مفيش سطر جديد في اللوج من ١٥ دقيقة — البوت متعلق، بنقفله عشان التشغيل اللي بعده يقوم"
+              echo "::warning::البوت واقف: ١٥ دقيقة من غير أي شغل فعلي — بنقفله عشان التشغيل اللي بعده يقوم"
               kill -9 "$PID" 2>/dev/null
               break
             fi
