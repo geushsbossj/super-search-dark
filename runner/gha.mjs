@@ -1103,7 +1103,13 @@ async function main() {
         const asked = Number((await store.getSetting('index_requested')) || 0);
         const served = Number((await store.getSetting('index_served')) || 0);
         if (asked > served) {
-          indexReq = { at: Date.now(), before: await store.lineTotal(scope).catch(() => null) };
+          indexReq = {
+            at: Date.now(),
+            before: await store.lineTotal(scope).catch(() => null),
+            // إيه اللي في القناة ولسه ما اتقراش لحظة الضغط. ده اللي بيتقال
+            // للمستخدم، مش الفرق في عدّاد خلال دورة واحدة.
+            pending: (await store.unreadForIndex(500, scope).catch(() => [])).length,
+          };
           // الزرار بيمسح نافذة واسعة (لورا وقدام): أي ملف البوت ما شافهوش بيتلقط
           await recoverNow('زرار الفهرسة', true);
           await store.setSetting('index_served', String(asked));
@@ -1229,9 +1235,13 @@ async function main() {
           const secs = ((Date.now() - indexReq.at) / 1000).toFixed(1);
           const df = after && indexReq.before ? Math.max(0, after.files - indexReq.before.files) : 0;
           const dl = after && indexReq.before ? Math.max(0, after.lines - indexReq.before.lines) : 0;
-          const text = df || dl
-            ? `✅ فهرست ${df} ملف · ${dl} سطر · في ${secs} ثانية. الفهرس القديم زي ما هو.`
-            : `✅ مفيش جديد يتفهرس · ${secs} ثانية. كل اللي في القناة موجود بالفعل.`;
+          const left = Number(indexReq.pending || 0);
+          // الرد بيوصف اللي اتلقى فعلًا لحظة الضغط، مش فرق عدّاد دورة واحدة.
+          const text = left
+            ? `🧾 كان فيه ${left} ملف لسه ما اتفهرسش · خلص منهم ${df} في ${secs} ثانية · الباقي بيكمّل في الخلفية.`
+            : (df || dl
+              ? `✅ فهرست ${df} ملف · ${dl} سطر · في ${secs} ثانية.`
+              : `✅ مفيش جديد يتفهرس · ${secs} ثانية. كل ملفات القناة متقرّية.`);
           await messenger.sendText(scope, text);
           log(`زرار: ${text}`);
         } catch (err) { log(`زرار: الرد فشل — ${String(err?.message || err).slice(0, 100)}`); }

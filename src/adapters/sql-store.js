@@ -1116,6 +1116,40 @@ export function createSqlStore(db, options = {}) {
       limit,
     );
   }
+  // ── الزرار: كل ملف في القناة لسه ما اتقريش ──
+  // ⚠️ ده سؤال مختلف عن needCorpus. needCorpus بيسأل "فيه نص مقصوص لسه ما
+  // اترفعش للكوربس؟" — يعني ملفات اتقرت خلاص. الزرار كان بيستخدمه، فأي ملف
+  // البوت ما فتحوش (جديد، أو مستني في الطابور، أو متسجل بالأسماء بس) كان
+  // خارج العدّ، والزرار يقول "مفيش جديد" والملفات موجودة. السؤال الصح:
+  // إيه اللي في القناة ولسه ما اتقراش؟
+  async function unreadForIndex(limit = 500, chatId = null) {
+    const scope = chatId ? ' AND chat_id = ?' : '';
+    return all(
+      `SELECT uid, size, COALESCE(text_status, '') AS text_status FROM items
+        WHERE COALESCE(text_status, '') <> 'done'${scope}
+        ORDER BY COALESCE(size, 0) ASC, id ASC LIMIT ?`,
+      ...(chatId ? [Number(chatId)] : []), Number(limit) || 1,
+    );
+  }
+
+  // بيدفع الملفات دي للاستخراج من غير ما يمسح اللي اتقدم:
+  // 'none' (ملف ما دخلش الطابور) بيتحط 'queued'، واللي مستني ('queued' أو
+  // 'listed' أو 'coverage') بيتشال تأجيله وبس — المتسجل بالأسماء ما بيرجعش
+  // يتنزّل من الأول عشان ضغطة زرار.
+  async function nudgeForIndex(uids = []) {
+    const list = (uids || []).filter(Boolean).map(String);
+    if (!list.length) return 0;
+    const marks = list.map(() => '?').join(', ');
+    const res = await run(
+      `UPDATE items
+          SET text_status = CASE WHEN COALESCE(text_status, '') IN ('', 'none') THEN 'queued' ELSE text_status END,
+              retry_after = 0, updated_at = ?
+        WHERE uid IN (${marks}) AND COALESCE(text_status, '') NOT IN ('done', 'skipped')`,
+      now(), ...list,
+    );
+    return Number(res?.meta?.changes ?? res?.changes ?? 0);
+  }
+
   // دفعة كانت اترجعت للطابور عشان نصها الكامل يتحفظ، بس نصها أصلاً كامل في
   // الداتابيز (أصغر من سقف المقتطف). بنرجّعها "خلصت" من غير تنزيل.
   async function unqueueSmallForCorpus(chatId = null) {
@@ -1281,7 +1315,7 @@ export function createSqlStore(db, options = {}) {
     addItem, getItem, itemByUniqueId, requeueExtract, doneSince, applySliceDone, archiveLeftovers, markOcr, markOcrSweep, ocrPending, saveClassification, deleteByUid, retryByUid,
     claimNext, finishItem,
     searchCandidates, recent, listRecent, listByCategory, listReview,
-    takeJobs, takeListingJobs, archivePending, markListedNonArchives, ingestText, deferItem, setFileId, requeueTruncated, requeueArchiveFormatErrors, requeueCapped, requeueThinText, corpusMarked, unmarkCorpus, textCharsByUid,
+    takeJobs, takeListingJobs, archivePending, markListedNonArchives, unreadForIndex, nudgeForIndex, ingestText, deferItem, setFileId, requeueTruncated, requeueArchiveFormatErrors, requeueCapped, requeueThinText, corpusMarked, unmarkCorpus, textCharsByUid,
     searchChunks, searchEntities, countMatches, markCorpus, needCorpus, requeueCorpus, requeueStranded, smallCorpusItems, unqueueSmallForCorpus,
     stats, extBreakdown, charStats, realQueue, queueAge, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped, listUnsupportedSkipped, listPartSet, markPartsJoined, markJoinedPartsAll, countByFileId, scrubErrorTokens,
   };

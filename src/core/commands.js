@@ -720,18 +720,20 @@ export async function indexNew({ store, messenger }, chatId) {
     await messenger.sendText(chatId, 'مفيش قناة متثبتة لسه — مش هفهرس حاجة.', inline ? channelKeyboard() : dmKeyboard());
     return { queued: 0 };
   }
+  // كل ملف في القناة لسه ما اتقراش — مش بس اللي نصه ناقص في الكوربس.
+  // السؤال الغلط كان بيخلّي الزرار يقول "مفيش جديد" والملفات الجديدة موجودة.
   let need = [];
   try {
-    need = await store.needCorpus(500, scope);
+    need = await store.unreadForIndex(500, scope);
   } catch { need = []; }
   if (need.length) {
-    try { await store.requeueCorpus(need.map((r) => r.uid)); } catch { /* الطابور هيمشي لوحده */ }
+    try { await store.nudgeForIndex(need.map((r) => r.uid)); } catch { /* الطابور هيمشي لوحده */ }
   }
   // بنرفع طلب للـ runner: يسترجع أي ملف القناة ما وصلش للبوت (اترفع وهو واقف)
   try { await store.setSetting('index_requested', String(Date.now())); } catch { /* مش قاتل */ }
   const msg = need.length
-    ? `🧾 ${need.length} ملف جديد دخل الطابور. الفهرس القديم زي ما هو، وهبعتلك هنا النتيجة (كام ملف وكام سطر وكام ثانية) أول ما يخلصوا.`
-    : '🔎 بمر على القناة وبفهرس أي جديد — هسترجع أي ملف البوت ما شافهوش، وهبعتلك النتيجة هنا.';
+    ? `🧾 لقيت ${need.length} ملف في القناة لسه ما اتفهرسوش — حطيتهم في الطابور من غير ما ألمس القناة. هبعتلك هنا اللي خلص منهم.`
+    : '✅ كل ملفات القناة متقرّية ومفهرسة — مفيش ملف جديد.';
   await messenger.sendText(chatId, msg, inline ? channelKeyboard() : dmKeyboard());
   return { queued: need.length };
 }
@@ -922,10 +924,10 @@ async function handleChannelPost({ store, config }, post) {
   // أمر في القناة: /index بيدي زرار الفهرسة
   const cmdText = String(post.text || '').trim().toLowerCase();
   if (cmdText === '/index' || cmdText === '/فهرس' || cmdText.startsWith('/index@')) {
-    const need = await store.needCorpus(500, chatId).catch(() => []);
+    const need = await store.unreadForIndex(500, chatId).catch(() => []);
     const msg = need.length
-      ? `🧾 ${need.length} ملف جديد مستني الفهرسة. اضغط الزرار.`
-      : '✅ مفيش جديد — كل اللي في القناة مفهرس خلاص.';
+      ? `🧾 ${need.length} ملف في القناة لسه ما اتفهرسوش. اضغط الزرار.`
+      : '✅ كل ملفات القناة متقرّية ومفهرسة — مفيش ملف جديد.';
     await messenger.sendText(chatId, msg, channelKeyboard());
     return;
   }
