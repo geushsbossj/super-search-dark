@@ -301,6 +301,38 @@ export function createRuntime(envIn) {
       return b > 0 ? b : Math.max(0, Number(fallback) || 0);
     } catch { return Math.max(0, Number(fallback) || 0); }
   };
+  // مساحة الديسك بالمجلد كل ١٠ دقايق: سطر واحد بيقول مين بياكل الديسك.
+  try {
+    setInterval(() => {
+      try {
+        const parts = [];
+        const roots = [process.env.TBA_HOST_DIR || '', '/tmp'].filter(Boolean);
+        for (const root of roots) {
+          let names = [];
+          try { names = readdirSync(root, { withFileTypes: true }); } catch { continue; }
+          for (const e of names) {
+            if (!e.isDirectory()) continue;
+            const full = join(root, e.name);
+            let sum = 0;
+            const walk = (d, depth) => {
+              if (depth > 2) return;
+              let ns = [];
+              try { ns = readdirSync(d, { withFileTypes: true }); } catch { return; }
+              for (const x of ns) {
+                const f2 = join(d, x.name);
+                if (x.isDirectory()) { walk(f2, depth + 1); continue; }
+                try { sum += statSync(f2).size; } catch { /* مش مشكلة */ }
+              }
+            };
+            walk(full, 0);
+            if (sum > 200 * 1048576) parts.push(`${e.name}=${Math.round(sum / 1048576)}`);
+          }
+        }
+        parts.sort();
+        if (parts.length) log(`💽 ديسك بالمجلد (ميجا): ${parts.slice(0, 8).join(' · ')}`);
+      } catch { /* السطر مش قاتل */ }
+    }, 10 * 60 * 1000).unref?.();
+  } catch { /* مش قاتل */ }
   const spaceGuard = createSpaceGuard({ freeBytes: () => freeDiskBytes('/tmp'), reap: reapFor });
   // تنضيف بدري: الأرضية (٢٥ جيجا) بتحمي التشغيل من الموت، بس وقتها الشغل
   // بيقف. بنفكّ النسخ المحفوظة أول ما الفاضي ينزل ٧٠ جيجا عشان ما نوصلش لها.
