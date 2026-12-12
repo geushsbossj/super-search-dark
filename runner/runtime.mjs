@@ -240,7 +240,7 @@ export function createRuntime(envIn) {
   // مسح ديسك السيرفر المحلي نفسه: الملف المصدر ملوش لازمة بعد ما القطعة
   // تترفع — لو احتجناه تاني بينزل من تيليجرام تاني. من غير المسح ده الكاش
   // بياكل الديسك كله في التشغيل الطويل (وصلنا ٩ جيجا فاضي من ١١٨).
-  const sweepCacheDir = (needBytes) => {
+  const sweepCacheDir = (needBytes, olderThanMs = 5 * 60 * 1000) => {
     const dir = String(process.env.TBA_HOST_DIR || '').trim();
     if (!dir) return { freed: 0, n: 0 };
     let entries = [];
@@ -254,7 +254,7 @@ export function createRuntime(envIn) {
         let st = null;
         try { st = statSync(full); } catch { continue; }
         // ملف اتكتب في آخر ٥ دقايق = تنزيل شغال، ما نلمسوش
-        if (Date.now() - st.mtimeMs < 5 * 60 * 1000) continue;
+        if (Date.now() - st.mtimeMs < olderThanMs) continue;
         entries.push({ full, size: st.size, at: st.mtimeMs });
       }
     };
@@ -268,6 +268,17 @@ export function createRuntime(envIn) {
     }
     return { freed, n };
   };
+  // مسح دوري مستقل عن ضيق المساحة: الكاش بيكبر مع الوقت، ولو استنينا
+  // الأرضية يبقى بنوصلها كل مرة. كل ٥ دقايق بنشيل أي نسخة سيرفر أقدم من
+  // ١٠ دقايق — الملف اللي بيتنزّل دلوقتي عمره أقل من كده، فما بيتلمسش.
+  try {
+    setInterval(() => {
+      try {
+        const r = sweepCacheDir(Number.MAX_SAFE_INTEGER, 10 * 60 * 1000);
+        if (r.n) log(`  🧹 كاش السيرفر المحلي (دوري): ${r.n} ملف · ${Math.round(r.freed / 1048576)} ميجا`);
+      } catch { /* التنضيف مش قاتل */ }
+    }, 5 * 60 * 1000).unref?.();
+  } catch { /* مش قاتل */ }
   const reapFor = async (needBytes) => {
     const r = await retained.reap(needBytes);
     if (r.n) log(`  🧹 نسخ محفوظة اتشالت عشان المساحة: ${r.n} نسخة · ${Math.round(r.freed / 1048576)} ميجا`);
