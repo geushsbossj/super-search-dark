@@ -465,6 +465,15 @@ export function createCorpus({
       }
     }
     try { await onManifest([...known.values()].sort((a, b) => a.n - b.n)); } catch { /* الحفظ مش قاتل */ }
+    // القطعة بقت على الريلز، ونسختها المحلية مش محتاجة بعد كده. من غير
+    // المسح ده القطع بتتراكم على الديسك (كل واحدة بحجم نص كتبها) لحد ما
+    // الديسك يخلص والتشغيل يموت — حصل بعد ٨٠ دقيقة من ١١٨ جيجا فاضي.
+    if (upload && asset) {
+      try { seg.db.close(); } catch { /* مقفولة */ }
+      try { rmSync(seg.path, { force: true }); } catch { /* مش مشكلة */ }
+      const si = segments.indexOf(seg);
+      if (si >= 0) segments.splice(si, 1);
+    }
     return meta;
   }
 
