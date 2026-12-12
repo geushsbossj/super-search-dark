@@ -420,12 +420,12 @@ export function saveState(dbPath) {
       let errBuf = '';
       child.stderr.on('data', (d) => { errBuf += String(d); if (errBuf.length > 4000) errBuf = errBuf.slice(-2000); });
       child.on('exit', (code) => {
-        if (code !== 0) log(`⚠️ دفع الحالة فشل (${code}): ${String(errBuf).split('\n')[0].slice(0, 140)}`);
+        if (code !== 0) console.log(`⚠️ دفع الحالة فشل (${code}): ${String(errBuf).split('\n')[0].slice(0, 140)}`);
       });
-      child.on('error', (e) => log(`⚠️ دفع الحالة فشل: ${String(e?.message || e).slice(0, 120)}`));
+      child.on('error', (e) => console.log(`⚠️ دفع الحالة فشل: ${String(e?.message || e).slice(0, 120)}`));
       if (child.unref) child.unref();
     } catch (err) {
-      log(`⚠️ دفع الحالة ما اشتغلش: ${String(err?.message || err).slice(0, 120)}`);
+      console.log(`⚠️ دفع الحالة ما اشتغلش: ${String(err?.message || err).slice(0, 120)}`);
     }
     lastStateAt = Date.now();
     console.log(`الداتابيز اتحفظت على فرع ${branch} (${mb.toFixed(1)} ميجا).`);
