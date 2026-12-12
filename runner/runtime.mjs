@@ -6,7 +6,7 @@
 //  لو حبيت تنقل لـ D1 أو أي حاجة تانية، بتغيّر adapter واحد بس.
 // ═══════════════════════════════════════════════════════════════════════
 
-import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, openSync, readSync, closeSync, statSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, openSync, readSync, closeSync, statSync, readdirSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -237,10 +237,49 @@ export function createRuntime(envIn) {
   // بتتراكم (الملفات اللي بتفشل أو تتخطى بتسيب نسختها) ومحدش بيمسحها غير
   // عند خلاص نفس الملف.
   const retained = createRetainedCopies({ drop: (p) => dropCachedCopy(p) });
+  // مسح ديسك السيرفر المحلي نفسه: الملف المصدر ملوش لازمة بعد ما القطعة
+  // تترفع — لو احتجناه تاني بينزل من تيليجرام تاني. من غير المسح ده الكاش
+  // بياكل الديسك كله في التشغيل الطويل (وصلنا ٩ جيجا فاضي من ١١٨).
+  const sweepCacheDir = (needBytes) => {
+    const dir = String(process.env.TBA_HOST_DIR || '').trim();
+    if (!dir) return { freed: 0, n: 0 };
+    let entries = [];
+    const walk = (d, depth) => {
+      if (depth > 3) return;
+      let names = [];
+      try { names = readdirSync(d, { withFileTypes: true }); } catch { return; }
+      for (const e of names) {
+        const full = join(d, e.name);
+        if (e.isDirectory()) { walk(full, depth + 1); continue; }
+        let st = null;
+        try { st = statSync(full); } catch { continue; }
+        // ملف اتكتب في آخر ٥ دقايق = تنزيل شغال، ما نلمسوش
+        if (Date.now() - st.mtimeMs < 5 * 60 * 1000) continue;
+        entries.push({ full, size: st.size, at: st.mtimeMs });
+      }
+    };
+    walk(dir, 0);
+    entries.sort((a, b) => a.at - b.at);
+    let freed = 0;
+    let n = 0;
+    for (const f of entries) {
+      if (freed >= needBytes) break;
+      try { unlinkSync(f.full); freed += f.size; n += 1; } catch { /* مش مشكلة */ }
+    }
+    return { freed, n };
+  };
   const reapFor = async (needBytes) => {
     const r = await retained.reap(needBytes);
     if (r.n) log(`  🧹 نسخ محفوظة اتشالت عشان المساحة: ${r.n} نسخة · ${Math.round(r.freed / 1048576)} ميجا`);
-    return r;
+    let freed = Number(r.freed) || 0;
+    let n = Number(r.n) || 0;
+    if (freed < needBytes) {
+      const extra = sweepCacheDir(Number(needBytes) - freed);
+      if (extra.n) log(`  🧹 كاش السيرفر المحلي: ${extra.n} ملف · ${Math.round(extra.freed / 1048576)} ميجا`);
+      freed += extra.freed;
+      n += extra.n;
+    }
+    return { freed, n };
   };
   // مسارات نسخ السيرفر المحلي جوّه الكونتينر، فحجمها ما بيتقاسش من الجهاز
   // على طول. بنقيس نسخة الهوست لو موجودة، وإلا بناخد حجم الملف اللي نعرفه.
