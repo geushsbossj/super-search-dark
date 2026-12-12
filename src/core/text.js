@@ -111,6 +111,9 @@ export const found = (it) => {
     const why = it.extract_error ? ` (${short(String(it.extract_error), 60)})` : '';
     return `${head}\n   المحتوى مش مقروء${why} — النتيجة دي من الاسم بس`;
   }
+  if (it.text_status === 'listed') {
+    return `${head}\n   الاسم وقايمة اللي جوّاه في الفهرس — المحتوى نفسه لسه ما اتقراش`;
+  }
   if (it.text_status && it.text_status !== 'done') {
     return `${head}\n   المحتوى لسه بيتفكّ (طابور الاستخراج) — النتيجة دي من الاسم بس`;
   }

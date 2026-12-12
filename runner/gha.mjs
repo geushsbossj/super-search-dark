@@ -19,6 +19,7 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSy
 import { dirname, join } from 'node:path';
 import { createRuntime, ROOT } from './runtime.mjs';
 import { replanUnsupported } from '../src/core/replan.js';
+import { ARCHIVE_EXT } from '../extractor/archive.mjs';
 import { smartSearch } from '../src/core/search.js';
 import { normalizeForSearch } from '../src/core/normalize.js';
 import { recoveryMinutes, shouldAnnounceRecovery, recoveryMessage } from '../src/core/recovery.js';
@@ -943,7 +944,12 @@ async function main() {
     log(`إجمالي النص: ${tn} ملف · ${mb(tb)} ميجا مصدر · ${tc} حرف · ${rate(tb, tc)} حرف/جيجا`);
     log(`عينة كبار: ${cs.top.map((r) => `${r.uid} ${mb(r.size)}ميجا ${r.chars}حرف`).join(' · ')}`);
     const rq = await store.realQueue(scope);
-    log(`طابور حقيقي: ${rq.pending.n} ملف · ${mb(rq.pending.bytes)} ميجا لسه ما اتقروش · متخطى: ${rq.skipped.n} ملف · ${mb(rq.skipped.bytes)} ميجا`);
+    // الأرقام مفصولة بالنيات: مقروء بالكامل / متسجل بالأسماء بس / لسه ما
+    // اتلمسش. خلطهم كان بيخلّي "الطابور خلص" تبدو صح وهي مش صح.
+    let archLeft = { n: 0, bytes: 0 };
+    try { archLeft = await store.archivePending(ARCHIVE_EXT, scope); } catch { /* مش قاتل */ }
+    log(`قراية كاملة: ${rq.readFull.n} ملف (${mb(rq.readFull.bytes)} ميجا) · متسجل بالأسماء: ${rq.listed.n} ملف (${mb(rq.listed.bytes)} ميجا) · لسه ما اتلمسش: ${rq.pending.n} ملف (${mb(rq.pending.bytes)} ميجا) · متخطى: ${rq.skipped.n} ملف`);
+    log(`مرحلة الأسماء: أرشيف لسه ما اتسجلش ${archLeft.n} ملف (${mb(archLeft.bytes)} ميجا)`);
     log(`نص بره الكوربس: ${rq.textNotInCorpus.n} ملف · ${mb(rq.textNotInCorpus.bytes)} ميجا · في الكوربس: ${rq.inCorpus.n} ملف · ${mb(rq.inCorpus.bytes)} ميجا`);
     try {
       const qa = await store.queueAge(scope);

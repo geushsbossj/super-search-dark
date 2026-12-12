@@ -53,6 +53,9 @@ on:
       buildopen:
         description: '1 = البناء يشتغل على القطع المفتوحة بس (من غير تنزيل)، والفهرسة شغالة عادي.'
         required: false
+      index_pass:
+        description: 'meta = مرحلة الأسماء بس (قوايم اللي جوّه الأرشيف) | full = قراية المحتوى بس | فاضي = تلقائي: الأسماء الأول وبعدين القراية'
+        required: false
 
 # كل شريحة ليها مجموعة لوحدها، وإلا جيت هَب كان هيسطّر الشغلانات ورا بعض.
 concurrency:
@@ -196,6 +199,7 @@ jobs:
           CORPUS_FP_BUILD: ${{ inputs.fpbuild || '' }}
           CORPUS_PAUSE_INDEX: ${{ inputs.pauseindex || '' }}
           CORPUS_BUILD_OPEN_ONLY: ${{ inputs.buildopen || '' }}
+          INDEX_PASS: ${{ inputs.index_pass || '' }}
           SETUP_CODE: ${{ secrets.SETUP_CODE }}
           ALLOWED_CHANNELS: ${{ vars.ALLOWED_CHANNELS }}
           OWNER_IDS: ${{ vars.OWNER_IDS }}

@@ -176,7 +176,47 @@ function listEntries(file, password = '') {
       name: it.Path,
       size: Number(it.Size || 0) || 0,
       folder: it.Folder === '+',
+      // 7z بيحط بلوك فوق لكل المداخل بيوصف الأرشيف نفسه (فيه Type).
+      // لازم يتشال وإلا اسم الأرشيف على الديسك بيتحسب مدخل جوّاه.
+      type: it.Type || '',
     }));
+}
+
+/**
+ * قايمة اللي جوه الأرشيف من غير ما نفكّه ولا نقرا محتواه — دي "مرحلة الأسماء".
+ * الباسورد بيتجرّب بنفس ترتيب الفتح العادي (الفاضي الأول).
+ * بترجّع الأسماء بس؛ مفيش نص مستخرج ومفيش مدخل بيتقرا.
+ * @returns {{names:string[], count:number, folders:number, passwordUsed:string|null, reason?:string}}
+ */
+export function listArchiveNames({ path: filePath, buffer, ext = '', passwords = [] }) {
+  let tmpDir = null;
+  try {
+    let target = filePath;
+    if (!target) {
+      tmpDir = mkdtempSync(join(tmpdir(), 'reven-list-'));
+      target = join(tmpDir, `a.${String(ext || 'bin')}`);
+      writeFileSync(target, buffer);
+    }
+    const tries = [''].concat(passwords.filter((p) => p && p.length));
+    let lastReason = '';
+    for (const pw of tries) {
+      try {
+        const items = listEntries(target, pw).filter((it) => !it.type);
+        if (!items.length) { lastReason = 'الأرشيف فاضي — مفيش مداخل'; continue; }
+        return {
+          names: items.map((it) => it.name),
+          count: items.length,
+          folders: items.filter((it) => it.folder).length,
+          passwordUsed: pw || null,
+        };
+      } catch (err) {
+        lastReason = String(err?.message || err || '').slice(0, 200);
+      }
+    }
+    return { names: [], count: 0, folders: 0, passwordUsed: null, reason: lastReason || 'قايمة الأرشيف مش مقروءة' };
+  } finally {
+    if (tmpDir) { try { rmSync(tmpDir, { recursive: true, force: true }); } catch { /* مش قاتل */ } }
+  }
 }
 
 /** بيختار الملفات النصية الصغيرة اللي تستاهل القراية */

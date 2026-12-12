@@ -357,13 +357,16 @@ export function createSqlStore(db, options = {}) {
     return all(
       `SELECT uid, chat_id, message_id, file_id, title, clean_title, mime_type, size, ext, kind, tags, attempts,
               COALESCE(text_chars, 0) AS text_chars, COALESCE(corpus_at, 0) AS corpus_at
-         FROM items WHERE text_status IN ('queued', 'coverage')${part}
+         FROM items WHERE text_status IN ('queued', 'coverage', 'listed')${part}
            AND COALESCE(retry_after, 0) <= ?${scope}
            -- ملف طلع منه نص خلاص ما يتنزّلش وما يتقريش تاني. المرور التاني
            -- (تغطية كل مدخلات الأرشيف) بيعلّمه 'coverage' وهو اللي بيعدي.
            -- إلا لو النص موجود بس لسه ما اترفعش للكوربس (محتاج يترفع عشان يبقى
            -- قابل للبحث)، أو ده مرور تغطية معلّم.
-           AND (COALESCE(text_chars, 0) = 0 OR text_status = 'coverage' OR COALESCE(corpus_at, 0) = 0)
+           -- 'listed' معناها: الاسم وقايمة اللي جوّه اتفهرسوا، والمحتوى لسه ما
+           -- اتقراش. الملف ده لازم يرجع للطابور مهما كان فيه نص في الكوربس.
+           AND (COALESCE(text_chars, 0) = 0 OR text_status = 'coverage'
+                OR text_status = 'listed' OR COALESCE(corpus_at, 0) = 0)
         -- التغطية قبل العمق: الملف اللي ما اتقراش ولا مرة الأول (أول شريحة)،
         -- بعده اللي نصه اتقرا ولسه مش في الكوربس، وأخيرًا المرور الأعمق.
         -- الترتيب جوه كل مجموعة بالـ id عشان أجزاء المجموعة تتسحب بالترتيب.
@@ -385,6 +388,56 @@ export function createSqlStore(db, options = {}) {
         LIMIT ?`,
       now(), ...(chatId ? [Number(chatId)] : []), limit,
     );
+  }
+
+  // ── مرحلة الأسماء (pass one) ──
+  // الملف اللي لسه ما اتلمسش خالص. اسمه مفهرس في البحث من لحظة تصنيفه
+  // (search_text)، فالرخيص اللي ناقص هو قايمة اللي جوّه الأرشيف.
+  async function takeListingJobs(limit = 20, chatId = null, archiveExts = []) {
+    const exts = (archiveExts || []).map((e) => String(e || '').toLowerCase()).filter(Boolean);
+    if (!exts.length) return [];
+    const scope = chatId ? ' AND chat_id = ?' : '';
+    const inList = `LOWER(COALESCE(ext, '')) IN (${exts.map(() => '?').join(',')})`;
+    return all(
+      `SELECT uid, chat_id, message_id, file_id, title, clean_title, mime_type, size, ext, kind, tags, attempts,
+              COALESCE(text_chars, 0) AS text_chars, COALESCE(corpus_at, 0) AS corpus_at
+         FROM items WHERE text_status = 'queued' AND ${inList}${scope}
+           AND COALESCE(retry_after, 0) <= ?
+        ORDER BY COALESCE(size, 0) ASC, id ASC
+        LIMIT ?`,
+      ...exts, ...(chatId ? [Number(chatId)] : []), now(), Number(limit) || 1,
+    );
+  }
+
+  // كام أرشيف لسه ما اتسجلش (ومش مؤجّل). ده اللي بيقول إن مرحلة الأسماء
+  // خلصت ولا لسه — والبوابة بتفتح للمرور الكامل لما يبقى صفر.
+  async function archivePending(archiveExts = [], chatId = null) {
+    const exts = (archiveExts || []).map((e) => String(e || '').toLowerCase()).filter(Boolean);
+    if (!exts.length) return { n: 0, bytes: 0 };
+    const scope = chatId ? ' AND chat_id = ?' : '';
+    const inList = `LOWER(COALESCE(ext, '')) IN (${exts.map(() => '?').join(',')})`;
+    const rows = await all(
+      `SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM items
+        WHERE text_status = 'queued' AND ${inList}${scope}
+          AND COALESCE(retry_after, 0) <= ?`,
+      ...exts, ...(chatId ? [Number(chatId)] : []), now(),
+    );
+    return rows[0] || { n: 0, bytes: 0 };
+  }
+
+  // الملف اللي مش أرشيف: مفيش فيه حاجة رخيصة نضيفها — اسمه وحجمه ونوعه
+  // مفهرسين بالفعل. بيتعلّم 'listed' عشان يبان إنه عدّى مرحلة الأسماء
+  // ومستني القراية، ومش 'done' عشان محدش يحسبه مقروء.
+  async function markListedNonArchives(archiveExts = [], chatId = null) {
+    const exts = (archiveExts || []).map((e) => String(e || '').toLowerCase()).filter(Boolean);
+    const scope = chatId ? ' AND chat_id = ?' : '';
+    const notIn = exts.length ? ` AND LOWER(COALESCE(ext, '')) NOT IN (${exts.map(() => '?').join(',')})` : '';
+    const res = await run(
+      `UPDATE items SET text_status = 'listed', updated_at = ?
+        WHERE text_status = 'queued'${notIn}${scope}`,
+      ...(chatId ? [now(), ...exts, Number(chatId)] : [now(), ...exts]),
+    );
+    return Number(res?.meta?.changes ?? res?.changes ?? 0);
   }
 
   // أرشيف رجع بنص شبه فاضي = محتواه ممسوح: بيتعلّم للـ OCR
@@ -920,9 +973,12 @@ export function createSqlStore(db, options = {}) {
   async function realQueue(chatId = null) {
     const scope = chatId ? 'AND chat_id = ?' : '';
     const args = chatId ? [Number(chatId)] : [];
+    // ⚠️ 'listed' مش داخلة هنا: الملف اللي عدّى مرحلة الأسماء اتسجل اسمه
+    // وقايمة اللي جوّه، ومحتواه لسه ما اتقراش — فبيتحسب في عدّاد لوحده.
+    // خلط الاتنين كان هيخلّي "الطابور وصل صفر" كذبة.
     const pend = await all(
       `SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM items
-        WHERE COALESCE(text_chars, 0) = 0 AND COALESCE(text_status, '') != 'skipped' ${scope}`,
+        WHERE COALESCE(text_chars, 0) = 0 AND COALESCE(text_status, '') NOT IN ('skipped', 'listed') ${scope}`,
       ...args,
     );
     const skip = await all(
@@ -940,11 +996,25 @@ export function createSqlStore(db, options = {}) {
         WHERE COALESCE(text_chars, 0) > 0 AND COALESCE(corpus_at, 0) > 0 ${scope}`,
       ...args,
     );
+    const readFull = await all(
+      `SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM items
+        WHERE text_status = 'done' ${scope}`,
+      ...args,
+    );
+    // اللي عدّى مرحلة الأسماء بس: اسمه وقايمة اللي جوّه في الفهرس، ومحتواه
+    // لسه ما اتقراش. ده مش "مقروء" ولا "مستني" — حالة لوحدها.
+    const listed = await all(
+      `SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM items
+        WHERE text_status = 'listed' ${scope}`,
+      ...args,
+    );
     return {
       pending: pend[0] || { n: 0, bytes: 0 },
       skipped: skip[0] || { n: 0, bytes: 0 },
       textNotInCorpus: mid[0] || { n: 0, bytes: 0 },
       inCorpus: inCorpus[0] || { n: 0, bytes: 0 },
+      listed: listed[0] || { n: 0, bytes: 0 },
+      readFull: readFull[0] || { n: 0, bytes: 0 },
     };
   }
 
@@ -1002,7 +1072,7 @@ export function createSqlStore(db, options = {}) {
     out.categories = await all(
       'SELECT category, COUNT(*) AS n FROM items GROUP BY category ORDER BY n DESC LIMIT 6',
     );
-    out.text = { none: 0, queued: 0, done: 0, skipped: 0 };
+    out.text = { none: 0, queued: 0, listed: 0, done: 0, skipped: 0 };
     for (const row of await all('SELECT text_status, COUNT(*) AS n FROM items GROUP BY text_status')) {
       if (row.text_status in out.text) out.text[row.text_status] = row.n;
     }
@@ -1211,7 +1281,7 @@ export function createSqlStore(db, options = {}) {
     addItem, getItem, itemByUniqueId, requeueExtract, doneSince, applySliceDone, archiveLeftovers, markOcr, markOcrSweep, ocrPending, saveClassification, deleteByUid, retryByUid,
     claimNext, finishItem,
     searchCandidates, recent, listRecent, listByCategory, listReview,
-    takeJobs, ingestText, deferItem, setFileId, requeueTruncated, requeueArchiveFormatErrors, requeueCapped, requeueThinText, corpusMarked, unmarkCorpus, textCharsByUid,
+    takeJobs, takeListingJobs, archivePending, markListedNonArchives, ingestText, deferItem, setFileId, requeueTruncated, requeueArchiveFormatErrors, requeueCapped, requeueThinText, corpusMarked, unmarkCorpus, textCharsByUid,
     searchChunks, searchEntities, countMatches, markCorpus, needCorpus, requeueCorpus, requeueStranded, smallCorpusItems, unqueueSmallForCorpus,
     stats, extBreakdown, charStats, realQueue, queueAge, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped, listUnsupportedSkipped, listPartSet, markPartsJoined, markJoinedPartsAll, countByFileId, scrubErrorTokens,
   };

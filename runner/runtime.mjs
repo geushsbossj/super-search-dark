@@ -25,7 +25,7 @@ import { extractText } from '../extractor/extract-text.mjs';
 import { partOf, setStatus, setReason } from '../src/core/partsets.js';
 import { joinParts, canJoin, planDiskJoin } from '../src/core/join.js';
 import { applyExtractedText } from '../src/core/extract.js';
-import { setFullArchiveMode } from '../extractor/archive.mjs';
+import { setFullArchiveMode, isArchive, ARCHIVE_EXT } from '../extractor/archive.mjs';
 import { setOcrMode, takeOcrPages } from '../extractor/ocr.mjs';
 import { shouldKeepServerCopy } from '../src/core/cache-policy.mjs';
 import { createRetainedCopies } from './retained.mjs';
@@ -411,6 +411,22 @@ export function createRuntime(envIn) {
     }
     // من غير نطاق مفيش استخراج: ما نلمسش قنوات تانية بالغلط
     if (!scope) return 0;
+    // ── مرحلة الأسماء (pass one) قبل أي قراية محتوى ──
+    // الرخيص اللي بيتسجل: اسم الملف ومساره وحجمه ونوعه (مفهرسين بالفعل من
+    // لحظة التصنيف)، والأرشيف كمان قايمة اللي جوّه من غير ما يتفكّ ولا يتقرا
+    // أي مدخل. الملف بيتعلّم 'listed' مش 'done'، فالمرور الكامل بيرجع له
+    // بعدين ويقرا محتواه — مفيش ملف بيتشال ومفيش سقف.
+    // الترتيب مقصود: البحث يبقى مفيد بالأسماء والقوايم الأول، والقراية
+    // العميقة تكمّل بعده بمعدل الماكينة.
+    const INDEX_PASS = String(env.INDEX_PASS || '').trim().toLowerCase();
+    try {
+      const n = await store.markListedNonArchives(ARCHIVE_EXT, scope);
+      if (n) log(`📇 مرحلة الأسماء: ${n} ملف (مش أرشيف) اتسجل بالاسم — محتواه لسه ما اتقراش`);
+    } catch { /* مش قاتل */ }
+    let listingMode = INDEX_PASS === 'meta';
+    if (!listingMode && INDEX_PASS !== 'full') {
+      try { listingMode = Number((await store.archivePending(ARCHIVE_EXT, scope)).n || 0) > 0; } catch { listingMode = false; }
+    }
     // نوع الشغل: 'ocr' بياخد الممسوح بس، 'normal' بيستثنيه. الاتنين بيتقسّموا
     // شرائح بنفس الهاش، فمفيش ملف بيتعمل مرتين.
     const KIND = String(env.WORK_KIND || '').trim();
@@ -456,13 +472,20 @@ export function createRuntime(envIn) {
         jobs = wide.filter((j) => of(j.uid) === SLICE.k).slice(0, limit);
       }
     }
+    if (listingMode) {
+      // مرحلة الأسماء: الأرشيف اللي لسه ما اتسجلش بس. اسم الملف مفهرس أصلاً،
+      // فاللي ناقص هو قايمة اللي جوّه — وهي اللي بتخلي الكورس يتلاقى باسم
+      // المدرب أو المجلد اللي جوّه الأرشيف.
+      const wideL = await store.takeListingJobs(limit, scope, ARCHIVE_EXT);
+      jobs = wideL.slice(0, limit);
+    }
     if (kindSet) {
       // الـ OCR مقفول: علامات قديمة ما تمنعش الشغلانة العادية من الأرشيف.
       jobs = jobs.filter((j) => (KIND === 'ocr' ? kindSet.has(j.uid) : true));
     }
     if (!jobs.length) return 0;
     const workers = Math.max(1, Math.min(concurrency, jobs.length));
-    log(`استخراج: ${jobs.length} ملف · ${workers} في نفس الوقت`);
+    log(`${listingMode ? '📇 مرحلة الأسماء' : 'استخراج'}: ${jobs.length} ملف · ${workers} في نفس الوقت`);
     let done = 0;
     const triesByUid = new Map(); // محاولات الملفات المؤقتة في اللفة الواحدة
     const queue = [...jobs];
@@ -493,7 +516,10 @@ export function createRuntime(envIn) {
       triesByUid.set(job.uid, tries);
       const keep = tries < 3;
       log(`  ⏭ ${label} — ${reason}${keep ? ' — هرجّعه الطابور' : ' — سجّلته فشل'}`);
-      await store.ingestText(job.uid, { status: keep ? 'queued' : 'failed', error: reason, extracted_at: now() });
+      // في مرحلة الأسماء الملف ما يتسجّلش 'failed': المحتوى لسه ما اتقراش
+      // أصلاً، و'failed' معناها إنه خرج من الطابور. بيتعلّم 'listed' بسببه
+      // والمرور الكامل بيرجع له.
+      await store.ingestText(job.uid, { status: keep ? 'queued' : (listingMode ? 'listed' : 'failed'), error: reason, extracted_at: now() });
     };
     const work = async (job) => {
       // ⚠️ اللوج بيمشي على stdout بتاع GitHub Actions، والريبو عام — يعني أي
@@ -720,9 +746,19 @@ export function createRuntime(envIn) {
         const stopExtractWatch = textPath ? watchBytes(label, [() => sizeOfFile(textPath)], { verb: '📄', unit: 'ميجا نص' }) : () => {};
         let extracted;
         try {
-          extracted = joinedPath || buffer.length > WORKER_MIN_BYTES
-            ? await extractInWorker(payload)
-            : extractText(payload);
+          if (listingMode && isArchive(joinedExt || job.ext)) {
+            // قايمة اللي جوّه بس: من غير فكّ ولا قراية أي مدخل. في الوركر
+            // زي الفكّ العادي، عشان 7z على أرشيف جيجا ما يجمّدش الرد على
+            // الرسايل.
+            extracted = await extractInWorker({
+              ...payload, slice: false, list: true,
+              title: job.clean_title || job.title, size: Number(job.size || 0),
+            });
+          } else {
+            extracted = joinedPath || buffer.length > WORKER_MIN_BYTES
+              ? await extractInWorker(payload)
+              : extractText(payload);
+          }
         } finally { stopExtractWatch(); }
         const tExt = Date.now();
         const { text, method, files, passwordUsed } = extracted;
@@ -761,6 +797,14 @@ export function createRuntime(envIn) {
         } else {
           applied = applyExtractedText(job, text, config.extractMaxChars);
         }
+        // مرحلة الأسماء: 'listed' مش 'done'. الملف اتسجل اسمه وقايمة اللي
+        // جوّه، ومحتواه لسه ما اتقراش — وأي حاجة بتسأل "اتقرا؟" لازم تشوف
+        // 'done' بس، عشان ما نبلّغش عن ملف مقروء نص قراية.
+        if (listingMode) {
+          applied.status = 'listed';
+          if (!Number(applied.text_chars || 0)) applied.text_chars = String(text || '').length;
+          applied.lines = Number((files || []).find((f) => f.status === 'listed')?.count || applied.lines || 0);
+        }
         // كل ملف جوه الأرشيف بيتسجل: نجح ولا فشل وليه (مفيش حاجة بتضيع في صمت)
         const detail = files ? { result: JSON.stringify(files).slice(0, 900) } : {};
         // فيه مداخل اتسابت (سقف الشريحة)؟ يعني ده نص جزئي: بيتفهرس دلوقتي
@@ -787,7 +831,7 @@ export function createRuntime(envIn) {
         const indexedChars = idxMap ? (idxMap.get(String(job.uid)) || 0) : 0;
         const alreadyIndexed = Boolean(corp && corp.has && corp.has(job.uid)
           && indexedChars >= Number(applied.text_chars || 0) * 0.8);
-        if (corp && applied.status === 'done' && (text || textOnDisk) && !alreadyIndexed) {
+        if (corp && (applied.status === 'done' || applied.status === 'listed') && (text || textOnDisk) && !alreadyIndexed) {
           try {
             const meta = { title: job.clean_title || job.title, ext: job.ext, lines: applied.lines };
             // نص كبير جاي في الرام: بنكتبه على الديسك ونقسّمه من هناك. تقسيم
@@ -822,10 +866,11 @@ export function createRuntime(envIn) {
             log(`  ⚠️ الكوربس: ${errorTag(err)} — ${String(err?.message || err).slice(0, 160)} — ${where}`);
           }
         }
-        if (applied.status === 'done') {
+        if (applied.status === 'done' || applied.status === 'listed') {
           const tEnd = Date.now();
           const sec = (ms) => (ms / 1000).toFixed(0);
-          log(`  ✅ ${label} — ${applied.text_chars} حرف (${method}) · تنزيل ${sec(tDown - tStart)} ث · قراءة ${sec(tExt - tDown)} ث · فهرسة ${sec(tEnd - tExt)} ث`);
+          const mark = applied.status === 'listed' ? '📇' : '✅';
+          log(`  ${mark} ${label} — ${applied.text_chars} حرف (${method}) · تنزيل ${sec(tDown - tStart)} ث · قراءة ${sec(tExt - tDown)} ث · فهرسة ${sec(tEnd - tExt)} ث`);
           try {
             const pg = takeOcrPages();
             if (pg) log(`  🔎 OCR: ${pg} صفحة`);
@@ -910,6 +955,14 @@ export function createRuntime(envIn) {
           await store.setSetting('flood_until', String(until));
           await store.deferItem(job.uid, Math.max(30, secs));
           await store.ingestText(job.uid, { status: 'queued', error: reason, extracted_at: now() });
+          return;
+        }
+        if (listingMode) {
+          // قايمة المداخل مش مقروءة (باسورد، ملف باظ، أداة ناقصة): الملف
+          // بيتعلّم 'listed' بسببه — المرور الكامل بيرجع له ويحاول يقرا
+          // محتواه. مفيش ملف بيتشال من الطابور بسبب مرحلة الأسماء.
+          log(`  📇 ${label} — قايمة المداخل مش مقروءة (${errorTag(reason)}) — المرور الكامل هيحاول يقرا محتواه`);
+          await store.ingestText(job.uid, { status: 'listed', error: reason, extracted_at: now() });
           return;
         }
         await store.ingestText(job.uid, { status: 'failed', error: reason, extracted_at: now() });

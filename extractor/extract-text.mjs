@@ -13,7 +13,7 @@
 
 import { inflateRawSync } from 'node:zlib';
 import { StringDecoder } from 'node:string_decoder';
-import { extractArchive, extractArchiveAtPath, ARCHIVE_EXT } from './archive.mjs';
+import { extractArchive, extractArchiveAtPath, ARCHIVE_EXT, listArchiveNames } from './archive.mjs';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, openSync, readSync, closeSync, appendFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -24,6 +24,40 @@ const TEXT_EXT = ['txt', 'md', 'csv', 'json', 'rtf', 'html', 'htm', 'log', 'xml'
 const SUB_EXT = ['srt', 'vtt', 'ass', 'ssa'];
 const ZIP_EXT = ['docx', 'pptx', 'xlsx', 'odt', 'epub'];
 const VIDEO_EXT = ['mp4', 'mkv', 'mov', 'webm', 'avi', 'm4v'];
+
+/**
+ * مستند الأسماء: اسم الملف + نوعه وحجمه + قايمة اللي جوّه.
+ * ده اللي بيتفهرس في مرحلة الأسماء. السطر الأول اسم الملف نفسه، والسطور
+ * اللي بعده مسارات المداخل، فأي بحث باسم مدرب أو مجلد جوّه الأرشيف بيلاقيه.
+ */
+export function entryListDoc({ title = '', ext = '', size = 0, names = [] }) {
+  const head = [
+    String(title || '').trim(),
+    `${String(ext || '').toLowerCase()} · ${(Number(size || 0) / 1e6).toFixed(1)} ميجا · ${names.length} مدخل`,
+  ].filter(Boolean).join('\n');
+  return `${head}\n${names.join('\n')}`.trim();
+}
+
+/**
+ * مرحلة الأسماء: قايمة اللي جوّه الأرشيف بس — من غير فكّ ولا قراية أي مدخل.
+ * نفس الشكل اللي extractText بيرجّعه، عشان يمشي في نفس مسار الحفظ.
+ */
+export function extractEntryList({ buffer, path: filePath, ext = '', passwords = [], title = '', size = 0 }) {
+  const e = String(ext || '').toLowerCase();
+  if (!ARCHIVE_EXT.includes(e)) {
+    return { text: '', method: `list(${e})`, files: [], passwordUsed: null, reason: 'مش أرشيف — مفيش قايمة مداخل' };
+  }
+  const listed = listArchiveNames({ path: filePath, buffer, ext: e, passwords });
+  if (!listed.count) throw new Error(listed.reason || 'قايمة الأرشيف مش مقروءة');
+  const text = entryListDoc({ title, ext: e, size, names: listed.names });
+  return {
+    text,
+    chars: text.length,
+    method: `list(${e})`,
+    files: [{ name: '📇', status: 'listed', count: listed.count, folders: listed.folders }],
+    passwordUsed: listed.passwordUsed,
+  };
+}
 
 export function extractText({ buffer, ext, mime = '', passwords = [], slice = false }) {
   const e = String(ext || '').toLowerCase();
