@@ -277,6 +277,30 @@ export function createRuntime(envIn) {
         const r = sweepCacheDir(Number.MAX_SAFE_INTEGER, 10 * 60 * 1000);
         if (r.n) log(`  🧹 كاش السيرفر المحلي (دوري): ${r.n} ملف · ${Math.round(r.freed / 1048576)} ميجا`);
       } catch { /* التنضيف مش قاتل */ }
+      // مجلد الفهرس نفسه: الدفعة بعد ما تترفع مالهاش لازمة على الديسك،
+      // وبيانات الشغل بتثبت إنه بياكل ١٥ جيجا في ١٠ دقايق. بنمسح ملفات
+      // أقدم من ٢٠ دقيقة وبنسجل الحجم قبل وبعد.
+      try {
+        const dir = String(process.env.CORPUS_DIR || '/tmp/reven-corpus');
+        const before = dirBytes(dir);
+        let n = 0;
+        const walk = (d, depth) => {
+          if (depth > 2) return;
+          let ns = [];
+          try { ns = readdirSync(d, { withFileTypes: true }); } catch { return; }
+          for (const x of ns) {
+            const f2 = join(d, x.name);
+            if (x.isDirectory()) { walk(f2, depth + 1); continue; }
+            let st = null;
+            try { st = statSync(f2); } catch { continue; }
+            if (Date.now() - st.mtimeMs < 20 * 60 * 1000) continue;
+            try { unlinkSync(f2); n += 1; } catch { /* مش مشكلة */ }
+          }
+        };
+        walk(dir, 0);
+        const after = dirBytes(dir);
+        if (n) log(`  🧹 مجلد الفهرس: ${n} ملف · ${Math.round(before / 1048576)} → ${Math.round(after / 1048576)} ميجا`);
+      } catch { /* التنضيف مش قاتل */ }
     }, 5 * 60 * 1000).unref?.();
   } catch { /* مش قاتل */ }
   const reapFor = async (needBytes) => {
@@ -300,6 +324,21 @@ export function createRuntime(envIn) {
       const b = h ? sizeOfFile(h) : 0;
       return b > 0 ? b : Math.max(0, Number(fallback) || 0);
     } catch { return Math.max(0, Number(fallback) || 0); }
+  };
+  const dirBytes = (d) => {
+    let sum = 0;
+    const walk = (x, depth) => {
+      if (depth > 2) return;
+      let ns = [];
+      try { ns = readdirSync(x, { withFileTypes: true }); } catch { return; }
+      for (const e of ns) {
+        const f2 = join(x, e.name);
+        if (e.isDirectory()) { walk(f2, depth + 1); continue; }
+        try { sum += statSync(f2).size; } catch { /* مش مشكلة */ }
+      }
+    };
+    walk(d, 0);
+    return sum;
   };
   // مساحة الديسك بالمجلد كل ١٠ دقايق: سطر واحد بيقول مين بياكل الديسك.
   try {
