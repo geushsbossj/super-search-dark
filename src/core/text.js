@@ -156,9 +156,15 @@ export const catHeader = (label, n) => `${label} — ${n}:`;
 export const reviewHeader = (n) =>
   `${n} ملف اسمه مش واضح. صلّح الاسم بـ:\n/rename الكود الاسم الصح\n`;
 
-export const stats = (s, now) =>
-  `الفهرس: ${s.total} ملف · ${fmtSize(s.bytes)}\n` +
-  `خلص: ${s.done} · مستني: ${s.pending} · شغال: ${s.working} · فشل: ${s.failed}\n` +
+// ⚠️ الرقم الأول لازم يكون تقدّم الفهرسة، مش حجم المكتبة. "الفهرس: 884 ملف"
+// رقم ثابت (عدد الملفات في القناة) وكان بيبان كأن الشغل واقف عشر ساعات،
+// و"خلص/مستني" تحتيه حالات التصنيف مش حالات القراية.
+export const stats = (s, now, rq = null) =>
+  (rq
+    ? `الفهرسة: ${rq.readFull.n} ملف مقروء · ${rq.listed.n} متسجل بالأسماء (محتواه لسه) · ${rq.pending.n} لسه ما اتلمسش\n` +
+      `من ${s.total} ملف في القناة · ${fmtSize(s.bytes)}\n`
+    : `الفهرس: ${s.total} ملف · ${fmtSize(s.bytes)}\n`) +
+  `القراية: خلص ${s.done} · مستني ${s.pending} · شغال ${s.working} · فشل ${s.failed}\n` +
   (s.categories && s.categories.length
     ? `\n${s.categories.map((c) => `${categoryAr(c.category)}: ${c.n}`).join(' · ')}\n`
     : '') +

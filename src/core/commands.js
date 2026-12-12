@@ -298,7 +298,11 @@ async function handleUpdateInner({ store, messenger, config, origin }, update) {
 
     case '/stats': {
       const s = await store.stats();
-      await messenger.sendText(chatId, T.stats(s, nowSeconds()));
+      // الأرقام اللي بتوصف تقدّم الفهرسة نفسها: مقروء / متسجل بالأسماء /
+      // لسه ما اتلمسش. من غيرها الرد كان بيعرض عدد الملفات الكلي بس.
+      let rq = null;
+      try { rq = await store.realQueue(await getScopeChat(store)); } catch { rq = null; }
+      await messenger.sendText(chatId, T.stats(s, nowSeconds(), rq));
       return;
     }
 
