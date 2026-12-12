@@ -760,7 +760,10 @@ export function createSqlStore(db, options = {}) {
           AND COALESCE(extract_tries, 0) < 3
           AND (extract_error LIKE 'تحميل الملف رجّع 404%'
                -- فشل 7-Zip على اسم بيبدأ بـ @ (كان بيتقرا listfile) — اتصلح بـ -i!
-               OR extract_error LIKE '%listfile%' OR extract_error LIKE '%errno=2%')`,
+               OR extract_error LIKE '%listfile%' OR extract_error LIKE '%errno=2%'
+               -- حد السلسلة الواحدة: الملفات الكبيرة كانت بتفشل قبل ما تتقرا.
+               -- القراءة بقت قطعة قطعة على الديسك، فترجع الطابور.
+               OR extract_error LIKE '%Cannot create a string longer%')`,
       now(),
     );
     const changes = (r) => Number(r?.meta?.changes ?? r?.changes ?? 0);
