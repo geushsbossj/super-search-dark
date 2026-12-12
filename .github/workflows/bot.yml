@@ -227,7 +227,30 @@ jobs:
           # (حصل 3 مرات النهاردة: آخر سطر كان حفظ حالة وبعده سكوت). 6 جيجا
           # بتخلّي نفاد الذاكرة يطلع خطأ مسمّى البوت يقدر يسجّله ويقوم منه.
           NODE_OPTIONS: --max-old-space-size=10240
-        run: node runner/gha.mjs
+        # حارس من برّه العملية: لو الحلقة اتقفلت (نداء متزامن متعلق أو قتل
+        # من الكيرنل) البوت ما بيقدرش يشوف نفسه ولا حارس التعليق جواه بيشتغل،
+        # والتشغيل يفضل ماسك الطابور لحد ما الـ350 دقيقة تخلص. الشل ده بيراقب
+        # اللوج من برّه ويقفل العملية لو مفيش سطر جديد ١٥ دقيقة.
+        run: |
+          set +e
+          LOG=/tmp/reven-run.log
+          node runner/gha.mjs &
+          PID=$!
+          LAST=$(date +%s)
+          SIZE=$(stat -c %s "$LOG" 2>/dev/null || echo 0)
+          while kill -0 "$PID" 2>/dev/null; do
+            sleep 30
+            NOW=$(date +%s)
+            NEW=$(stat -c %s "$LOG" 2>/dev/null || echo 0)
+            if [ "$NEW" != "$SIZE" ]; then SIZE=$NEW; LAST=$NOW; fi
+            if [ $((NOW - LAST)) -ge 900 ]; then
+              echo "::warning::مفيش سطر جديد في اللوج من ١٥ دقيقة — البوت متعلق، بنقفله عشان التشغيل اللي بعده يقوم"
+              kill -9 "$PID" 2>/dev/null
+              break
+            fi
+          done
+          wait "$PID"
+          exit $?
 
       # تنضيف: السيرفر المحلي بيحط الملفات الكبيرة على الديسك
       - name: تنضيف
