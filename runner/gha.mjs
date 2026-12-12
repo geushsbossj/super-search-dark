@@ -12,7 +12,7 @@
 //  بالتحديثات 24 ساعة، والـ offset محفوظ جوه الداتابيز نفسها.
 // ═══════════════════════════════════════════════════════════════════════
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { recoverChannelFiles } from './recover.mjs';
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';

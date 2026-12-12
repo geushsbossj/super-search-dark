@@ -58,7 +58,12 @@ export async function recoverChannelFiles({ chatId, token, app, store, log = () 
       // بنرجّعه الطابور. من غير ده الاسترجاع بيقول "دخل الطابور" والطابور فاضي.
       try {
         const row = await store.itemByUniqueId?.(uniq);
-        if (row && row.text_status !== 'done') {
+        // ⚠️ 'listed' مش "نصه ما اتعملش": الملف ده اتسجل اسمه وقايمة اللي جوّه
+        // ومستني القراية الكاملة في دوره. رجوعه للطابور هنا كان بيمسح الحالة
+        // ويرجّع نفس الملفات تتنزّل من الأول كل تشغيل — نفس العشرة ملفات
+        // بتتنزّل ٣٠٠ ميجا كل مرة وما حدش بيتقدّم.
+        const needsQueue = row && row.text_status !== 'done' && row.text_status !== 'listed';
+        if (needsQueue) {
           if (await store.requeueExtract?.(row.uid, chatId)) requeued += 1;
         } else if (row && row.text_status === 'done' && !Number(row.corpus_at) && Number(row.lines) > 0) {
           await store.requeueCorpus?.([row.uid]);

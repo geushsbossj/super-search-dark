@@ -56,6 +56,14 @@ check('الأرشيف بقى listed', (await st(zipA)).text_status === 'listed')
 check('الأرشيف ما بقاش done', (await st(zipA)).text_status !== 'done');
 check('بوابة المرحلة لسه مفتوحة لواحد', (await store.archivePending(ARCHIVE_EXT, CHAT)).n === 1);
 
+// ── الاسترجاع (recover) ما يرجّعش المتسجل بالأسماء للطابور ──
+// ده اللي كان بيخلّي نفس الملفات تتنزّل من الأول كل تشغيل.
+const backToQueue = await store.requeueExtract(zipA, CHAT);
+check('الاسترجاع ما بيرجّعش المتسجل بالأسماء', backToQueue === false && (await st(zipA)).text_status === 'listed', String(backToQueue));
+await store.ingestText(zipB, { status: 'failed', text_chars: 0, extracted_at: now });
+const retried = await store.requeueExtract(zipB, CHAT);
+check('الاسترجاع لسه بيرجّع اللي فشل', retried === true && (await st(zipB)).text_status === 'queued', String(retried));
+
 // ── المرور الكامل بيرجع للمتسجل بالأسماء (حتى لو نصه في الكوربس) ──
 await store.markCorpus(zipA);
 const full = await store.takeJobs(10, CHAT);

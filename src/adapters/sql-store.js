@@ -184,7 +184,7 @@ export function createSqlStore(db, options = {}) {
     const res = await run(
       `UPDATE items SET text_status = 'queued', extract_error = NULL, retry_after = 0,
               attempts = 0, updated_at = ?${chatId ? ', chat_id = ?' : ''}
-        WHERE uid = ? AND COALESCE(text_status, '') <> 'done'`,
+        WHERE uid = ? AND COALESCE(text_status, '') NOT IN ('done', 'listed')`,
       ...(chatId ? [now(), Number(chatId), String(uid)] : [now(), String(uid)]),
     );
     return Number(res?.meta?.changes ?? res?.changes ?? 0) > 0;
