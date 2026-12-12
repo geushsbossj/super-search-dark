@@ -76,13 +76,22 @@ export async function workUnit(item, ctx) {
 
   // بعد التصنيف: هل الملف ده محتاج نص من جواه؟
   // لو أيوه بنحطه في طابور الـ extractor، ولو لأ بنسجل السبب.
+  //
+  // ⚠️ ما نمسحش حالة نص اتقدمت: التصنيف بيتنفذ تاني على ملفات قديمة (الاسترجاع،
+  // وإعادة الطابور، وأي مسار بيحط الصف 'pending' من جديد). قبل كده كان كل
+  // تصنيف بيصفّر الحالة: 'listed' بترجع 'queued' والنص والعدّاد بيتصفروا —
+  // فنفس الملفات كانت بتتنزّل وتتفهرس من الأول كل تشغيل، والعدّاد واقف.
+  // 'done' و'listed' معناهم إن الاستخراج اتعمل أو مستني دوره: سيبهم.
+  const progressed = ['done', 'listed'].includes(String(item.text_status || ''));
   const plan = planExtraction({ ...item, ...c }, ctx.config?.maxDownloadBytes);
-  await ctx.store.ingestText(item.uid, {
-    status: plan.status,
-    error: plan.reason || null,
-    text_excerpt: '',
-    text_chars: 0,
-  });
+  if (!progressed) {
+    await ctx.store.ingestText(item.uid, {
+      status: plan.status,
+      error: plan.reason || null,
+      text_excerpt: '',
+      text_chars: 0,
+    });
+  }
 
   return {
     done: true,
