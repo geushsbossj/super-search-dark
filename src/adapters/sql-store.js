@@ -226,16 +226,35 @@ export function createSqlStore(db, options = {}) {
 
   // الملفات اللي نصها مستني استخراج وحالتها 'done' (اتأجلت في النسخ القديمة
   // ومحدش رجّعها): بترجع الطابور بدل ما تفضل مركونة للأبد.
+  // ⚠️ حلقة: نفس الملفات بترجع كل دورة.
+  // الشرط (status='done' والنص لسه مستني) بيفضل صح بعد الترجيع، فالدالة كانت
+  // بترجّع **نفس أول ٦٠ صف** كل ٣٠ ثانية: التصنيف بيخلّصهم، الترجيع بيرجّعهم،
+  // وهكذا للأبد — ونصّهم ما بيتقراش أصلًا. اتشافت في التشغيل 49091182568
+  // وفي تشغيل القياس: "تصنيف: خلّص 60 ملف" و"♻️ 60 ملف ... رجع الطابور"
+  // كل نص دقيقة.
+  // الإصلاح: عدّاد محاولات (ticks) + تأجيل ١٠ دقايق بدل صفر، وبعد ٦ محاولات
+  // الملف بيتعلّم فاشل بسبب مكتوب — يبان في الأرقام بدل ما يلفّ في الخفاء.
   async function requeueStranded(limit = 40) {
     const t = now();
+    const MAX_TICKS = Math.max(1, Number(process.env.STRANDED_MAX_TICKS || 6));
+    const DELAY = Math.max(0, Number(process.env.STRANDED_DELAY_SECONDS || 600));
+    await run(
+      `UPDATE items SET text_status = 'failed', extract_error = 'stranded: النص ما اتخزنش بعد محاولات', updated_at = ?
+        WHERE status = 'done' AND text_status IN ('queued', 'coverage') AND COALESCE(ticks, 0) >= ?`,
+      t,
+      MAX_TICKS,
+    );
     const res = await run(
-      `UPDATE items SET status = 'pending', retry_after = 0, locked_at = NULL, updated_at = ?
+      `UPDATE items SET status = 'pending', retry_after = ?, locked_at = NULL, ticks = COALESCE(ticks, 0) + 1, updated_at = ?
         WHERE id IN (
           SELECT id FROM items
            WHERE status = 'done' AND text_status IN ('queued', 'coverage')
-           ORDER BY id ASC LIMIT ?
+             AND COALESCE(ticks, 0) < ?
+           ORDER BY COALESCE(ticks, 0) ASC, COALESCE(updated_at, 0) ASC LIMIT ?
         )`,
+      t + DELAY,
       t,
+      MAX_TICKS,
       Number(limit) || 40,
     );
     return Number(res?.meta?.changes ?? res?.changes ?? 0);
