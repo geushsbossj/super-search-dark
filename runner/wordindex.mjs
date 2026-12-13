@@ -31,6 +31,13 @@ export function createWordIndexStore({ download = null, upload = null, list = nu
   const pieces = new Set();
   const dirty = new Set();
   const versionOf = new Map();
+  // ⚠️ سقف الخريطة: V8 بيرمي "Map maximum size exceeded" عند ~16.7 مليون
+  // مفتاح، والخريطة كانت بتوصل السقف ده في نص البناء — فالقطعة كلها كانت
+  // بتتحسب فاشلة (والبصمة بتاعتها كمان، لأن الاتنين في نفس المحاولة).
+  // السقف هنا أقل من سقف V8 بكتير، وبعد ما نوصلها البصمات هي اللي بتحمل
+  // الشغل: البصمة بتجاوب "القطعة دي فيها الكلمة؟" من غير خريطة كلمات.
+  const MAX_WORDS = Math.max(1000, Number(process.env.WI_MAX_WORDS || 4000000) || 4000000);
+  let truncated = false;
 
   function absorb(buf, label, metaOnly = false) {
     const obj = JSON.parse(gunzipSync(buf).toString('utf8'));
@@ -40,9 +47,13 @@ export function createWordIndexStore({ download = null, upload = null, list = nu
       // بـ out of memory. الكلمات بتحتاجها بس لما الفتح الانتقائي يتشغّل.
       if (!metaOnly) {
         let set = byWord.get(word);
-        if (!set) { set = new Set(); byWord.set(word, set); }
-        for (const n of ids) set.add(Number(n));
+        if (!set) {
+          if (byWord.size >= MAX_WORDS) truncated = true;
+          else { set = new Set(); byWord.set(word, set); }
+        }
+        if (set) for (const n of ids) set.add(Number(n));
       }
+      // تتبّع القطع مش بيكبر مع الكلمات: بيفضل شغال حتى لو الخريطة وقفت.
       for (const n of ids) pieces.add(Number(n));
     }
     const m = nameRe.exec(String(label));
@@ -91,7 +102,13 @@ export function createWordIndexStore({ download = null, upload = null, list = nu
     let added = 0;
     for (const w of words) {
       let set = byWord.get(w);
-      if (!set) { set = new Set(); byWord.set(w, set); }
+      if (!set) {
+        // السقف: الكلمة الجديدة مش بتتضاف، بس القطعة بتتسجل كإن ليها فهرس
+        // والبصمة بتغطيها. من غير الحاجز ده الدالة بترمي، والقطعة بتتحسب
+        // فاشلة هي وبصمتها.
+        if (byWord.size >= MAX_WORDS) { truncated = true; continue; }
+        set = new Set(); byWord.set(w, set);
+      }
       set.add(num);
       added += 1;
     }
@@ -124,5 +141,5 @@ export function createWordIndexStore({ download = null, upload = null, list = nu
     return n;
   }
 
-  return { loadAll, has, piecesFor, addPiece, save, size: () => pieces.size, words: () => byWord.size, _byWord: byWord };
+  return { loadAll, has, piecesFor, addPiece, save, size: () => pieces.size, words: () => byWord.size, truncated: () => truncated, maxWords: MAX_WORDS, _byWord: byWord };
 }

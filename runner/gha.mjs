@@ -674,6 +674,10 @@ async function main() {
   });
   const wiReady = wiStore.loadAll({ metaOnly: String(process.env.CORPUS_SELECTIVE || '') !== '1' }).then((r) => {
     log(`📚 فهرس كلمات: ${r.words} كلمة · ${r.pieces} قطعة من ${r.blocks} ملف`);
+    if (wiStore.truncated && wiStore.truncated()) {
+      // الخريطة وقفت عند السقف: الاختيار بيكمل بالبصمات، ولازم يبان في اللوج.
+      log(`⚠️ فهرس الكلمات: الخريطة وقفت عند ${wiStore.maxWords} كلمة — البصمات بتكمّل اختيار القطع`);
+    }
     return r;
   }).catch((err) => {
     log(`⚠️ فهرس الكلمات: التحميل فشل — ${String(err?.message || err).slice(0, 100)}`);
