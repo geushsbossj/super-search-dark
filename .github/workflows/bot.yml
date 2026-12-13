@@ -199,7 +199,7 @@ jobs:
           POLL: ${{ inputs.poll || '' }}
           STATE_BRANCH: ${{ inputs.state_branch || '' }}
           # مؤقت: قياس الكلمتين في كل لفة لحد ما الرقم الحقيقي يتسجل.
-          SEARCH_SELFTEST: ${{ inputs.search_selftest || 'طماطم|طماطمايه' }}
+          SEARCH_SELFTEST: ${{ inputs.search_selftest || '' }}
           # سقف القياس بس. الشات بيمرّر سقفه بنفسه من الكود، فرفع الرقم هنا
           # ما بيبطّئش ردود المستخدم.
           CORPUS_SEARCH_PIECES: ${{ inputs.search_pieces || '' }}
