@@ -788,7 +788,14 @@ export async function searchAndReply({ store, messenger, chatId, search = smartS
           messenger.log?.(`بحث/قطع: ${Date.now() - tPieces} مللي · ${Number(pieces?.opened) || 0} قطعة · ${mb} ميجا · ${Number(pieces?.candidates) || 0} مرشح${pieces?.capped ? ' (سقف)' : ''}`);
         } catch { /* القياس مش قاتل */ }
       }
+      // قياس المسح نفسه (بعد ما القطع بقت مفتوحة): ده اللي بيفرّق بين
+      // «التنزيل» و«البحث جوّه القطع» — اتنين زمن مختلفين تمامًا.
+      const tScan = Date.now();
       lineHits = store.corpus.search(full.tokens, { limit: 8, weights: full.weights });
+      try {
+        const segs = store.corpus._segments ? store.corpus._segments.length : 0;
+        messenger.log?.(`بحث/مسح: ${Date.now() - tScan} مللي · ${segs} قطعة مفتوحة · ${lineHits.length} سطر`);
+      } catch { /* القياس مش قاتل */ }
     }
   } catch { lineHits = []; }
   // ── الرد = الترتيب ──
