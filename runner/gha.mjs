@@ -1386,6 +1386,34 @@ async function main() {
   setInterval(async () => {
     try {
       const st = await store.stats();
+      // ── زمن الرد اللي المستخدم بيحسه ──
+      // مرة واحدة في التشغيل لما LATENCY_SELFTEST يتظبط. بيمشي على
+      // searchAndReply نفسها: نفس سقف قطع الشات ونفس بناء ملف النتائج.
+      // الإرسال على messenger وهمي، فمفيش رسالة بتتبعت لحد ومفيش اسم ملف
+      // ولا كويري في اللوج (اللوج ده عام). جولة باردة وجولة دافية.
+      if (!latencyTested && String(env.LATENCY_SELFTEST || '').trim()) {
+        latencyTested = true;
+        try {
+          await awaitIndexes([wiReady, fpReady], { log });
+          // الكوربس نفسه لازم يكون اتحمّل: القياس على كوربس نصّه محمّل بيدي
+          // رقم سريع وكدّاب — نفس الغلطة اللي مسبار البحث القديم عملها.
+          try { await corpusLoading; } catch { /* الفشل بيتقال في اللوج */ }
+          const owner = Number(await store.getSetting('owner_id')) || 0;
+          const lat = await measureChatLatency({ store, searchAndReply, chatId: owner, scope, n: 3, rounds: 2, log });
+          if (!lat.ok) log(`⏱ زمن الرد: اتوقف — ${lat.reason}`);
+          // الرقم لازم يتقرا من برّه قبل نهاية التشغيل: لوج Actions مش بيتحمّل
+          // غير بعد ما الـ job يخلص (ساعة كاملة). بنكتبه ملف صغير على فرع
+          // الحالة زي النبضة — أرقام بس، مفيش أي اسم ملف. النبضة اللي بعدها
+          // بتاخده معاها في نفس الدفع.
+          try {
+            const rows = (lat.results || []).map((r) => `جولة ${r.round} · استعلام ${r.i} · ${r.ms} مللي · ${r.total === null ? '؟' : r.total} نتيجة · ${r.bytes} بايت${r.err ? ` · فشل: ${r.err}` : ''}`);
+            writeFileSync(join(STATE_DIR, 'latency.txt'), `${new Date().toISOString()}\n${rows.join('\n')}\n`);
+            git(['add', '-f', 'latency.txt'], STATE_DIR);
+          } catch { /* مش قاتل — الرقم موجود في اللوج برضه */ }
+        } catch (err) {
+          log(`⏱ زمن الرد فشل: ${String(err?.message || err).slice(0, 120)}`);
+        }
+      }
       // ── اختبار بحث حقيقي على الفهرس اللي اتحمّل ──
       // بيدور بنفس محرك البحث بتاع البوت، وبيسجّل عدد النتايج ومقتطف من أول
       // نتيجة. من غير أي اسم ملف (أسماء كتبه مش بتتحط في اللوج).
@@ -1490,34 +1518,6 @@ async function main() {
           }
         } catch (err) {
           log(`بحث اختبار فشل: ${String(err?.message || err).slice(0, 120)}`);
-        }
-      }
-      // ── زمن الرد اللي المستخدم بيحسه ──
-      // مرة واحدة في التشغيل لما LATENCY_SELFTEST يتظبط. بيمشي على
-      // searchAndReply نفسها: نفس سقف قطع الشات ونفس بناء ملف النتائج.
-      // الإرسال على messenger وهمي، فمفيش رسالة بتتبعت لحد ومفيش اسم ملف
-      // ولا كويري في اللوج (اللوج ده عام). جولة باردة وجولة دافية.
-      if (!latencyTested && String(env.LATENCY_SELFTEST || '').trim()) {
-        latencyTested = true;
-        try {
-          await awaitIndexes([wiReady, fpReady], { log });
-          // الكوربس نفسه لازم يكون اتحمّل: القياس على كوربس نصّه محمّل بيدي
-          // رقم سريع وكدّاب — نفس الغلطة اللي مسبار البحث القديم عملها.
-          try { await corpusLoading; } catch { /* الفشل بيتقال في اللوج */ }
-          const owner = Number(await store.getSetting('owner_id')) || 0;
-          const lat = await measureChatLatency({ store, searchAndReply, chatId: owner, scope, n: 3, rounds: 2, log });
-          if (!lat.ok) log(`⏱ زمن الرد: اتوقف — ${lat.reason}`);
-          // الرقم لازم يتقرا من برّه قبل نهاية التشغيل: لوج Actions مش بيتحمّل
-          // غير بعد ما الـ job يخلص (ساعة كاملة). بنكتبه ملف صغير على فرع
-          // الحالة زي النبضة — أرقام بس، مفيش أي اسم ملف. النبضة اللي بعدها
-          // بتاخده معاها في نفس الدفع.
-          try {
-            const rows = (lat.results || []).map((r) => `جولة ${r.round} · استعلام ${r.i} · ${r.ms} مللي · ${r.total === null ? '؟' : r.total} نتيجة · ${r.bytes} بايت${r.err ? ` · فشل: ${r.err}` : ''}`);
-            writeFileSync(join(STATE_DIR, 'latency.txt'), `${new Date().toISOString()}\n${rows.join('\n')}\n`);
-            git(['add', '-f', 'latency.txt'], STATE_DIR);
-          } catch { /* مش قاتل — الرقم موجود في اللوج برضه */ }
-        } catch (err) {
-          log(`⏱ زمن الرد فشل: ${String(err?.message || err).slice(0, 120)}`);
         }
       }
       log(`نبضة: ${st.total} ملف · مستني ${st.pending} · شغال ${st.working} · نص في الطابور ${st.text.queued} · ${memLine(process.memoryUsage(), { free: freemem(), total: totalmem() })}`);
