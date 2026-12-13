@@ -145,7 +145,7 @@ export const RESULTS_HEADER = {
 };
 
 export const findNone = (q) =>
-  `مفيش حاجة قريبة من "${short(q, 30)}" خالص.\nجرّب كلمة واحدة من الاسم، أو رقم، أو اكتب /list تشوف آخر اللي عندك.`;
+  `مفيش نتيجة لـ "${short(q, 30)}".\nجرّب كلمة واحدة من الاسم، أو رقم، أو اكتب /list تشوف آخر اللي عندك.`;
 
 export const listHeader = (n) => `آخر ${n}:`;
 

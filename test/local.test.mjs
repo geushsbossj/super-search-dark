@@ -415,7 +415,7 @@ async function main() {
   check('/find بكلمة ناقصة', t.includes(uid5), t);
 
   t = await textThen(msgText('/find qqqqqqqq'));
-  check('/find مفيش نتايج → رسالة مفيدة', t.includes('مفيش حاجة قريبة'), t);
+  check('/find مفيش نتايج → رسالة مفيدة', t.includes('مفيش نتيجة'), t);
 
   t = await textThen(msgText('/cat كورس'));
   check('/cat بيرجع التصنيف', t.includes(uid2) && t.includes(uid5), t);

@@ -15,7 +15,9 @@ ensureSchema(store._db.raw, readFileSync(new URL('../schema.sql', import.meta.ur
 const sent = [];
 const messenger = {
   async sendText(chatId, text) { sent.push({ kind: 'text', text }); return { ok: true }; },
-  async sendDocument(chatId, doc) { sent.push({ kind: 'doc', ...doc }); return { ok: true }; },
+  // الرد بقى: العدد في الرسالة والتفاصيل في ملف. فبنفكّ الملف ونحفظ نصه
+  // عشان الاختبارات تقرا اللي المستخدم بيقراه فعلاً.
+  async sendDocument(chatId, doc) { sent.push({ kind: 'doc', ...doc, text: new TextDecoder().decode(doc.buffer) }); return { ok: true }; },
   async sendItem() { return { ok: true }; },
   async setWebhook() { return { ok: true }; },
 };
@@ -78,7 +80,7 @@ check('stats work', st.total === 1, JSON.stringify(st));
 
 sent.length = 0;
 await app.handleUpdate(msg('/s routers'));
-check('/s replies with the file name', sent.some((s) => s.kind === 'text' && s.text.includes('networks 2024')), JSON.stringify(sent.map((s) => s.kind)));
+check('/s replies with the file name', sent.some((s) => String(s.text || '').includes('networks 2024')), JSON.stringify(sent.map((s) => s.kind)));
 sent.length = 0;
 await app.handleUpdate(msg('/ip 192.168.1.9'));
 check('/ip replies', sent.length > 0 && !/مفيش/.test(sent.map((x) => x.text).join(' ')), JSON.stringify(sent.map((x) => x.text?.slice(0, 40))));
@@ -124,7 +126,7 @@ const capped = { ...store, countMatches: async () => 500 };
 sent.length = 0;
 await searchAndReply({ store: capped, messenger, chatId: OWNER }, 'routers', null);
 const cappedText = sent.map((x) => String(x.text || x.caption || '')).join('\n');
-check('الرد مرتب ومحدود مش إعلان عدد', /أقرب/.test(cappedText) && !/500/.test(cappedText), cappedText.slice(0, 120));
+check('الرد عدد حقيقي مش سقف الفهرس', /\d+ نتيجة/.test(cappedText) && !/500/.test(cappedText), cappedText.slice(0, 120));
 check('القايمة المقصوصة ما بتقولش "كلها في الملف"', !/كلها في الملف/.test(cappedText), cappedText.slice(0, 120));
 sent.length = 0;
 await searchAndReply({ store, messenger, chatId: OWNER }, 'routers', null);
@@ -139,7 +141,7 @@ ensureSchema(store2._db.raw, readFileSync(new URL('../schema.sql', import.meta.u
 const sent2 = [];
 const messenger2 = {
   async sendText(chatId, text) { sent2.push({ kind: 'text', text }); return { ok: true }; },
-  async sendDocument(chatId, doc) { sent2.push({ kind: 'doc', ...doc }); return { ok: true }; },
+  async sendDocument(chatId, doc) { sent2.push({ kind: 'doc', ...doc, text: new TextDecoder().decode(doc.buffer) }); return { ok: true }; },
   async sendItem() { return { ok: true }; },
   async setWebhook() { return { ok: true }; },
 };

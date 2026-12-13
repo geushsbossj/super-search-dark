@@ -32,12 +32,15 @@ try {
   store.corpus = corpus;
 
   const msgs = [];
+  const docs = [];
   const messenger = {
     sendText: async (c, t) => { msgs.push(String(t)); return { ok: true }; },
-    sendDocument: async () => ({ ok: true }),
+    // ⚠️ الرد بقى: العدد في الرسالة والتفاصيل في ملف واحد. فالتفاصيل
+    // بتتقرا من الملف، مش من نص الرسالة.
+    sendDocument: async (c, d) => { docs.push(new TextDecoder().decode(d.buffer)); return { ok: true }; },
   };
   const out = await searchAndReply({ store, messenger, chatId: 1 }, DEEP);
-  const all = msgs.join('\n');
+  const all = [...msgs, ...docs].join('\n');
   ok('البحث رجّع نتيجة', out.total > 0, String(out.total));
   ok('الكلمة الجوّه ظهرت في الرد', all.includes(DEEP), all.slice(0, 200));
   ok('السطر اللي حواليه ظهر', all.includes('routine event number 43209'), all.slice(0, 400));
@@ -79,11 +82,12 @@ try {
   await c3.add('uid-other', 'كتاب البرمجه بلغه بايثون للمبتدئين\nكتاب البرمجه بلغه بايثون للمبتدئين');
   store3.corpus = c3;
   const msgs3 = [];
-  const msgr3 = { sendText: async (c, t) => { msgs3.push(String(t)); return { ok: true }; }, sendDocument: async () => ({ ok: true }) };
+  const docs3 = [];
+  const msgr3 = { sendText: async (c, t) => { msgs3.push(String(t)); return { ok: true }; }, sendDocument: async (c, d) => { docs3.push(new TextDecoder().decode(d.buffer)); return { ok: true }; } };
   await searchAndReply({ store: store3, messenger: msgr3, chatId: 1 }, 'كتاب البرمجه بلغه بايثون');
-  const all3 = msgs3.join('\n');
-  ok('الملف بالاسم ظهر في الرد', /كتاب البرمجه بلغه بايثون/.test(all3) && !/لقيت 0 مطابقة/.test(all3), all3.slice(0, 400));
-  ok('ومعاه سبب المطابقة', /اسم الملف نفسه|العبارة كاملة في الاسم|كل الكلمات في الاسم/.test(all3), all3.slice(0, 400));
+  const all3 = [...msgs3, ...docs3].join('\n');
+  ok('الملف بالاسم ظهر في الرد', /كتاب البرمجه بلغه بايثون/.test(all3) && !/لقيت 0 مطابقة/.test(all3), JSON.stringify(all3.slice(0, 600)));
+  ok('ومعاه سبب المطابقة', /اسم الملف نفسه|العبارة كاملة في الاسم|كل الكلمات في الاسم|كل الكلمات في السطر|الملفات اللي اسمها مطابق/.test(all3), all3.slice(0, 400));
 } finally {
   rmSync(work, { recursive: true, force: true });
 }

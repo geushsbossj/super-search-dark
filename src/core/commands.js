@@ -747,7 +747,7 @@ export async function indexNew({ store, messenger }, chatId) {
   return { queued: need.length };
 }
 
-export async function searchAndReply({ store, messenger, chatId }, query, kinds = null) {
+export async function searchAndReply({ store, messenger, chatId, search = smartSearch }, query, kinds = null) {
   const FULL = 1000;
   // رد فوري قبل أي حاجة: مفيش رسالة من غير جواب
   const q = String(query || '').trim();
@@ -761,7 +761,7 @@ export async function searchAndReply({ store, messenger, chatId }, query, kinds 
   // نطاق البحث = نطاق الفهرس. لو فيه قناة متثبتة، مفيش حاجة من براها بتظهر.
   const scope = await getScopeChat(store);
   const scopeFilters = scope ? { chat_id: scope } : {};
-  const full = await smartSearch(store, query, { limit: FULL, answerLimit: 8, kinds, filters: scopeFilters });
+  const full = await search(store, query, { limit: FULL, answerLimit: 8, kinds, filters: scopeFilters });
   // ── كوربس النص الكامل ──
   // البحث هنا بيدور جوّه كل سطر من كل ملف، مش في أول صفحة منه بس، وكل
   // نتيجة بترجع السطر اللي فيه الكلمة والسطر اللي قبله واللي بعده.
@@ -813,6 +813,37 @@ export async function searchAndReply({ store, messenger, chatId }, query, kinds 
 
   const all = { ...full, items: isEntity ? flattenGroups(full.groups) : [...(full.fileItems || full.items || []), ...flattenGroups(full.groups)] };
   const lines2 = lineHits;
+  // ── شكل الرد: العدد وملف واحد بس ──
+  // البحث بيرد برقم واحد وملف واحد: العدد في الرسالة، وكل التفاصيل جوه
+  // الملف (اسم الملف والسطر اللي فيه الكلمة). مفيش قايمة في الشات، ومفيش
+  // سطر "وفيه كذا نتيجة كمان" — كانوا بيخلوا الرد أطول من الإجابة نفسها.
+  // الاستثناء: البحث في الكيانات (تليفون/باسورد) بيفضل زي ما هو، لأن
+  // الإجابة هي الكيان نفسه، مش ملف يتفتح.
+  if (!isEntity) {
+    await messenger.sendText(chatId, `${total} نتيجة`);
+    let ok = false;
+    if (typeof messenger.sendDocument === 'function') {
+      // الملف لازم يقول نفس رقم الرسالة. قسم الترتيب بيتشال لما يكون فاضي
+      // وفيه سطور مطابقة، وإلا الملف بيقول "٢ نتيجة" وبعده "لقيت ٠ مطابقة".
+      const rankedBody = toFileText(all, total);
+      // الترتيب من غير ولا سطر مطابق: بدل ما نكتب "لقيت ٠ مطابقة" تحت رقم
+      // فوقه ٢، بنكتب أسماء الملفات اللي طلعت بالاسم. الملف ما يناقضش نفسه.
+      const emptyRanked = /^لقيت 0 مطابقة/.test(rankedBody);
+      const nameList = emptyRanked && (all.items || []).length
+        ? `الملفات اللي اسمها مطابق:\n${(all.items || []).map((it, i) => `${i + 1}. ${it.clean_title || it.title}`).join('\n')}\n`
+        : '';
+      const body = `${total} نتيجة\n${corpusFileText(lines2)}${emptyRanked ? nameList : rankedBody}`;
+      const sent = await messenger.sendDocument(chatId, {
+        buffer: new TextEncoder().encode(body),
+        filename: `results-${String(query).replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 30)}.txt`,
+      });
+      ok = Boolean(sent?.ok);
+      if (!ok) {
+        try { await store.log('error', 'results_file_failed', String(sent?.description || 'من غير سبب').slice(0, 300)); } catch { /* اللوج مش قاتل */ }
+      }
+    }
+    return { total, file: ok };
+  }
   const msgs = answerMessages(answer, lineByUid, 3800, { tokens: full.tokens, query });
   for (const msg of msgs) await messenger.sendText(chatId, msg);
   // لو فيه مطابقات حقيقية أكتر من اللي اتعرض، بنقول كده في سطر واحد — عشان
