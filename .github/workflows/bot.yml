@@ -41,6 +41,9 @@ on:
       search_selftest:
         description: 'كويري بحث بيتجرب مرة واحدة بعد تحميل الفهرس (سيبها فاضية في التشغيل العادي)'
         required: false
+      search_pieces:
+        description: 'سقف القطع لكل استعلام في القياس (فاضي = 60). البحث في الشات ليه سقفه لوحده.'
+        required: false
       state_branch:
         description: 'فرع الحالة (فاضي = حسب الشريحة)'
         required: false
@@ -197,6 +200,9 @@ jobs:
           STATE_BRANCH: ${{ inputs.state_branch || '' }}
           # مؤقت: قياس الكلمتين في كل لفة لحد ما الرقم الحقيقي يتسجل.
           SEARCH_SELFTEST: ${{ inputs.search_selftest || 'طماطم|طماطمايه' }}
+          # سقف القياس بس. الشات بيمرّر سقفه بنفسه من الكود، فرفع الرقم هنا
+          # ما بيبطّئش ردود المستخدم.
+          CORPUS_SEARCH_PIECES: ${{ inputs.search_pieces || '' }}
           # ── البحث لازم يشوف الفهرس كله، مش اللي اتحمّل صدفة ──
           # من غير CORPUS_SELECTIVE البوت بيدوّر في القطع اللي نزّلتها اللفة
           # بس (٣٠ ثانية للقطعة، لفة ساعة) — يعني شريحة صغيرة من ٣٠٩٦ قطعة.
