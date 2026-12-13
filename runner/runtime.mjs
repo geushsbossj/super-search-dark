@@ -30,6 +30,7 @@ import { setOcrMode, takeOcrPages } from '../extractor/ocr.mjs';
 import { shouldKeepServerCopy } from '../src/core/cache-policy.mjs';
 import { createRetainedCopies } from './retained.mjs';
 import { createSpaceGuard } from './space-guard.mjs';
+import { shouldSweepCorpusDir } from './corpus-sweep.mjs';
 
 // اللوج بيمشي على stdout بتاع GitHub Actions والريبو عام، فأي حد بيقرا
 // الـ Actions بيشوفه. بنطبع نوع المشكلة بس مش نصها: رسالة 7-Zip مثلًا فيها
@@ -271,6 +272,7 @@ export function createRuntime(envIn) {
   // مسح دوري مستقل عن ضيق المساحة: الكاش بيكبر مع الوقت، ولو استنينا
   // الأرضية يبقى بنوصلها كل مرة. كل ٥ دقايق بنشيل أي نسخة سيرفر أقدم من
   // ١٠ دقايق — الملف اللي بيتنزّل دلوقتي عمره أقل من كده، فما بيتلمسش.
+  let lastSweepSkipLog = 0;
   try {
     setInterval(() => {
       try {
@@ -280,26 +282,37 @@ export function createRuntime(envIn) {
       // مجلد الفهرس نفسه: الدفعة بعد ما تترفع مالهاش لازمة على الديسك،
       // وبيانات الشغل بتثبت إنه بياكل ١٥ جيجا في ١٠ دقايق. بنمسح ملفات
       // أقدم من ٢٠ دقيقة وبنسجل الحجم قبل وبعد.
+      // ⚠️ بس لما المساحة تبقى قليلة: القطع دي كاش البحث. المسح بالعمر بس
+      // كان بيمسح الكاش وهو شغال (استعلام دافي خد ١٦ دقيقة بدل ثواني،
+      // والديسك فيه ١١٦ جيجا فاضي). تحت الحد بننضّف زي الأول.
       try {
         const dir = String(process.env.CORPUS_DIR || '/tmp/reven-corpus');
-        const before = dirBytes(dir);
-        let n = 0;
-        const walk = (d, depth) => {
-          if (depth > 2) return;
-          let ns = [];
-          try { ns = readdirSync(d, { withFileTypes: true }); } catch { return; }
-          for (const x of ns) {
-            const f2 = join(d, x.name);
-            if (x.isDirectory()) { walk(f2, depth + 1); continue; }
-            let st = null;
-            try { st = statSync(f2); } catch { continue; }
-            if (Date.now() - st.mtimeMs < 20 * 60 * 1000) continue;
-            try { unlinkSync(f2); n += 1; } catch { /* مش مشكلة */ }
+        const freeNow = freeDiskBytes('/tmp');
+        if (!shouldSweepCorpusDir({ freeBytes: freeNow })) {
+          if (Date.now() - lastSweepSkipLog > 30 * 60 * 1000) {
+            lastSweepSkipLog = Date.now();
+            log(`🧊 مجلد الفهرس: ${Math.round(Number(freeNow) / 1048576)} ميجا فاضي — القطع بتفضل كاش للبحث`);
           }
-        };
-        walk(dir, 0);
-        const after = dirBytes(dir);
-        if (n) log(`  🧹 مجلد الفهرس: ${n} ملف · ${Math.round(before / 1048576)} → ${Math.round(after / 1048576)} ميجا`);
+        } else {
+          const before = dirBytes(dir);
+          let n = 0;
+          const walk = (d, depth) => {
+            if (depth > 2) return;
+            let ns = [];
+            try { ns = readdirSync(d, { withFileTypes: true }); } catch { return; }
+            for (const x of ns) {
+              const f2 = join(d, x.name);
+              if (x.isDirectory()) { walk(f2, depth + 1); continue; }
+              let st = null;
+              try { st = statSync(f2); } catch { continue; }
+              if (Date.now() - st.mtimeMs < 20 * 60 * 1000) continue;
+              try { unlinkSync(f2); n += 1; } catch { /* مش مشكلة */ }
+            }
+          };
+          walk(dir, 0);
+          const after = dirBytes(dir);
+          if (n) log(`  🧹 مجلد الفهرس: ${n} ملف · ${Math.round(before / 1048576)} → ${Math.round(after / 1048576)} ميجا`);
+        }
       } catch { /* التنضيف مش قاتل */ }
     }, 5 * 60 * 1000).unref?.();
   } catch { /* مش قاتل */ }

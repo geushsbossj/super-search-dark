@@ -47,6 +47,9 @@ on:
       latency_selftest:
         description: '1 = قياس زمن الرد مرة واحدة في التشغيل (سيبها فاضية في التشغيل العادي)'
         required: false
+      cache_probe:
+        description: '1 = قياس كاش ١ جيجا (مؤقت، سيبها فاضية بعد ما الرقم يتسجل)'
+        required: false
       state_branch:
         description: 'فرع الحالة (فاضي = حسب الشريحة)'
         required: false
@@ -89,6 +92,8 @@ jobs:
     env:
       TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
       TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+      # مؤقت: قياس كاش ١ جيجا لحد ما سرعة الاسترجاع تتسجل، وبعدها يتشال.
+      CACHE_PROBE: ${{ inputs.cache_probe || '1' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -159,6 +164,37 @@ jobs:
           docker image prune -af 2>/dev/null || true
           echo "بعد:"
           df -h / /tmp | tail -3
+      # ── قياس كاش القطع: ١ جيجا، عشان سرعة الاسترجاع تبقى رقم مقاس ──
+      # مؤقت. السؤال اللي بيجاوب عليه: لو حجزنا شريحة قطع ساخنة (٤-٦ جيجا)
+      # في كاش بين التشغيلات، الاسترجاع بياخد قد إيه؟ استرجاع ٦ جيجا على
+      # ٣٠ ميجا/ثانية = ٣ دقايق (مفيد)، وعلى ٣ ميجا/ثانية = ٣٣ دقيقة
+      # (أسوأ من التنزيل اللي بيحل محله). الرقم ده هو اللي يقرر.
+      # أول تشغيل بيحفظ، والتشغيل اللي بعده بيستعيد — الوقتين في اللوج.
+      # continue-on-error عشان أي عطل في الكاش ما يوقفش البوت.
+      - name: كاش القطع — استرجاع (قياس)
+        id: cacheprobe
+        if: steps.split.outputs.split != '1' && env.CACHE_PROBE == '1'
+        continue-on-error: true
+        uses: actions/cache@v4
+        with:
+          path: /tmp/cache-probe
+          key: cache-probe-v1-${{ github.run_id }}
+          restore-keys: |
+            cache-probe-v1-
+      - name: كاش القطع — تجهيز ملف القياس
+        if: steps.split.outputs.split != '1' && env.CACHE_PROBE == '1'
+        continue-on-error: true
+        run: |
+          mkdir -p /tmp/cache-probe
+          if [ ! -f /tmp/cache-probe/blob.bin ]; then
+            dd if=/dev/urandom of=/tmp/cache-probe/blob.bin bs=1M count=1024 status=none
+            echo "الكاش كان فاضي — اتعمل ملف ١ جيجا، والحفظ هيحصل بعد الـ job"
+          else
+            echo "الكاش اتسترجع:"
+            ls -l /tmp/cache-probe/blob.bin
+          fi
+          df -h /tmp | tail -1
+
       # ── سيرفر تيليجرام المحلي: بيشيل حد الـ 20 ميجا ──
       # من غير المفتاحين دول البوت بيكمل عادي على السيرفر الرسمي (حد 20 ميجا)،
       # فلو السيرفر ما قامش مفيش حاجة بتقع.
