@@ -319,6 +319,13 @@ export function createCorpus({
   // ── ملف كبير: كل نواة تبني قطعتها لوحدها، والكل بيدخل نفس المانيڤست ──
   // مفيش دمج: البحث أصلاً بيدوّر في كل القطع وبيجمع النتايج.
   async function addSharded(rawUid, text, rawMeta = {}, workers = 0) {
+    // ⚠️ `tSlot` معرّفة في addShardedFromPath بس، وسطر اللوج في آخر الدالة
+    // هنا بيستخدمها — فكل ملف نصه أقل من ٣٢ ميجا كان بيترمي بـ
+    // ReferenceError بعد ما القطع اتعملت واتقفلت وقبل ما الدالة ترجّع
+    // `added`، فالملف ما بيتعلّمش إنه في الكوربس، بيرجع الطابور، ويتقرا
+    // تاني — نفس القراية كل مرة والعدّاد واقف والطابور بيكبر.
+    // هنا مفيش انتظار لدور البناء (مفيش withBuildSlot)، فالرقم صفر.
+    let tSlot = Date.now();
     const beforeSegs = segments.slice();
     const uid = cleanText(rawUid);
     const meta = { ...rawMeta, title: cleanText(rawMeta?.title), ext: cleanText(rawMeta?.ext) };
