@@ -31,7 +31,10 @@ export async function probeSearch(corpus, queries = [], { log = () => {}, limit 
     const open = opened && Number.isFinite(Number(opened.opened)) ? Number(opened.opened) : null;
     // "قطع X/Y" لازم يقول الحقيقة: Y كل القطع اللي فيها الكلمة، X اللي اتقرت
     // فعلاً. لو X < Y الاختيار سأل عن الكل وقرا جزء — وده لازم يبان مش يتخبى.
-    const pieces = cand === null ? '' : ` · قطع ${open || 0}/${cand}${cand > (open || 0) ? ' (سقف القراية)' : ''}`;
+    // Y من فين؟ من فهرس الكلمات (دقيق) ولا من البصمة (تقريبي، فيها إيجابيات
+    // كاذبة)؟ الرقم مش زي الرقم، فلازم يبان.
+    const src = opened && opened.exact ? 'دقيق' : (opened && cand !== null ? 'بصمة' : '');
+    const pieces = cand === null ? '' : ` · قطع ${open || 0}/${cand}${src ? ` ${src}` : ''}${cand > (open || 0) ? ' (سقف القراية)' : ''}`;
     const warn = openErr ? ` · فتح القطع فشل: ${openErr}` : '';
     log(`بحث اختبار: "${one}" · ${hits.length} نتيجة${pieces}${warn} · الترتيب ${top || 'مفيش'}`);
     out.push({ query: one, hits: hits.length, opened: open, candidates: cand, top: hits.slice(0, 5).map((h) => ({ uid: h.uid, ext: h.ext })) });
