@@ -1018,6 +1018,35 @@ export function createSqlStore(db, options = {}) {
 
   // الطابور الحقيقي: اللي لسه ما طلعش منه نص خالص. ده الرقم اللي يتقال
   // للمالك، مش عدد الصفوف المعلّمة 'queued' (اللي بيشمل ملفات متنزّلة خلاص).
+  // تفصيل الحالتين مع بعض: حالة الاستخراج × حالة النص.
+  // ⚠️ السبب: سطر الحالات كان بيطبع «خلص 759» و«مقروء 157» جنب بعض، والفرق
+  // بينهم كان بيتقري كإن ٦٠٠ ملف مضروب عليهم «خلص» وهو ما اتقروش. الحقيقة
+  // إن «خلص» معناها إن شغل الاستخراج خلص (ومرحلة الأسماء بتخلّص برضه)، مش
+  // إن النص اتقرا. السطر ده بيوضّح التقاطع بالأرقام بدل الاستنتاج.
+  async function statusCrossTab(chatId = null, limit = 10) {
+    const scope = chatId ? ' WHERE chat_id = ?' : '';
+    return all(
+      `SELECT COALESCE(status, '?') AS status, COALESCE(text_status, '?') AS text_status, COUNT(*) AS n
+         FROM items${scope}
+        GROUP BY 1, 2 ORDER BY n DESC LIMIT ?`,
+      ...(chatId ? [Number(chatId)] : []),
+      Number(limit) || 10,
+    );
+  }
+
+  // أسباب الفشل: بنقرا رسالة كل ملف فاشل ونجمّعها في تصنيفات في الكود
+  // (errorTag). الأعداد بس، ومفيش أسماء ملفات ولا نص رسالة في اللوج.
+  async function failedItems(chatId = null, limit = 2000) {
+    const scope = chatId ? ' AND chat_id = ?' : '';
+    return all(
+      `SELECT uid, COALESCE(ext, '') AS ext, COALESCE(size, 0) AS size,
+              COALESCE(extract_error, '') AS extract_error, COALESCE(attempts, 0) AS attempts
+         FROM items WHERE status = 'failed'${scope} LIMIT ?`,
+      ...(chatId ? [Number(chatId)] : []),
+      Number(limit) || 2000,
+    );
+  }
+
   async function realQueue(chatId = null) {
     const scope = chatId ? 'AND chat_id = ?' : '';
     const args = chatId ? [Number(chatId)] : [];
@@ -1372,7 +1401,7 @@ export function createSqlStore(db, options = {}) {
     searchCandidates, recent, listRecent, listByCategory, listReview,
     takeJobs, takeListingJobs, takeListedJobs, archivePending, markListedNonArchives, unreadForIndex, nudgeForIndex, ingestText, deferItem, setFileId, requeueTruncated, requeueArchiveFormatErrors, requeueCapped, requeueThinText, corpusMarked, unmarkCorpus, textCharsByUid,
     searchChunks, searchEntities, countMatches, markCorpus, needCorpus, requeueCorpus, requeueStranded, smallCorpusItems, unqueueSmallForCorpus,
-    stats, extBreakdown, charStats, realQueue, queueAge, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped, listUnsupportedSkipped, listPartSet, markPartsJoined, markJoinedPartsAll, countByFileId, scrubErrorTokens,
+    stats, extBreakdown, charStats, statusCrossTab, failedItems, realQueue, queueAge, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped, listUnsupportedSkipped, listPartSet, markPartsJoined, markJoinedPartsAll, countByFileId, scrubErrorTokens,
   };
 }
 

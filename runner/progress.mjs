@@ -17,3 +17,27 @@ export function queueStatesLine(st = {}) {
   return `حالات: إجمالي ${n(st.total)} · استخراج: مستني ${n(st.pending)} · خلص ${n(st.done)} · فشل ${n(st.failed)}`
     + ` · نص: مفيش ${n(t.none)} · في الطابور ${n(t.queued)} · متسجل ${n(t.listed)} · مقروء ${n(t.done)} · متخطى ${n(t.skipped)}`;
 }
+
+// تقاطع الحالتين: حالة الاستخراج × حالة النص.
+// «خلص» لوحدها كانت بتتقري غلط: خلص = شغل الاستخراج خلص (ومرحلة الأسماء
+// بتخلّص)، مش إن النص اتقرا. السطر ده بيقول كل تركيبة بكام ملف.
+export function crossTabLine(rows = [], limit = 6) {
+  const parts = (rows || []).slice(0, limit).map((r) => `${r.status}+${r.text_status} ${Number(r.n)}`);
+  return `تفصيل: ${parts.join(' · ') || 'مفيش'}`;
+}
+
+// أسباب الفشل مجمّعة: العدد لكل سبب، من غير أسماء ولا نص رسائل.
+export function failuresLine(rows = [], tag = (x) => String(x || '؟')) {
+  const by = new Map();
+  for (const r of rows || []) {
+    const k = String(tag(r.extract_error) || '؟');
+    const cur = by.get(k) || { n: 0, bytes: 0 };
+    cur.n += 1;
+    cur.bytes += Number(r.size) || 0;
+    by.set(k, cur);
+  }
+  const parts = [...by.entries()]
+    .sort((a, b) => b[1].n - a[1].n)
+    .map(([k, v]) => `${k} ${v.n} (${Math.round(v.bytes / 1048576)} ميجا)`);
+  return `فشل ${(rows || []).length} ملف: ${parts.join(' · ') || 'مفيش'}`;
+}

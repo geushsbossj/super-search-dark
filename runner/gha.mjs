@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { recoverChannelFiles } from './recover.mjs';
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { createRuntime, ROOT } from './runtime.mjs';
+import { createRuntime, ROOT, errorTag } from './runtime.mjs';
 import { replanUnsupported } from '../src/core/replan.js';
 import { ARCHIVE_EXT } from '../extractor/archive.mjs';
 import { smartSearch } from '../src/core/search.js';
@@ -27,7 +27,7 @@ import { probeSearch, awaitIndexes } from './search-probe.mjs';
 import { measureChatLatency } from './latency-probe.mjs';
 import { searchAndReply } from '../src/core/commands.js';
 import { pushErrorText, makePushQueue } from './push.mjs';
-import { fullTextLine, queueStatesLine } from './progress.mjs';
+import { fullTextLine, queueStatesLine, crossTabLine, failuresLine } from './progress.mjs';
 import { dispatchAndVerify } from '../src/core/chain.js';
 import { freeDiskBytes, redactToken } from '../src/adapters/tg-download.mjs';
 import { memLine } from './mem-line.mjs';
@@ -51,6 +51,7 @@ const LOG_PATH = '/tmp/reven-run.log';
 const SAVE_EVERY_SECONDS = Number(process.env.SAVE_EVERY_SECONDS || 60);
 let searchSelfTested = false; // اختبار بحث حقيقي مرة واحدة بعد تحميل الكوربس
 let latencyTested = false; // قياس زمن الرد مرة واحدة في التشغيل
+let statesDetailed = false; // تفصيل الحالات وأسباب الفشل مرة واحدة في التشغيل
 // سقف الـ job 6 ساعات. بنسيب ربع ساعة عشان الحفظ والتنظيف.
 const LOOP_SECONDS = Number(process.env.LOOP_SECONDS || 20_700); // 5س 45د
 const HARD_CAP_SECONDS = 20_400; // 5س 40د — ما نتعداش الـ 6 ساعات أبداً
@@ -1539,6 +1540,14 @@ async function main() {
           // حالات الملفات كلها على سطر واحد: عشان أي حد يسأل «فين باقي الملفات»
           // يلاقي إجابة من اللوج بدل ما يستنتجها. أرقام بس، مفيش أسماء.
           log(queueStatesLine(st));
+          // مرة واحدة في التشغيل: تقاطع (حالة الاستخراج × حالة النص) وأسباب
+          // الفشل مجمّعة. السؤال اللي بيجاوبوا عليه: الـ«خلص» دي نص مقروء
+          // ولا مرحلة أسماء خلصت؟ والفشل سببه إيه، بالعدد مش بالحكاية.
+          if (!statesDetailed) {
+            statesDetailed = true;
+            try { log(crossTabLine(await store.statusCrossTab(scope), 8)); } catch { /* مش قاتل */ }
+            try { log(failuresLine(await store.failedItems(scope), errorTag)); } catch { /* مش قاتل */ }
+          }
           // الرقم اللي بيتابع منه إن الفهرس بيمتلي: كام ملف نصه جوه الكوربس
           // فعلًا. عدّاد «اتقرا» بينزل لما دفعة ترجع تتقرا تاني (وده مقصود)،
           // فمش هو المقياس — ده.
