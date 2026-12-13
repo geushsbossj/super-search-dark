@@ -1501,6 +1501,9 @@ async function main() {
         latencyTested = true;
         try {
           await awaitIndexes([wiReady, fpReady], { log });
+          // الكوربس نفسه لازم يكون اتحمّل: القياس على كوربس نصّه محمّل بيدي
+          // رقم سريع وكدّاب — نفس الغلطة اللي مسبار البحث القديم عملها.
+          try { await corpusLoading; } catch { /* الفشل بيتقال في اللوج */ }
           const owner = Number(await store.getSetting('owner_id')) || 0;
           const lat = await measureChatLatency({ store, searchAndReply, chatId: owner, scope, n: 3, rounds: 2, log });
           if (!lat.ok) log(`⏱ زمن الرد: اتوقف — ${lat.reason}`);
