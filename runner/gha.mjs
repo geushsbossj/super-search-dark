@@ -25,6 +25,7 @@ import { normalizeForSearch } from '../src/core/normalize.js';
 import { recoveryMinutes, shouldAnnounceRecovery, recoveryMessage } from '../src/core/recovery.js';
 import { probeSearch, awaitIndexes } from './search-probe.mjs';
 import { pushErrorText, makePushQueue } from './push.mjs';
+import { fullTextLine } from './progress.mjs';
 import { dispatchAndVerify } from '../src/core/chain.js';
 import { freeDiskBytes, redactToken } from '../src/adapters/tg-download.mjs';
 import { memLine } from './mem-line.mjs';
@@ -709,6 +710,9 @@ async function main() {
     wiStore,
     log: (m) => console.log(m),
   });
+  // آخر طبع لرقم القراية الكاملة (كل ١٠ دقايق) وآخر قيمة عشان الفرق.
+  let lastFullPrintAt = 0;
+  let lastFullCount = null;
   // ⚠️ مش بنستنى تحميل الكوربس قبل ما نبدأ السحب: تحميل 800 ميجا بياخد
   // دقيقتين، وفي الدقيقتين دول البوت كان أصمّ ومحدش بياخد رد. التحميل بيكمل
   // في الخلفية، والسحب والرد بيبدأوا على طول.
@@ -1486,6 +1490,17 @@ async function main() {
         }
       }
       log(`نبضة: ${st.total} ملف · مستني ${st.pending} · شغال ${st.working} · نص في الطابور ${st.text.queued} · ${memLine(process.memoryUsage(), { free: freemem(), total: totalmem() })}`);
+      // كل ١٠ دقايق: رقم القراية الكاملة مع الفرق عن آخر طبع. من غير كده
+      // الرقم بيطلع مرة واحدة عند البداية، وأي متابعة لازم تستنتجه.
+      if (Date.now() - lastFullPrintAt >= 10 * 60 * 1000) {
+        lastFullPrintAt = Date.now();
+        try {
+          const rq2 = await store.realQueue(scope);
+          const nowFull = Number(rq2?.readFull?.n || 0);
+          log(fullTextLine({ now: nowFull, prev: lastFullCount, listed: rq2?.listed?.n || 0, pending: rq2?.pending?.n || 0 }));
+          lastFullCount = nowFull;
+        } catch { /* السطر مش قاتل */ }
+      }
       // أرقام النطاق بس (مفيش أسماء ملفات: اللوج بيقراه أي حد)
       if (scope) {
         const t = await store.lineTotal(scope);
