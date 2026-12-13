@@ -24,8 +24,10 @@ import { smartSearch } from '../src/core/search.js';
 import { normalizeForSearch } from '../src/core/normalize.js';
 import { recoveryMinutes, shouldAnnounceRecovery, recoveryMessage } from '../src/core/recovery.js';
 import { probeSearch, awaitIndexes } from './search-probe.mjs';
+import { measureChatLatency } from './latency-probe.mjs';
+import { searchAndReply } from '../src/core/commands.js';
 import { pushErrorText, makePushQueue } from './push.mjs';
-import { fullTextLine } from './progress.mjs';
+import { fullTextLine, queueStatesLine } from './progress.mjs';
 import { dispatchAndVerify } from '../src/core/chain.js';
 import { freeDiskBytes, redactToken } from '../src/adapters/tg-download.mjs';
 import { memLine } from './mem-line.mjs';
@@ -48,6 +50,7 @@ const LOG_PATH = '/tmp/reven-run.log';
 // كل دقيقة: أسوأ حاجة نخسرها عند إعادة التشغيل هي دقيقة (وتيليجرام بيعيدها أصلاً)
 const SAVE_EVERY_SECONDS = Number(process.env.SAVE_EVERY_SECONDS || 60);
 let searchSelfTested = false; // اختبار بحث حقيقي مرة واحدة بعد تحميل الكوربس
+let latencyTested = false; // قياس زمن الرد مرة واحدة في التشغيل
 // سقف الـ job 6 ساعات. بنسيب ربع ساعة عشان الحفظ والتنظيف.
 const LOOP_SECONDS = Number(process.env.LOOP_SECONDS || 20_700); // 5س 45د
 const HARD_CAP_SECONDS = 20_400; // 5س 40د — ما نتعداش الـ 6 ساعات أبداً
@@ -1489,6 +1492,31 @@ async function main() {
           log(`بحث اختبار فشل: ${String(err?.message || err).slice(0, 120)}`);
         }
       }
+      // ── زمن الرد اللي المستخدم بيحسه ──
+      // مرة واحدة في التشغيل لما LATENCY_SELFTEST يتظبط. بيمشي على
+      // searchAndReply نفسها: نفس سقف قطع الشات ونفس بناء ملف النتائج.
+      // الإرسال على messenger وهمي، فمفيش رسالة بتتبعت لحد ومفيش اسم ملف
+      // ولا كويري في اللوج (اللوج ده عام). جولة باردة وجولة دافية.
+      if (!latencyTested && String(env.LATENCY_SELFTEST || '').trim()) {
+        latencyTested = true;
+        try {
+          await awaitIndexes([wiReady, fpReady], { log });
+          const owner = Number(await store.getSetting('owner_id')) || 0;
+          const lat = await measureChatLatency({ store, searchAndReply, chatId: owner, scope, n: 3, rounds: 2, log });
+          if (!lat.ok) log(`⏱ زمن الرد: اتوقف — ${lat.reason}`);
+          // الرقم لازم يتقرا من برّه قبل نهاية التشغيل: لوج Actions مش بيتحمّل
+          // غير بعد ما الـ job يخلص (ساعة كاملة). بنكتبه ملف صغير على فرع
+          // الحالة زي النبضة — أرقام بس، مفيش أي اسم ملف. النبضة اللي بعدها
+          // بتاخده معاها في نفس الدفع.
+          try {
+            const rows = (lat.results || []).map((r) => `جولة ${r.round} · استعلام ${r.i} · ${r.ms} مللي · ${r.total === null ? '؟' : r.total} نتيجة · ${r.bytes} بايت${r.err ? ` · فشل: ${r.err}` : ''}`);
+            writeFileSync(join(STATE_DIR, 'latency.txt'), `${new Date().toISOString()}\n${rows.join('\n')}\n`);
+            git(['add', '-f', 'latency.txt'], STATE_DIR);
+          } catch { /* مش قاتل — الرقم موجود في اللوج برضه */ }
+        } catch (err) {
+          log(`⏱ زمن الرد فشل: ${String(err?.message || err).slice(0, 120)}`);
+        }
+      }
       log(`نبضة: ${st.total} ملف · مستني ${st.pending} · شغال ${st.working} · نص في الطابور ${st.text.queued} · ${memLine(process.memoryUsage(), { free: freemem(), total: totalmem() })}`);
       // كل ١٠ دقايق: رقم القراية الكاملة مع الفرق عن آخر طبع. من غير كده
       // الرقم بيطلع مرة واحدة عند البداية، وأي متابعة لازم تستنتجه.
@@ -1499,6 +1527,9 @@ async function main() {
           const nowFull = Number(rq2?.readFull?.n || 0);
           log(fullTextLine({ now: nowFull, prev: lastFullCount, listed: rq2?.listed?.n || 0, pending: rq2?.pending?.n || 0 }));
           lastFullCount = nowFull;
+          // حالات الملفات كلها على سطر واحد: عشان أي حد يسأل «فين باقي الملفات»
+          // يلاقي إجابة من اللوج بدل ما يستنتجها. أرقام بس، مفيش أسماء.
+          log(queueStatesLine(st));
         } catch { /* السطر مش قاتل */ }
       }
       // أرقام النطاق بس (مفيش أسماء ملفات: اللوج بيقراه أي حد)

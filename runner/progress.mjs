@@ -6,3 +6,14 @@ export function fullTextLine({ now = 0, prev = null, listed = 0, pending = 0 } =
   const deltaText = delta === null ? 'أول قراية' : `${delta >= 0 ? '+' : ''}${delta} من آخر طبع`;
   return `📊 قراية كاملة: ${Number(now)} ملف · ${deltaText} · متسجل بالأسماء: ${Number(listed)} · لسه ما اتلمسش: ${Number(pending)}`;
 }
+
+// حالات الملفات كلها على سطر واحد. الحاجة اللي السطر ده بيمنعها: إن حد يسأل
+// «فين باقي الملفات؟» وما يلاقيش إجابة، فيفتكر إن فيه ملفات ضاعت. كل ملف في
+// حالة واحدة من دول، ومجموعهم هو الإجمالي (ولا حاجة بتتشال في صمت).
+// أرقام بس — مفيش أسماء ولا أكواد: اللوج ده عام.
+export function queueStatesLine(st = {}) {
+  const t = st.text || {};
+  const n = (v) => Number(v || 0);
+  return `حالات: إجمالي ${n(st.total)} · استخراج: مستني ${n(st.pending)} · خلص ${n(st.done)} · فشل ${n(st.failed)}`
+    + ` · نص: مفيش ${n(t.none)} · في الطابور ${n(t.queued)} · متسجل ${n(t.listed)} · مقروء ${n(t.done)} · متخطى ${n(t.skipped)}`;
+}

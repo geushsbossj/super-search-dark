@@ -18,5 +18,19 @@ check('الثابت بيتكتب +0', flat.includes('+0 من آخر طبع'), fl
 const down = fullTextLine({ now: 658, prev: 671 });
 check('النزول بيتكتب -13 مش بيتخبى', down.includes('-13 من آخر طبع'), down);
 
+
+// سطر الحالات: كل ملف في حالة واحدة، والمجموع ما بيضيعش حد.
+{
+  const { queueStatesLine } = await import('../runner/progress.mjs');
+  const st = { total: 884, pending: 24, done: 735, failed: 3, text: { none: 24, queued: 2, listed: 677, done: 145, skipped: 36 } };
+  const line = queueStatesLine(st);
+  check('سطر الحالات فيه الإجمالي', line.includes('إجمالي 884'), line);
+  check('سطر الحالات فيه المستني والخلص', line.includes('مستني 24') && line.includes('خلص 735'), line);
+  check('سطر الحالات فيه المتسجل والمقروء', line.includes('متسجل 677') && line.includes('مقروء 145'), line);
+  check('سطر الحالات فيه المتخطى (مش مخفي)', line.includes('متخطى 36'), line);
+  const empty = queueStatesLine({});
+  check('من غير أرقام ما بيرميش', typeof empty === 'string' && empty.includes('إجمالي 0'), empty);
+}
+
 console.log(`\n${fail ? 'FAIL' : 'OK'}  ${pass} passed, ${fail} failed`);
 if (fail) { console.log('failed:', bad.join(' | ')); process.exit(1); }
