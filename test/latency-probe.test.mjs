@@ -81,5 +81,15 @@ const row = (title, status = 'done') => ({ uid: `u${title.length}`, title, clean
   check('الوهمي بيسجّل رسالتين', m.sent.length === 2 && m.sent[0].chars === 5 && m.sent[1].bytes === 9, JSON.stringify(m.sent));
 }
 
+// ٦) كل رقم بيتسلّم لحظة ما يتقاس — التشغيل ممكن يخلص في نص القياس
+{
+  const got = [];
+  const searchAndReply = async ({ messenger }) => { await messenger.sendText('c', '1 نتيجة'); return { total: 1 }; };
+  const store = { recent: async () => [row('كورس المونتاج الاحترافي على بريمير'), row('كورس الجرافيك موشن كامل جدا')] };
+  const out = await measureChatLatency({ store, searchAndReply, chatId: 1, n: 2, rounds: 1, log: () => {}, onResult: async (r) => { got.push(r.i); } });
+  check('الرقم بيتسلّم بعد كل استعلام', got.length === 2 && got[0] === 1 && got[1] === 2, JSON.stringify(got));
+  check('والتسليم مش بيغيّر النتيجة', out.results.length === 2, String(out.results.length));
+}
+
 console.log(`\nالنتيجة: ${pass} نجح، ${fail} فشل`);
 if (fail) { console.log('فشل:', bad.join(' · ')); process.exit(1); }

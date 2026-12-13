@@ -52,7 +52,7 @@ export function pickLatencyQueries(rows = [], n = 3, words = 3) {
  * مع بعض: رقم واحد لوحده بيوصف حالة واحدة بس.
  */
 export async function measureChatLatency({
-  store, searchAndReply, chatId, scope = null, n = 3, rounds = 2, log = () => {},
+  store, searchAndReply, chatId, scope = null, n = 3, rounds = 2, log = () => {}, onResult = null,
 } = {}) {
   if (typeof searchAndReply !== 'function') return { ok: false, reason: 'searchAndReply مش موجود' };
   if (!store || typeof store.recent !== 'function') return { ok: false, reason: 'مفيش store' };
@@ -83,8 +83,15 @@ export async function measureChatLatency({
       const ms = Date.now() - t0;
       const doc = messenger.sent.filter((s) => s.type === 'doc').pop();
       const bytes = doc ? doc.bytes : 0;
-      results.push({ round, i: i + 1, ms, total, bytes, err });
+      const one = { round, i: i + 1, ms, total, bytes, err };
+      results.push(one);
       log(`⏱ زمن الرد: جولة ${round} · استعلام ${i + 1}/${queries.length} · ${ms} مللي · ${total === null ? '؟' : total} نتيجة · ملف ${bytes} بايت${err ? ` · فشل: ${err}` : ''}`);
+      // ⚠️ الرقم بيتسلّم بعد كل استعلام، مش بعد آخر واحد: التشغيل ممكن يخلص
+      // في نص القياس (الاستعلام البارد لوحده ٢٩ دقيقة)، والرقم اللي اتقاس
+      // يتضيع معاه. ده اللي حصل في 49131162202.
+      if (typeof onResult === 'function') {
+        try { await onResult(one); } catch { /* مش قاتل */ }
+      }
     }
   }
   return { ok: true, queries: queries.length, results };

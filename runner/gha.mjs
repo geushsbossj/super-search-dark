@@ -1403,17 +1403,19 @@ async function main() {
           // في التشغيل 49131162202 (٦٠ قطعة × ٢٩ ث)، ف٣ استعلامات باردة =
           // ٨٧ دقيقة والتشغيل يخلص قبل ما الدافي يتقاس. المطلوب: بارد واحد،
           // وبعده نفس الاستعلام دافي — الفرق بينهم هو الرقم المفيد.
-          const lat = await measureChatLatency({ store, searchAndReply, chatId: owner, scope, n: 1, rounds: 2, log });
+          // كل رقم بيتكتب على فرع الحالة لحظة ما يتقاس: التشغيل ممكن يخلص
+          // في نص القياس والاستعلام البارد لوحده ٢٩ دقيقة.
+          const latLines = [];
+          const persist = async (r) => {
+            latLines.push(`جولة ${r.round} · استعلام ${r.i} · ${r.ms} مللي · ${r.total === null ? '؟' : r.total} نتيجة · ${r.bytes} بايت${r.err ? ` · فشل: ${r.err}` : ''}`);
+            try {
+              writeFileSync(join(STATE_DIR, 'latency.txt'), `${new Date().toISOString()}\n${latLines.join('\n')}\n`);
+              git(['add', '-f', 'latency.txt'], STATE_DIR);
+            } catch { /* مش قاتل */ }
+          };
+          const lat = await measureChatLatency({ store, searchAndReply, chatId: owner, scope, n: 1, rounds: 2, log, onResult: persist });
           if (!lat.ok) log(`⏱ زمن الرد: اتوقف — ${lat.reason}`);
-          // الرقم لازم يتقرا من برّه قبل نهاية التشغيل: لوج Actions مش بيتحمّل
-          // غير بعد ما الـ job يخلص (ساعة كاملة). بنكتبه ملف صغير على فرع
-          // الحالة زي النبضة — أرقام بس، مفيش أي اسم ملف. النبضة اللي بعدها
-          // بتاخده معاها في نفس الدفع.
-          try {
-            const rows = (lat.results || []).map((r) => `جولة ${r.round} · استعلام ${r.i} · ${r.ms} مللي · ${r.total === null ? '؟' : r.total} نتيجة · ${r.bytes} بايت${r.err ? ` · فشل: ${r.err}` : ''}`);
-            writeFileSync(join(STATE_DIR, 'latency.txt'), `${new Date().toISOString()}\n${rows.join('\n')}\n`);
-            git(['add', '-f', 'latency.txt'], STATE_DIR);
-          } catch { /* مش قاتل — الرقم موجود في اللوج برضه */ }
+
         } catch (err) {
           log(`⏱ زمن الرد فشل: ${String(err?.message || err).slice(0, 120)}`);
         }
