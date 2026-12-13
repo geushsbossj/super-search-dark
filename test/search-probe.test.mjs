@@ -51,7 +51,8 @@ const fakeCorpus = ({ hits = [], opened = 0, candidates = 0, ensureThrows = fals
   const lines = [];
   const res = await probeSearch(c, 'طماطم|طماطمايه', { log: (m) => lines.push(m) });
   const ensures = c.calls.filter((x) => x[0] === 'ensure').map((x) => x[1]);
-  check('كل كلمة ليها فتح لوحدها', ensures.length === 2 && ensures[0] === 'طماطم' && ensures[1] === 'طماطمايه', JSON.stringify(ensures));
+  // الترتيب بيلف بالساعة، فالمهم إن الكلمتين اتفتحوا، مش مين الأول
+  check('كل كلمة ليها فتح لوحدها', ensures.length === 2 && ensures.includes('طماطم') && ensures.includes('طماطمايه'), JSON.stringify(ensures));
   check('سطر لكل كلمة', lines.length === 2, String(lines.length));
   check('النتايج بترجع للنداء', res.length === 2 && res[0].hits === 1 && res[0].opened === 1, JSON.stringify(res));
 }
@@ -101,4 +102,18 @@ if (fail) { console.log('failed:', bad.join(' | ')); process.exit(1); }
   check('فهرس فشل ما يوقفش القياس', res4.ready === true, JSON.stringify(res4));
 }
 console.log(`\n${fail ? 'FAIL' : 'OK'}  ${pass} passed, ${fail} failed (with indexes)`);
+if (fail) process.exit(1);
+
+// التناوب: الكلمة التانية لازم تاخد دورها الأول في نص التشغيلات.
+{
+  const { probeSearch: ps } = await import('../runner/search-probe.mjs');
+  const order = [];
+  const c = { async ensurePiecesFor(t) { order.push(t.join(' ')); return { opened: 0, candidates: 0 }; }, search() { return []; } };
+  await ps(c, 'أ|ب', { log: () => {} });
+  const hour = Math.floor(Date.now() / 3600000);
+  const expectFirst = hour % 2 === 0 ? 'أ' : 'ب';
+  check('الترتيب بيلف بالساعة', order[0] === expectFirst, `${order[0]} (الساعة ${hour})`);
+  check('الكلمتين بيتقاسوا', order.length === 2, String(order.length));
+}
+console.log(`\n${fail ? 'FAIL' : 'OK'}  ${pass} passed, ${fail} failed (alternation)`);
 if (fail) process.exit(1);

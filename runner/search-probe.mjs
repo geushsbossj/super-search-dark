@@ -14,6 +14,13 @@ export async function probeSearch(corpus, queries = [], { log = () => {}, limit 
   const list = (Array.isArray(queries) ? queries : String(queries || '').split('|'))
     .map((x) => String(x).trim())
     .filter(Boolean);
+  // ⚠️ الكلمة الأولى بتاخد وقت التنزيل كله، والتانية بتضيع لأن التشغيل بيخلص.
+  // بنلفّ الترتيب كل تشغيل (بالساعة) عشان الكلمتين يتقاسوا بالتناوب بدل ما
+  // واحدة منهم تفضل من غير قياس للأبد.
+  if (list.length > 1) {
+    const shift = Math.floor(Date.now() / (60 * 60 * 1000)) % list.length;
+    if (shift) list.push(...list.splice(0, shift));
+  }
   for (const one of list) {
     const toks = one.split(/\s+/).filter(Boolean);
     let opened = null;
