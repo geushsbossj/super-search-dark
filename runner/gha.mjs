@@ -24,6 +24,7 @@ import { smartSearch } from '../src/core/search.js';
 import { normalizeForSearch } from '../src/core/normalize.js';
 import { recoveryMinutes, shouldAnnounceRecovery, recoveryMessage } from '../src/core/recovery.js';
 import { probeSearch, awaitIndexes } from './search-probe.mjs';
+import { pushErrorText, makePushQueue } from './push.mjs';
 import { dispatchAndVerify } from '../src/core/chain.js';
 import { freeDiskBytes, redactToken } from '../src/adapters/tg-download.mjs';
 import { memLine } from './mem-line.mjs';
@@ -328,6 +329,22 @@ export function heartbeatDue(nowMs, lastStateAtMs, staleMs = HEARTBEAT_STALE_MS)
 
 let lastStateAt = 0;
 let heartbeatTimer = null;
+// ⚠️ طابور دفع واحد: النبضة والحفظ كانوا بيدفعوا في نفس الوقت على نفس
+// المستودع، والدفع التاني كان بيكسر القفل ويفشل. النبضة بتتخطى لو فيه
+// دفع شغال — النبضة مش مستعجلة، الحفظ هو اللي مهم.
+const statePush = makePushQueue((branchName) => new Promise((resolve) => {
+  const child = spawn('git', ['push', '-q', '--force', 'origin', `HEAD:${branchName}`], {
+    cwd: STATE_DIR, stdio: ['ignore', 'ignore', 'pipe'],
+  });
+  let errBuf = '';
+  child.stderr.on('data', (d) => { errBuf += String(d); if (errBuf.length > 8000) errBuf = errBuf.slice(-4000); });
+  child.on('exit', (code) => {
+    if (code !== 0) console.log(`⚠️ دفع الحالة فشل (${code}): ${pushErrorText(errBuf)}`);
+    resolve(code === 0);
+  });
+  child.on('error', (e) => { console.log(`⚠️ دفع الحالة فشل: ${String(e?.message || e).slice(0, 200)}`); resolve(false); });
+  if (child.unref) child.unref();
+}));
 
 export function startHeartbeat() {
   if (heartbeatTimer) return heartbeatTimer;
@@ -339,8 +356,7 @@ export function startHeartbeat() {
       git(['add', '-f', 'heartbeat.txt'], STATE_DIR);
       try { git(['commit', '-q', '--amend', '--no-edit'], STATE_DIR); }
       catch { git(['commit', '-q', '-m', `heartbeat ${new Date().toISOString()}`], STATE_DIR); }
-      git(['push', '-q', '--force', 'origin', `HEAD:${branch}`], STATE_DIR);
-      lastStateAt = Date.now();
+      if (!statePush.busy()) { void statePush.run(branch); lastStateAt = Date.now(); }
     } catch { /* المرة الجاية */ }
   }, HEARTBEAT_EVERY_SEC * 1000);
   if (heartbeatTimer.unref) heartbeatTimer.unref();
@@ -414,20 +430,10 @@ export function saveState(dbPath) {
     // GitHub رفض، البوت كله يقف مستني الدفع، والفهرسة تقف معاه — ده كان
     // سبب الوقفات المتكررة. دلوقتي بنعمل كوميت محلي (سريع) والدفع بيطلع
     // في الخلفية لوحده، ولو فشل بيتسجل السبب والتشغيل بيكمّل.
-    let pushed = true;
     try {
-      const child = spawn('git', ['push', '-q', '--force', 'origin', `HEAD:${branch}`], {
-        cwd: STATE_DIR, stdio: ['ignore', 'ignore', 'pipe'],
-      });
-      let errBuf = '';
-      child.stderr.on('data', (d) => { errBuf += String(d); if (errBuf.length > 4000) errBuf = errBuf.slice(-2000); });
-      child.on('exit', (code) => {
-        if (code !== 0) console.log(`⚠️ دفع الحالة فشل (${code}): ${String(errBuf).split('\n')[0].slice(0, 140)}`);
-      });
-      child.on('error', (e) => console.log(`⚠️ دفع الحالة فشل: ${String(e?.message || e).slice(0, 120)}`));
-      if (child.unref) child.unref();
+      void statePush.run(branch);
     } catch (err) {
-      console.log(`⚠️ دفع الحالة ما اشتغلش: ${String(err?.message || err).slice(0, 120)}`);
+      console.log(`⚠️ دفع الحالة ما اشتغلش: ${String(err?.message || err).slice(0, 200)}`);
     }
     lastStateAt = Date.now();
     console.log(`الداتابيز اتحفظت على فرع ${branch} (${mb.toFixed(1)} ميجا).`);
