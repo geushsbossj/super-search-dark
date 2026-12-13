@@ -82,3 +82,23 @@ const fakeCorpus = ({ hits = [], opened = 0, candidates = 0, ensureThrows = fals
 
 console.log(`\n${fail ? 'FAIL' : 'OK'}  ${pass} passed, ${fail} failed`);
 if (fail) { console.log('failed:', bad.join(' | ')); process.exit(1); }
+
+// ── المسبار يستنى الفهارس قبل ما يقيس ──
+{
+  const { awaitIndexes } = await import('../runner/search-probe.mjs');
+  let done = false;
+  const slow = new Promise((r) => setTimeout(() => { done = true; r('ok'); }, 60));
+  const res = await awaitIndexes([slow], { timeoutMs: 5000 });
+  check('القياس بيستنى الفهارس تخلص', done === true && res.ready === true, JSON.stringify(res));
+  const logs = [];
+  const t0 = Date.now();
+  const res2 = await awaitIndexes([new Promise(() => {})], { timeoutMs: 120, log: (m) => logs.push(m) });
+  check('فهرس ما خلصش: بيقول كده وما يعلّقش', res2.timedOut === true && Date.now() - t0 < 2000, JSON.stringify(res2));
+  check('التحذير مكتوب في اللوج', logs.length === 1 && logs[0].includes('ما خلصتش'), JSON.stringify(logs));
+  const res3 = await awaitIndexes([], { timeoutMs: 100 });
+  check('من غير فهارس: جاهز على طول', res3.ready === true, JSON.stringify(res3));
+  const res4 = await awaitIndexes([Promise.reject(new Error('x'))], { timeoutMs: 500 });
+  check('فهرس فشل ما يوقفش القياس', res4.ready === true, JSON.stringify(res4));
+}
+console.log(`\n${fail ? 'FAIL' : 'OK'}  ${pass} passed, ${fail} failed (with indexes)`);
+if (fail) process.exit(1);

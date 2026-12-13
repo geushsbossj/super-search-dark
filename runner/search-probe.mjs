@@ -36,3 +36,25 @@ export async function probeSearch(corpus, queries = [], { log = () => {}, limit 
   }
   return out;
 }
+
+// الفهارس بتتحمّل في الخلفية، والمسبار كان بيقيس قبل ما تخلص: تشغيل حقيقي
+// طبع صفر والكلمة موجودة، وكان السبب إن فهرس الكلمات لسه بيتحمّل (بيوصل
+// بعد ٩ دقايق من البداية). القاعدة: القياس يستنى الفهارس، أو يقول إنه استنى
+// وما خلصتش — بس ما يقيسش وهو فاضي ويسكت.
+export async function awaitIndexes(promises = [], { timeoutMs = 12 * 60 * 1000, log = () => {} } = {}) {
+  const list = (promises || []).filter(Boolean);
+  if (!list.length) return { ready: true, timedOut: false };
+  let timer = null;
+  const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve('__timeout__'), Math.max(1000, Number(timeoutMs) || 0)); });
+  try {
+    const r = await Promise.race([
+      Promise.all(list.map((p) => Promise.resolve(p).catch(() => null))),
+      timeout,
+    ]);
+    const timedOut = r === '__timeout__';
+    if (timedOut) log('⚠️ المسبار: الفهارس ما خلصتش تحميل في الوقت — الرقم ممكن يكون ناقص');
+    return { ready: !timedOut, timedOut };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}

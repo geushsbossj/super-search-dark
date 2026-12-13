@@ -23,7 +23,7 @@ import { ARCHIVE_EXT } from '../extractor/archive.mjs';
 import { smartSearch } from '../src/core/search.js';
 import { normalizeForSearch } from '../src/core/normalize.js';
 import { recoveryMinutes, shouldAnnounceRecovery, recoveryMessage } from '../src/core/recovery.js';
-import { probeSearch } from './search-probe.mjs';
+import { probeSearch, awaitIndexes } from './search-probe.mjs';
 import { dispatchAndVerify } from '../src/core/chain.js';
 import { freeDiskBytes, redactToken } from '../src/adapters/tg-download.mjs';
 import { memLine } from './mem-line.mjs';
@@ -1471,6 +1471,8 @@ async function main() {
           // ⚠️ المسبار بيفتح القطع اللي فيها الكلمة الأول (ensurePiecesFor) قبل
           // ما يقيس. النسخة القديمة كانت بتقيس على القطع اللي اتحمّلت صدفة،
           // فطلعت صفر على كلمة موجودة في الفهرس، والرقم كان بيوصف المسبار.
+          // القياس يستنى فهارس الكلمات والبصمات: من غير كده بيقيس فهرس فاضي.
+          await awaitIndexes([wiReady, fpReady], { log });
           await probeSearch(store.corpus, q, { log });
           }
         } catch (err) {
