@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS items (
   cursor         TEXT,                              -- JSON: مكان الشغلة لو اتقسمت لكذا لفة
   ticks          INTEGER NOT NULL DEFAULT 0,        -- عدد اللفات اللي اشتغلت على الصف
   attempts       INTEGER NOT NULL DEFAULT 0,        -- عدد المرات اللي فشلت فيها
+  stranded_tries INTEGER NOT NULL DEFAULT 0,        -- مرات ترجيع النص المركون (مش ticks)
   locked_at      INTEGER,                           -- امتى اللفة الحالية قفلت على الصف
   result         TEXT,                              -- JSON: نتيجة الشغلة
   last_error     TEXT,

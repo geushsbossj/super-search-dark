@@ -237,20 +237,34 @@ export function createSqlStore(db, options = {}) {
   async function requeueStranded(limit = 40) {
     const t = now();
     const MAX_TICKS = Math.max(1, Number(process.env.STRANDED_MAX_TICKS || 6));
-    const DELAY = Math.max(0, Number(process.env.STRANDED_DELAY_SECONDS || 600));
+    // دقيقتين مش عشر: التأجيل ده بيمنع التكرار، لكنه بيوقّف الملف عن طابور
+    // الاستخراج كمان (takeJobs بتحترم retry_after)، فالتأجيل الطويل كان
+    // بيسيب الطابور فاضي بدل ما يقرا.
+    const DELAY = Math.max(0, Number(process.env.STRANDED_DELAY_SECONDS || 120));
+    // إصلاح: أول نسخة من الإصلاح استخدمت `ticks` كعدّاد، و`ticks` بيزيد في
+    // كل لفة تصنيف عادية — فوقعت ملفات سليمة "فاشلة". اللي اتعلّم بالسبب
+    // ده ولسه ما استنفدش محاولات الترجيع بيرجع الطابور.
+    await run(
+      `UPDATE items SET text_status = 'queued', extract_error = NULL, retry_after = 0, updated_at = ?
+        WHERE text_status = 'failed' AND extract_error LIKE 'stranded:%'
+          AND COALESCE(stranded_tries, 0) < ?`,
+      t,
+      MAX_TICKS,
+    );
     await run(
       `UPDATE items SET text_status = 'failed', extract_error = 'stranded: النص ما اتخزنش بعد محاولات', updated_at = ?
-        WHERE status = 'done' AND text_status IN ('queued', 'coverage') AND COALESCE(ticks, 0) >= ?`,
+        WHERE status = 'done' AND text_status IN ('queued', 'coverage') AND COALESCE(stranded_tries, 0) >= ?`,
       t,
       MAX_TICKS,
     );
     const res = await run(
-      `UPDATE items SET status = 'pending', retry_after = ?, locked_at = NULL, ticks = COALESCE(ticks, 0) + 1, updated_at = ?
+      `UPDATE items SET status = 'pending', retry_after = ?, locked_at = NULL,
+              stranded_tries = COALESCE(stranded_tries, 0) + 1, updated_at = ?
         WHERE id IN (
           SELECT id FROM items
            WHERE status = 'done' AND text_status IN ('queued', 'coverage')
-             AND COALESCE(ticks, 0) < ?
-           ORDER BY COALESCE(ticks, 0) ASC, COALESCE(updated_at, 0) ASC LIMIT ?
+             AND COALESCE(stranded_tries, 0) < ?
+           ORDER BY COALESCE(stranded_tries, 0) ASC, COALESCE(updated_at, 0) ASC LIMIT ?
         )`,
       t + DELAY,
       t,

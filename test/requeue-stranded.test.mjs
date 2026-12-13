@@ -27,15 +27,15 @@ store._db.raw.exec(`UPDATE items SET status = 'done', text_status = 'queued' WHE
 // أول دورة: بيترجّعوا بس متأجّلين، مش على طول
 const first = await store.requeueStranded(40);
 check('أول دورة بترجّع ٤٠ ملف', first === 40, String(first));
-const rowOf = (uid) => store._db.raw.prepare('SELECT status, text_status, ticks, retry_after FROM items WHERE uid = ?').get(uid);
+const rowOf = (uid) => store._db.raw.prepare('SELECT status, text_status, ticks, stranded_tries, retry_after FROM items WHERE uid = ?').get(uid);
 const one = rowOf(uids[0]);
 check('الملف بقى pending', one.status === 'pending', one.status);
 check('النص لسه مستني (مش اتقال مقروء)', one.text_status === 'queued', one.text_status);
 check('اتأجّل مش رجع على طول', Number(one.retry_after) > Math.floor(Date.now() / 1000) + 60, String(one.retry_after));
-check('عدّاد المحاولة زاد', Number(one.ticks) === 1, String(one.ticks));
+check('عدّاد المحاولة زاد', Number(one.stranded_tries) === 1, String(one.stranded_tries));
 
 // الملفات اللي لسه ما اتلمستش في الدورة الأولى
-const untouched = uids.filter((u) => Number(rowOf(u).ticks) === 0);
+const untouched = uids.filter((u) => Number(rowOf(u).stranded_tries) === 0);
 check('فيه ملفات لسه ما اتلمستش', untouched.length === 20, String(untouched.length));
 
 // الدورة اللي بعدها: لازم تاخد اللي ما اتلمسش، مش ترجّع نفس الأولين
@@ -43,11 +43,19 @@ store._db.raw.exec(`UPDATE items SET status = 'done' WHERE uid IN (${uids.map((u
 const second = await store.requeueStranded(40);
 // المهم مش العدد: المهم إن اللي ما اتلمسش في الدورة الأولى دخل في التانية،
 // وإن الترجيع بيدور على الملفات (ticks الأقل الأول) مش بيقف على أول ٤٠.
-check('الدورة التانية بتاخد الباقي', second > 0 && untouched.every((u) => Number(rowOf(u).ticks) >= 1), String(second));
-check('الملفات الجديدة اتلمست', untouched.every((u) => Number(rowOf(u).ticks) === 1), 'فيه واحد لسه صفر');
+check('الدورة التانية بتاخد الباقي', second > 0 && untouched.every((u) => Number(rowOf(u).stranded_tries) >= 1), String(second));
+check('الملفات الجديدة اتلمست', untouched.every((u) => Number(rowOf(u).stranded_tries) >= 1), 'فيه واحد لسه صفر');
 
-// بعد ما يوصل الحد الأقصى: بيتعلّم فاشل بسبب مكتوب، وما بيرجعش تاني
-store._db.raw.exec(`UPDATE items SET status = 'done', ticks = 6 WHERE uid IN (${uids.map((u) => `'${u}'`).join(',')})`);
+// ⚠️ `ticks` بيتحرك في كل لفة تصنيف عادية — ما يصحّش يكون عدّاد الترجيع.
+// ملف سليم عدّى ٢٠ لفة عادية لازم يفضل حي.
+store._db.raw.exec(`UPDATE items SET status = 'done', ticks = 20, stranded_tries = 1 WHERE uid IN (${uids.map((u) => `'${u}'`).join(',')})`);
+const healthy = await store.requeueStranded(40);
+const still = rowOf(uids[0]);
+check('ملف عدّى لفات كتير ما بيتعلّمش فاشل', still.text_status === 'queued', still.text_status);
+check('وبيرجع الطابور عادي', healthy > 0, String(healthy));
+
+// وبعد ما عدّاد الترجيع نفسه يوصل الحد: فاشل بسببه
+store._db.raw.exec(`UPDATE items SET status = 'done', stranded_tries = 6 WHERE uid IN (${uids.map((u) => `'${u}'`).join(',')})`);
 const third = await store.requeueStranded(40);
 check('بعد الحد الأقصى مفيش ترجيع', third === 0, String(third));
 const dead = rowOf(uids[0]);
