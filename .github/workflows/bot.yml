@@ -195,7 +195,8 @@ jobs:
           TOKEN_INDEX: ${{ inputs.token_index || '0' }}
           POLL: ${{ inputs.poll || '' }}
           STATE_BRANCH: ${{ inputs.state_branch || '' }}
-          SEARCH_SELFTEST: ${{ inputs.search_selftest || '' }}
+          # مؤقت: قياس الكلمتين في كل لفة لحد ما الرقم الحقيقي يتسجل.
+          SEARCH_SELFTEST: ${{ inputs.search_selftest || 'طماطم|طماطمايه' }}
           # ── البحث لازم يشوف الفهرس كله، مش اللي اتحمّل صدفة ──
           # من غير CORPUS_SELECTIVE البوت بيدوّر في القطع اللي نزّلتها اللفة
           # بس (٣٠ ثانية للقطعة، لفة ساعة) — يعني شريحة صغيرة من ٣٠٩٦ قطعة.

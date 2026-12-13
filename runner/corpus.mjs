@@ -678,7 +678,13 @@ export function createCorpus({
   // البصمة بتقول القطعة فيها الكلمة أو لأ من غير ما نفتحها. القطع اللي فيها
   // كل كلمات البحث بتتنزّل الأول، وبعدين اللي فيها أكتر عدد منها، لحد ما
   // نوصل لحد الديسك المسموح.
-  async function ensurePiecesFor(tokens = [], { budget = SEL_BUDGET } = {}) {
+  // ⚠️ سقف عدد القطع لكل استعلام: `makeRoom` بتفضي مساحة وبتكمل، يعني من غير
+  // سقف الاستعلام كان بينزّل كل القطع اللي فيها الكلمة — كلمة شايعة = ١١٦٤
+  // قطعة = ٣٩ جيجا تنزيل لرد واحد في الشات. السقف بيحدد القراية، لكن
+  // الاختيار نفسه بيسأل فهرس الكلمات عن كل القطع، فمفيش "شريحة" بتتساب
+  // من غير ما تتسأل.
+  const MAX_PIECES = Math.max(1, Number(process.env.CORPUS_SEARCH_PIECES || 60) || 60);
+  async function ensurePiecesFor(tokens = [], { budget = SEL_BUDGET, maxPieces = MAX_PIECES } = {}) {
     if (!SELECTIVE || (!fpStore && !wiStore) || !download) return { opened: 0, candidates: 0 };
     // كلمات البحث اللي البصمة تعرف تجاوب عليها. اللي مش موجود في البصمة
     // (هاش أو معرّف طويل) مش بنستخدمه في الاختيار، لكنه مش بيمنع البحث.
@@ -705,7 +711,9 @@ export function createCorpus({
         for (const l of lists.slice(1)) { const set = l; cand = cand.filter((n) => set.has(n)); }
         const byN2 = new Map((manifest || []).map((m) => [Number(m.n), m]));
         let opened = 0;
+        const total = cand.length;
         for (const n of cand.sort((a, b) => a - b)) {
+          if (opened >= maxPieces) break;
           const meta = byN2.get(Number(n));
           if (!meta) continue;
           await makeRoom(Number(meta.bytes) || 0, budget);
@@ -721,7 +729,7 @@ export function createCorpus({
           }
         }
         segments.sort((a, b) => a.n - b.n);
-        return { opened, candidates: cand.length, exact: true };
+        return { opened, candidates: total, exact: true, capped: total > opened };
       }
     }
     if (!fpStore) return { opened: 0, candidates: 0 };
@@ -742,6 +750,7 @@ export function createCorpus({
     const byN = new Map((manifest || []).map((m) => [Number(m.n), m]));
     let opened = 0;
     for (const n of order) {
+      if (opened >= maxPieces) break;
       const meta = byN.get(n) || {};
       const want = Number(meta.bytes) || 0;
       await makeRoom(want, budget);
@@ -759,7 +768,7 @@ export function createCorpus({
       }
     }
     segments.sort((a, b) => a.n - b.n);
-    return { opened, candidates: order.length };
+    return { opened, candidates: order.length, capped: order.length > opened };
   }
 
   // بيفضّي مساحة على الديسك بشيل أقدم قطعة مفتوحة (النسخة الأصلية على الريلز).
