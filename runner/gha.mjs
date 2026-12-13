@@ -1399,7 +1399,11 @@ async function main() {
           // رقم سريع وكدّاب — نفس الغلطة اللي مسبار البحث القديم عملها.
           try { await corpusLoading; } catch { /* الفشل بيتقال في اللوج */ }
           const owner = Number(await store.getSetting('owner_id')) || 0;
-          const lat = await measureChatLatency({ store, searchAndReply, chatId: owner, scope, n: 3, rounds: 2, log });
+          // ⚠️ استعلام واحد بجولتين، مش ٣: الاستعلام البارد الواحد خد ٢٩ دقيقة
+          // في التشغيل 49131162202 (٦٠ قطعة × ٢٩ ث)، ف٣ استعلامات باردة =
+          // ٨٧ دقيقة والتشغيل يخلص قبل ما الدافي يتقاس. المطلوب: بارد واحد،
+          // وبعده نفس الاستعلام دافي — الفرق بينهم هو الرقم المفيد.
+          const lat = await measureChatLatency({ store, searchAndReply, chatId: owner, scope, n: 1, rounds: 2, log });
           if (!lat.ok) log(`⏱ زمن الرد: اتوقف — ${lat.reason}`);
           // الرقم لازم يتقرا من برّه قبل نهاية التشغيل: لوج Actions مش بيتحمّل
           // غير بعد ما الـ job يخلص (ساعة كاملة). بنكتبه ملف صغير على فرع
