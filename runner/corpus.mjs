@@ -683,6 +683,16 @@ export function createCorpus({
   // قطعة = ٣٩ جيجا تنزيل لرد واحد في الشات. السقف بيحدد القراية، لكن
   // الاختيار نفسه بيسأل فهرس الكلمات عن كل القطع، فمفيش "شريحة" بتتساب
   // من غير ما تتسأل.
+  // عيّنة متوزّعة على كل القطع المرشّحة بدل أول N.
+  function spreadPick(list = [], n = 1) {
+    const sorted = [...list].sort((a, b) => a - b);
+    const want = Math.max(1, Number(n) || 1);
+    if (sorted.length <= want) return sorted;
+    const step = sorted.length / want;
+    const out = [];
+    for (let i = 0; i < want; i += 1) out.push(sorted[Math.min(sorted.length - 1, Math.floor(i * step))]);
+    return [...new Set(out)];
+  }
   const MAX_PIECES = Math.max(1, Number(process.env.CORPUS_SEARCH_PIECES || 60) || 60);
   async function ensurePiecesFor(tokens = [], { budget = SEL_BUDGET, maxPieces = MAX_PIECES } = {}) {
     if (!SELECTIVE || (!fpStore && !wiStore) || !download) return { opened: 0, candidates: 0 };
@@ -712,8 +722,10 @@ export function createCorpus({
         const byN2 = new Map((manifest || []).map((m) => [Number(m.n), m]));
         let opened = 0;
         const total = cand.length;
-        for (const n of cand.sort((a, b) => a - b)) {
-          if (opened >= maxPieces) break;
+        // ⚠️ مش أول N: الترتيب هنا أرقام قطع، يعني أقدم القطع. "أول ٦٠" كانت
+        // شريحة من أول الفهرس بالظبط — نفس العيب اللي المستخدم بيشتكي منه.
+        // بناخد عيّنة متوزّعة على كل المدى، فالسقف يبقى سقف قراية مش سقف مكان.
+        for (const n of spreadPick(cand, maxPieces)) {
           const meta = byN2.get(Number(n));
           if (!meta) continue;
           await makeRoom(Number(meta.bytes) || 0, budget);
