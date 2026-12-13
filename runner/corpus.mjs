@@ -979,8 +979,22 @@ export function createCorpus({
       }
     }
     if (saved.trusted === false) return false;
-    if (Number(saved.pieces) !== segments.length) return false;
-    if (String(saved.fingerprint ?? '') !== fingerprint()) return false;
+    // ⚠️ الوضع الانتقائي: القطع مش محمّلة عند البداية (بتتنزّل وقت الحاجة)،
+    // فمقارنة العدد باللي محمّل كانت بتفشل في كل تشغيل، والأرقام المحفوظة
+    // كانت بتترمي. النتيجة كانت أغلى من رقم غلط: `uidCharsCache` يفضل فاضي،
+    // فخطوة المقارنة في runner/gha.mjs تشوف كل علامة كوربس في الداتابيز
+    // «نصها مش في القطع» وتشيلها — يعني الفهرس بيبدأ من صفر كل تشغيل،
+    // والملفات بتتنزّل وتتقرا من الأول. المرجع هنا هو المانيڤست مش الديسك.
+    // الشرط الباقي: كل قطعة كانت البصمة المحفوظة بتعتمد عليها لازم تكون
+    // لسه في المانيڤست؛ لو قطعة ضاعت فعلاً، الأرقام مش موثوقة.
+    if (SELECTIVE) {
+      const have = new Set((manifest || []).map((x) => Number(x.n)));
+      const need = String(saved.fingerprint ?? '').split(',').map((x) => Number(x)).filter((x) => x > 0);
+      if (need.some((n) => !have.has(n))) return false;
+    } else {
+      if (Number(saved.pieces) !== segments.length) return false;
+      if (String(saved.fingerprint ?? '') !== fingerprint()) return false;
+    }
     const m = new Map();
     for (const [k, v] of Object.entries(saved.uidChars || {})) m.set(String(k), Number(v) || 0);
     const t = saved.totals || {};
