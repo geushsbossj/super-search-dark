@@ -23,6 +23,7 @@ import { ARCHIVE_EXT } from '../extractor/archive.mjs';
 import { smartSearch } from '../src/core/search.js';
 import { normalizeForSearch } from '../src/core/normalize.js';
 import { recoveryMinutes, shouldAnnounceRecovery, recoveryMessage } from '../src/core/recovery.js';
+import { probeSearch } from './search-probe.mjs';
 import { dispatchAndVerify } from '../src/core/chain.js';
 import { freeDiskBytes, redactToken } from '../src/adapters/tg-download.mjs';
 import { memLine } from './mem-line.mjs';
@@ -1463,12 +1464,10 @@ async function main() {
           } else {
           // كذا استعلام بفاصل | — بنطبع أرقام بس: الكود والامتداد وعدد النتايج.
           // ممنوع نص من الملفات هنا: لوج Actions عام وأي حد بيقراه.
-          for (const one of q.split('|').map((x) => x.trim()).filter(Boolean)) {
-            const toks = one.split(/\s+/).filter(Boolean);
-            const hits = store.corpus && store.corpus.search ? store.corpus.search(toks, { limit: 10 }) : [];
-            const top = hits.slice(0, 5).map((h, i) => `${i + 1}.${h.uid || '?'}/${h.ext || '?'}`).join(' ');
-            log(`بحث اختبار: "${one}" · ${hits.length} نتيجة · الترتيب ${top || 'مفيش'}`);
-          }
+          // ⚠️ المسبار بيفتح القطع اللي فيها الكلمة الأول (ensurePiecesFor) قبل
+          // ما يقيس. النسخة القديمة كانت بتقيس على القطع اللي اتحمّلت صدفة،
+          // فطلعت صفر على كلمة موجودة في الفهرس، والرقم كان بيوصف المسبار.
+          await probeSearch(store.corpus, q, { log });
           }
         } catch (err) {
           log(`بحث اختبار فشل: ${String(err?.message || err).slice(0, 120)}`);

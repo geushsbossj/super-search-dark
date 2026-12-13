@@ -196,7 +196,18 @@ jobs:
           POLL: ${{ inputs.poll || '' }}
           STATE_BRANCH: ${{ inputs.state_branch || '' }}
           SEARCH_SELFTEST: ${{ inputs.search_selftest || '' }}
-          CORPUS_FP_BUILD: ${{ inputs.fpbuild || '' }}
+          # ── البحث لازم يشوف الفهرس كله، مش اللي اتحمّل صدفة ──
+          # من غير CORPUS_SELECTIVE البوت بيدوّر في القطع اللي نزّلتها اللفة
+          # بس (٣٠ ثانية للقطعة، لفة ساعة) — يعني شريحة صغيرة من ٣٠٩٦ قطعة.
+          # والقيمة دي بتخلي البحث يفتح القطع اللي فيها الكلمة بس، من فهرس
+          # الكلمات، في حدود مساحة الديسك اللي تحت.
+          CORPUS_SELECTIVE: '1'
+          CORPUS_SELECTIVE_BYTES: '40000000000'
+          # فهرس الكلمات لازم يغطي كل قطعة قبل ما الفتح الانتقائي ينفع.
+          # الرقم ده لكل لفة، وبيكمّل من حيث وقف (r.left)، ولما يخلص بيقف
+          # لوحده. ٦٠٠ قطعة/لفة = تغطية الباقي في ٣-٤ لفات من غير ما نزوّد
+          # سقف على العمل نفسه.
+          CORPUS_FP_BUILD: ${{ inputs.fpbuild || '600' }}
           CORPUS_PAUSE_INDEX: ${{ inputs.pauseindex || '' }}
           CORPUS_BUILD_OPEN_ONLY: ${{ inputs.buildopen || '' }}
           INDEX_PASS: ${{ inputs.index_pass || '' }}
