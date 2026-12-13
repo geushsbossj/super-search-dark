@@ -28,6 +28,9 @@ check('النزول بيتكتب -13 مش بيتخبى', down.includes('-13 من
   check('سطر الحالات فيه المستني والخلص', line.includes('مستني 24') && line.includes('خلص 735'), line);
   check('سطر الحالات فيه المتسجل والمقروء', line.includes('متسجل 677') && line.includes('مقروء 145'), line);
   check('سطر الحالات فيه المتخطى (مش مخفي)', line.includes('متخطى 36'), line);
+  // الرقم اللي بيفسّر «خلص مقابل مقروء»: اللي مستني قراية فعلًا.
+  check('سطر الحالات فيه مستني قراية', line.includes('مستني قراية 679'), line);
+  check('مستني قراية = الطابور + المتسجل', queueStatesLine({ text: { queued: 4, listed: 673 } }).includes('مستني قراية 677'), queueStatesLine({ text: { queued: 4, listed: 673 } }));
   const empty = queueStatesLine({});
   check('من غير أرقام ما بيرميش', typeof empty === 'string' && empty.includes('إجمالي 0'), empty);
 }

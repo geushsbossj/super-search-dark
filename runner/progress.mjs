@@ -14,8 +14,14 @@ export function fullTextLine({ now = 0, prev = null, listed = 0, pending = 0 } =
 export function queueStatesLine(st = {}) {
   const t = st.text || {};
   const n = (v) => Number(v || 0);
+  // «مستني قراية» = اللي في الطابور + اللي عدّى مرحلة الأسماء بس. الرقم ده
+  // هو اللي بيفسّر «خلص 759 مقابل مقروء 157»: «خلص» حالة طابور الاستخراج
+  // (ومرحلة الأسماء بتخلّص)، ومش معناها إن النص اتقرا. من غير الرقم ده
+  // السطر كان بيخلي ٦٠٠ ملف يبانوا مضروب عليهم خلص وهما مستنيين قراية.
+  const waitingRead = n(t.queued) + n(t.listed);
   return `حالات: إجمالي ${n(st.total)} · استخراج: مستني ${n(st.pending)} · خلص ${n(st.done)} · فشل ${n(st.failed)}`
-    + ` · نص: مفيش ${n(t.none)} · في الطابور ${n(t.queued)} · متسجل ${n(t.listed)} · مقروء ${n(t.done)} · متخطى ${n(t.skipped)}`;
+    + ` · نص: مفيش ${n(t.none)} · في الطابور ${n(t.queued)} · متسجل ${n(t.listed)} · مقروء ${n(t.done)} · متخطى ${n(t.skipped)}`
+    + ` · مستني قراية ${waitingRead}`;
 }
 
 // تقاطع الحالتين: حالة الاستخراج × حالة النص.
