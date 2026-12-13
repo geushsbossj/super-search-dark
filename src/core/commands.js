@@ -772,9 +772,21 @@ export async function searchAndReply({ store, messenger, chatId, search = smartS
       // لما يكون مقفول، الدالة بترجع على طول ومفيش أي تغيير.
       if (store.corpus.ensurePiecesFor) {
         // سقف الشات ثابت ومستقل عن سقف القياس في الخلفية: الرد لازم ييجي
-        // في ثواني، ورفع سقف القياس ما يبطّئش ردود المستخدم.
+        // في ثواني، ورفع سقف القياس ما بيبطّئش ردود المستخدم.
         const chatPieces = Math.max(1, Number(process.env.CORPUS_CHAT_PIECES || 60) || 60);
-        try { await store.corpus.ensurePiecesFor(full.tokens, { maxPieces: chatPieces }); } catch { /* البحث بيكمل بالقطع اللي موجودة */ }
+        // ⚠️ السقف الحقيقي هو البايتات: ٦٠ قطعة بقوا ٦-١٢ جيجا (١٢-٣٠ دقيقة)
+        // بعد ما الفهرس كبر. ٥٠٠ ميجا = ~١٥ ثانية على ٣٥ ميجا/ثانية.
+        const chatBytes = Math.max(1, Number(process.env.CORPUS_CHAT_BYTES || 500 * 1024 * 1024) || 500 * 1024 * 1024);
+        // قياس قبل خطوة القطع: كام كلمة وكام مرشح من الترتيب.
+        try { messenger.log?.(`بحث/ترتيب: ${Date.now() - t0} مللي · ${(full.tokens || []).length} كلمة`); } catch { /* القياس مش قاتل */ }
+        const tPieces = Date.now();
+        let pieces = null;
+        try { pieces = await store.corpus.ensurePiecesFor(full.tokens, { maxPieces: chatPieces, maxBytes: chatBytes }); } catch { /* البحث بيكمل بالقطع اللي موجودة */ }
+        // قياس بعد خطوة القطع: الوقت والبايتات والقطع — الرقم اللي بيشرح الانتظار.
+        try {
+          const mb = Math.round((Number(pieces?.bytes) || 0) / 1048576);
+          messenger.log?.(`بحث/قطع: ${Date.now() - tPieces} مللي · ${Number(pieces?.opened) || 0} قطعة · ${mb} ميجا · ${Number(pieces?.candidates) || 0} مرشح${pieces?.capped ? ' (سقف)' : ''}`);
+        } catch { /* القياس مش قاتل */ }
       }
       lineHits = store.corpus.search(full.tokens, { limit: 8, weights: full.weights });
     }
@@ -804,8 +816,10 @@ export async function searchAndReply({ store, messenger, chatId, search = smartS
   // العدد اللي في الملف المرفق: كل اللي عدّى حكم الصلة، مش الخمسة اللي في الرد.
   const inFile = (full.fileItems || full.items || []).length + full.groups.length;
   const total = Math.max(answer.length, inFile);
-  // قياس حقيقي لزمن البحث: بيتسجل في لوج التشغيل (من غير نص الكويري)
+  // قياس حقيقي لزمن البحث: بيتسجل في لوج التشغيل (من غير نص الكويري).
+  // التالت من التلات سطور: بعد ما الرد اتجمّع، قبل ما يتبعت.
   try {
+    messenger.log?.(`بحث/رد: ${Date.now() - t0} مللي · ${total} نتيجة · ${lineHits.length} سطر`);
     messenger.log?.(`بحث · ${Date.now() - t0} مللي · ${total} نتيجة · ${lineHits.length} سطر من الملفات`);
   } catch { /* القياس مش قاتل */ }
 

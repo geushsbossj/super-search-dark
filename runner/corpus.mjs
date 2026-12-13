@@ -23,6 +23,7 @@ import { normalizeAr, searchTokens } from '../src/core/normalize.js';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { createFilter, addText, toBase64, fromBase64, mayContain, saturated, indexable } from '../src/core/fingerprint.mjs';
+import { pickPiecesByBytes, PIECE_MAX_BYTES } from './piece-pick.mjs';
 import { WI_MIN_COUNT } from './wordindex.mjs';
 import { gzip as gzipCb } from 'node:zlib';
 import { promisify } from 'node:util';
@@ -690,19 +691,14 @@ export function createCorpus({
   // قطعة = ٣٩ جيجا تنزيل لرد واحد في الشات. السقف بيحدد القراية، لكن
   // الاختيار نفسه بيسأل فهرس الكلمات عن كل القطع، فمفيش "شريحة" بتتساب
   // من غير ما تتسأل.
-  // عيّنة متوزّعة على كل القطع المرشّحة بدل أول N.
-  function spreadPick(list = [], n = 1) {
-    const sorted = [...list].sort((a, b) => a - b);
-    const want = Math.max(1, Number(n) || 1);
-    if (sorted.length <= want) return sorted;
-    const step = sorted.length / want;
-    const out = [];
-    for (let i = 0; i < want; i += 1) out.push(sorted[Math.min(sorted.length - 1, Math.floor(i * step))]);
-    return [...new Set(out)];
-  }
+
   const MAX_PIECES = Math.max(1, Number(process.env.CORPUS_SEARCH_PIECES || 60) || 60);
-  async function ensurePiecesFor(tokens = [], { budget = SEL_BUDGET, maxPieces = MAX_PIECES } = {}) {
-    if (!SELECTIVE || (!fpStore && !wiStore) || !download) return { opened: 0, candidates: 0 };
+  // ⚠️ السقف اللي بيتحكم في الوقت هو البايتات، مش عدد القطع: ٦٠ قطعة بقوا
+  // ٦-١٢ جيجا بعد ما الفهرس كبر (٥٠٠٦ قطعة · ٢٠٥ جيجا · ٣٥٢ فوق ١٠٠ ميجا).
+  // ٥٠٠ ميجا على ~٣٥ ميجا/ثانية = ~١٥ ثانية.
+  const MAX_BYTES = PIECE_MAX_BYTES;
+  async function ensurePiecesFor(tokens = [], { budget = SEL_BUDGET, maxPieces = MAX_PIECES, maxBytes = MAX_BYTES } = {}) {
+    if (!SELECTIVE || (!fpStore && !wiStore) || !download) return { opened: 0, candidates: 0, bytes: 0 };
     // كلمات البحث اللي البصمة تعرف تجاوب عليها. اللي مش موجود في البصمة
     // (هاش أو معرّف طويل) مش بنستخدمه في الاختيار، لكنه مش بيمنع البحث.
     const clean = tokens
@@ -728,11 +724,12 @@ export function createCorpus({
         for (const l of lists.slice(1)) { const set = l; cand = cand.filter((n) => set.has(n)); }
         const byN2 = new Map((manifest || []).map((m) => [Number(m.n), m]));
         let opened = 0;
+        let bytes = 0;
         const total = cand.length;
-        // ⚠️ مش أول N: الترتيب هنا أرقام قطع، يعني أقدم القطع. "أول ٦٠" كانت
-        // شريحة من أول الفهرس بالظبط — نفس العيب اللي المستخدم بيشتكي منه.
-        // بناخد عيّنة متوزّعة على كل المدى، فالسقف يبقى سقف قراية مش سقف مكان.
-        for (const n of spreadPick(cand, maxPieces)) {
+        // الأصغر الأول لحد سقف البايتات. مش "أول ٦٠": الترتيب برقم القطعة
+        // كان بياخد أقدم القطع، والترتيب بالحجم بياخد أرخصها.
+        const pick2 = pickPiecesByBytes({ candidates: cand, metaByN: byN2, maxBytes, maxPieces });
+        for (const n of pick2.picked) {
           const meta = byN2.get(Number(n));
           if (!meta) continue;
           await makeRoom(Number(meta.bytes) || 0, budget);
@@ -743,12 +740,13 @@ export function createCorpus({
             segments.push({ n: Number(n), db, path: pathOf(Number(n)), items: Number(meta.items) || 0, bytes: Number(meta.bytes) || 0 });
             openedOrder.push(Number(n));
             opened += 1;
+            bytes += Number(meta.bytes) || 0;
           } catch (err) {
             log(`⚠️ قطعة ${n} محتاجة للبحث بس تنزيلها فشل: ${String(err?.message || err).slice(0, 100)}`);
           }
         }
         segments.sort((a, b) => a.n - b.n);
-        return { opened, candidates: total, exact: true, capped: total > opened };
+        return { opened, candidates: total, exact: true, capped: total > opened, bytes };
       }
     }
     if (!fpStore) return { opened: 0, candidates: 0 };
@@ -762,15 +760,22 @@ export function createCorpus({
       for (const t of clean) if (alt(t).some((v) => mayContain(f, v))) c += 1;
       if (c) score.set(n, c === clean.length ? c + 1 : c);
     }
-    const order = [...score.entries()]
-      .sort((a, b) => b[1] - a[1] || a[0] - b[0])
-      .map(([n]) => n);
-    if (!order.length) return { opened: 0, candidates: 0 };
     const byN = new Map((manifest || []).map((m) => [Number(m.n), m]));
+    // نفس القاعدة هنا: الأقوى مطابقة الأول، وبين المتساويين الأصغر الأول
+    // (البصمة تقريبية، فالتساوي شائع).
+    const order = [...score.entries()]
+      .sort((a, b) => b[1] - a[1]
+        || (Number(byN.get(a[0])?.bytes) || 0) - (Number(byN.get(b[0])?.bytes) || 0)
+        || a[0] - b[0])
+      .map(([n]) => n);
+    if (!order.length) return { opened: 0, candidates: 0, bytes: 0 };
     let opened = 0;
+    let bytes = 0;
     for (const n of order) {
       if (opened >= maxPieces) break;
       const meta = byN.get(n) || {};
+      // السقف بالبايتات: بنوقف قبل ما نعدّيه (القطعة الأولى دايمًا بتاخد مكانها).
+      if (opened && bytes + (Number(meta.bytes) || 0) > maxBytes) break;
       const want = Number(meta.bytes) || 0;
       await makeRoom(want, budget);
       const path = pathOf(n);
@@ -781,13 +786,14 @@ export function createCorpus({
         segments.push({ n, db, path, items: Number(meta.items) || 0, bytes: want });
         openedOrder.push(n);
         opened += 1;
+        bytes += want;
       } catch (err) {
         // فشل تنزيل مش بيشيل القطعة من المانيڤست — هنجربها في بحث تاني.
         log(`⚠️ قطعة ${n} محتاجة للبحث بس تنزيلها فشل: ${String(err?.message || err).slice(0, 100)}`);
       }
     }
     segments.sort((a, b) => a.n - b.n);
-    return { opened, candidates: order.length, capped: order.length > opened };
+    return { opened, candidates: order.length, capped: order.length > opened, bytes };
   }
 
   // بيفضّي مساحة على الديسك بشيل أقدم قطعة مفتوحة (النسخة الأصلية على الريلز).

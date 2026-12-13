@@ -1,30 +1,32 @@
-// سقف القراية لازم يكون سقف عدد، مش سقف مكان: "أول ٦٠ قطعة" كانت شريحة من
-// أول الفهرس، وهي نفس الشكوى اللي المستخدم بيعملها. الاختبار ده بيحرس إن
-// الاختيار بيغطي المدى كله.
-import { rmSync, mkdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
+// الاختيار بين القطع المرشّحة: بالبايتات والأصغر الأول، مش "أول N" ومش
+// عيّنة متوزّعة.
+//
+// الحكاية: "أول ٦٠ قطعة" كانت شريحة من أول الفهرس (شكوى المستخدم)، فاتغيّرت
+// لعيّنة متوزّعة. لما الفهرس كبر، العيّنة المتوزّعة بقت تختار قطع كبيرة
+// متفرقة = ٦-١٢ جيجا للاستعلام. القاعدة الحالية: الأصغر الأول لحد سقف
+// البايتات. الاختبار ده بيحرس إن الاختيار بيمشي على الدالة دي بالظبط، وإن
+// التوزيع العشوائي القديم مش راجع بالغلط.
+import { readFileSync } from 'node:fs';
+import { pickPiecesByBytes } from '../runner/piece-pick.mjs';
 
 let pass = 0, fail = 0; const bad = [];
 const check = (n, ok, x = '') => { if (ok) { pass++; console.log(`  PASS  ${n}`); } else { fail++; bad.push(n); console.log(`  FAIL  ${n}  ->  ${x}`); } };
 
-// الدالة متعرّفة جوه createCorpus؛ بنقراها من المصدر ونجربها كنسخة مطابقة
-// عشان الاختبار يفضل على السلوك نفسه.
 const src = readFileSync(new URL('../runner/corpus.mjs', import.meta.url), 'utf8');
-check('الاختيار بيستخدم عيّنة متوزّعة مش أول N', /spreadPick\(cand, maxPieces\)/.test(src), 'مفيش نداء لـ spreadPick');
+check('المسار الدقيق بيستخدم pickPiecesByBytes', /pickPiecesByBytes\(\{ candidates: cand/.test(src), 'مفيش نداء');
+check('التوزيع القديم اتشال', !/spreadPick/.test(src), 'لسه موجود');
+check('السقف بالبايتات موصول', /maxBytes/.test(src) && /bytes/.test(src), 'مفيش سقف بايتات');
 
-const m = src.match(/function spreadPick\(list = \[\], n = 1\) \{[\s\S]*?\n  \}/);
-check('الدالة موجودة', Boolean(m), 'مش لاقيها');
-const spreadPick = m ? new Function(`return (${m[0].replace('function spreadPick', 'function')})`)() : () => [];
-
+const MB = 1024 * 1024;
+// نفس الشكل اللي كان بيكسر: ١٩٧ قطعة بأحجام مختلفة، سقف ٥٠٠ ميجا.
+const m = new Map();
+for (let i = 1; i <= 197; i += 1) m.set(i, { bytes: (i % 7 === 0 ? 120 : 20) * MB });
 const all = Array.from({ length: 197 }, (_, i) => i + 1);
-const picked = spreadPick(all, 60);
-check('عدد القطع المختارة = السقف', picked.length === 60, String(picked.length));
-check('أول قطعة اتقرت', picked[0] === 1, String(picked[0]));
-check('آخر قطعة اتقرت (مش أول ٦٠)', picked[picked.length - 1] >= 190, String(picked[picked.length - 1]));
-check('التوزيع متساوي تقريبًا', picked.every((v, i) => i === 0 || v - picked[i - 1] >= 2), JSON.stringify(picked.slice(0, 6)));
-check('القائمة كلها لو أقل من السقف', JSON.stringify(spreadPick([5, 6, 7], 10)) === '[5,6,7]', JSON.stringify(spreadPick([5, 6, 7], 10)));
-check('مفيش تكرار', new Set(picked).size === picked.length, String(new Set(picked).size));
+const r = pickPiecesByBytes({ candidates: all, metaByN: m, maxBytes: 500 * MB });
+check('الوقت اللي بيتدفع تحت السقف', r.bytes <= 500 * MB, String(r.bytes));
+check('مش أول ٦٠', r.picked.length !== 60 || r.picked.some((n) => n > 60), JSON.stringify(r.picked.slice(0, 10)));
+check('ولا القطع الكبيرة اتدفعت الأول', !r.picked.slice(0, 3).some((n) => n % 7 === 0), JSON.stringify(r.picked.slice(0, 5)));
+check('مفيش تكرار', new Set(r.picked).size === r.picked.length, String(r.picked.length));
 
 console.log(`\n${fail ? 'FAIL' : 'OK'}  ${pass} passed, ${fail} failed`);
-if (fail) process.exit(1);
+if (fail) { console.log('failed:', bad.join(' | ')); process.exit(1); }
