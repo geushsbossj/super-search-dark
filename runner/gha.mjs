@@ -755,7 +755,11 @@ async function main() {
     } catch (err) {
       log(`⚠️ تشخيص القطع الناقص فشل: ${String(err?.message || err).slice(0, 200)}`);
     }
-    return;
+    // ⚠️ خروج صريح: بعد `return` بس، عمليات تانية (بصمات/فهرس كلمات في
+    // الخلفية، مؤقتات النبضة) بتفضل ماسكة العملية فالشغلانة تقعد ساعات على
+    // الفاضي. بنستنى لحظة عشان اللوج يتكتب على الطرفية قبل الخروج.
+    await new Promise((r) => setTimeout(r, 250));
+    process.exit(0);
   }
 
   let buildModeSetting = '';
