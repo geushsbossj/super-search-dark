@@ -4,11 +4,13 @@ import { planMissingPieces, missingWordIndexFiles, SEG_NAME } from '../runner/mi
 let pass = 0, fail = 0; const bad = [];
 const check = (n, ok, x = '') => { if (ok) { pass++; console.log(`  PASS  ${n}`); } else { fail++; bad.push(n); console.log(`  FAIL  ${n}  ->  ${x}`); } };
 
+// المانيڤست الحقيقي بيحفظ رقم الأصل (id) في `asset`، مش اسمه — والاختبار
+// لازم يبقى بنفس الشكل وإلا بيعدي على خطأ المقارنة بالرقم مع الاسم.
 const manifest = [
-  { n: 1, asset: SEG_NAME(1), items: 1, bytes: 100 },
-  { n: 2, asset: SEG_NAME(2), items: 1, bytes: 200 },
-  { n: 3, asset: SEG_NAME(3), items: 1, bytes: 300 },
-  { n: 4, asset: SEG_NAME(4), items: 1, bytes: 400 },
+  { n: 1, asset: '900001', items: 1, bytes: 100 },
+  { n: 2, asset: '900002', items: 1, bytes: 200 },
+  { n: 3, asset: '900003', items: 1, bytes: 300 },
+  { n: 4, asset: '900004', items: 1, bytes: 400 },
 ];
 // ٣ بس اللي مش موجودة
 const assetNames = [SEG_NAME(1), SEG_NAME(2), SEG_NAME(4)];
@@ -48,7 +50,7 @@ const wi = missingWordIndexFiles({ expected: ['wiw1-0001-0.json.gz', 'wiw1-0141-
 check('بلوك فهرس الكلمات الناقص اتلقط', wi.length === 1 && wi[0] === 'wiw1-0141-0.json.gz', JSON.stringify(wi));
 
 // مفيش قطع ناقصة: مفيش شغل
-const r3 = planMissingPieces({ manifest, assetNames: manifest.map((m) => m.asset), wiStore, items });
+const r3 = planMissingPieces({ manifest, assetNames: manifest.map((m) => SEG_NAME(m.n)), wiStore, items });
 check('كله موجود = مفيش كتب متأثرة', r3.missing.length === 0 && r3.affected.length === 0, JSON.stringify(r3));
 
 // من غير فهرس كلمات: بيقول القطع الناقصة بس وما يخمّنش

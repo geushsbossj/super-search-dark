@@ -46,8 +46,11 @@ export function planMissingPieces({
   const have = new Set([...(assetNames || [])].map((x) => String(typeof x === 'string' ? x : x?.name || '')));
   const missing = [];
   for (const m of manifest || []) {
-    const name = String(m?.asset || SEG_NAME(Number(m?.n)));
-    if (have.has(name)) continue;
+    // في المانيڤست `asset` بيبقى رقم الأصل (id) مش اسمه، والاسم اللي اترفع
+    // بيه دايمًا seg-<n>.enc. المقارنة بالـ id مع الأسماء بتعتبر كل القطع
+    // ناقصة (حصل فعلًا في أول تشخيص: 3584 قطعة «ناقصة»).
+    const name = SEG_NAME(Number(m?.n));
+    if (have.has(name) || have.has(String(m?.asset || ''))) continue;
     missing.push({ n: Number(m.n), name, items: Number(m.items) || 0, bytes: Number(m.bytes) || 0 });
   }
   const missingSet = new Set(missing.map((m) => m.n));
