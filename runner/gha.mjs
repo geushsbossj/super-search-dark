@@ -778,6 +778,38 @@ async function main() {
       try {
         await store.setSetting('missing_report', JSON.stringify({ at: Date.now(), missing: r.missing, affected: r.affected, undecided: r.undecided, words: r.words }));
       } catch { /* الحفظ مش قاتل */ }
+      // ── إصلاح: نرجّع الكتب المشتبه فيها للطابور ──
+      // إعادة الاستخراج هي الطريق الوحيد اللي بيرجّع النص (النص الكامل مش
+      // متخزن غير جوه القطعة الضايعة). بنشيل علامة «محفوظ في الكوربس» فالبوت
+      // بيعيد قراءتهم في اللفة الجاية وبيبني لهم قطع جديدة بأرقام جديدة —
+      // والقديمة الضايعة بتتشال من المانيڤست عشان مايتسألش عنها تاني.
+      if (missingMode === 'rebuild') {
+        const list = String(process.env.REBUILD_UIDS || '').split(/[\s,]+/).filter(Boolean);
+        let unmarked = 0;
+        if (list.length) {
+          try {
+            await store.unmarkCorpus(list);
+            unmarked = list.length;
+            log(`♻️ رجّعت ${unmarked} ملف للطابور بإعادة القراية: ${list.join(' ')}`);
+          } catch (err) {
+            log(`⚠️ ترجيع الملفات فشل: ${String(err?.message || err).slice(0, 120)}`);
+          }
+        } else {
+          log('⚠️ rebuild من غير REBUILD_UIDS — مفيش حاجة اتعملت');
+        }
+        // القطع اللي حالتها مش uploaded بتتشال من المانيڤست: نصها هيرجع في
+        // قطع جديدة، والاحتفاظ بيها معناه البوت يفضل يسأل عنها وياخد 404 كل لفة.
+        try {
+          const dead = new Set(r.missing.map((m) => Number(m.n)));
+          const kept = (manifest || []).filter((m) => !dead.has(Number(m.n)));
+          if (kept.length !== (manifest || []).length) {
+            await store.setSetting(manifestKey, JSON.stringify(kept));
+            log(`🧹 شلت ${(manifest || []).length - kept.length} قطعة ناقصة من المانيڤست (الباقي ${kept.length})`);
+          }
+        } catch (err) {
+          log(`⚠️ تنضيف المانيڤست فشل: ${String(err?.message || err).slice(0, 120)}`);
+        }
+      }
     } catch (err) {
       log(`⚠️ تشخيص القطع الناقص فشل: ${String(err?.message || err).slice(0, 200)}`);
     }

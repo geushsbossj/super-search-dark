@@ -66,7 +66,10 @@ on:
         description: 'meta = مرحلة الأسماء بس (قوايم اللي جوّه الأرشيف) | full = قراية المحتوى بس | فاضي = تلقائي: الأسماء الأول وبعدين القراية'
         required: false
       missing:
-        description: 'report = تشخيص القطع الناقصة والكتب اللي كانت فيها (بيقرا ويطبع وبس، مش بيشغّل البوت)'
+        description: 'report = تشخيص القطع الناقصة والكتب اللي كانت فيها | rebuild = ترجيع الكتب دي للطابور وتنضيف المانيڤست'
+        required: false
+      rebuild_uids:
+        description: 'uids مفصولة بمسافة: الملفات اللي هتتعاد قرايتها في وضع rebuild'
         required: false
 
 # كل شريحة ليها مجموعة لوحدها، وإلا جيت هَب كان هيسطّر الشغلانات ورا بعض.
@@ -277,6 +280,7 @@ jobs:
           REQUEUE_TEXT: ${{ inputs.requeue || '' }}
           SLICE: ${{ inputs.slice }}
           MISSING_PIECES: ${{ inputs.missing || '' }}
+          REBUILD_UIDS: ${{ inputs.rebuild_uids || '' }}
           WORK_KIND: ${{ inputs.kind }}
           # 300 ملف في اللفة و20 دقيقة استخراج متواصل: اللفة القصيرة (4 دقايق)
           # كانت بتقف كل شوية عشان تحفظ وترفع الكوربس، فالفهرسة بتخسر وقت في
