@@ -93,6 +93,11 @@ export function createCorpus({
   onManifest = async () => {},
   fpStore = null,
   wiStore = null,
+  // بيتنادى بعد كل قطعة اترفعت بنجاح: { n, asset, bytes, raw_bytes, items, uids }.
+  // uids = الملفات اللي جوه القطعة، من جدول files جوه القطعة نفسها. ده اللي
+  // بيخلّي أي فقد جاي معروف بدل ما يحتاج تحقيق: المانيڤست بيقول القطعة
+  // وحجمها، والخريطة دي بتقول اللي كان جواها.
+  onPiece = null,
   log = () => {},
 } = {}) {
   mkdirSync(dir, { recursive: true });
@@ -441,7 +446,16 @@ export function createCorpus({
       throw new Error(`القطعة ${seg.n} ما اترفعتش`);
     }
     const meta = { n: seg.n, asset, items: seg.items, bytes, raw_bytes: raw.length };
+    // ملفات القطعة: من جدول files جوه القطعة نفسها (مش من عدّاد في الذاكرة)،
+    // فلو القطعة ضاعت بعد كده تبقى معروفة بالاسم.
+    let uids = [];
+    try {
+      uids = seg.db.prepare('SELECT uid FROM files').all().map((r) => String(r.uid)).filter(Boolean);
+    } catch { /* قطعة مش مقروءة — بنسجّل من غير ملفات */ }
     known.set(seg.n, meta);
+    if (typeof onPiece === 'function') {
+      try { await onPiece({ ...meta, uids }); } catch { /* الخريطة مش قاتلة */ }
+    }
     seg.bytes = bytes;
     // بصمة القطعة: لو العامل حسبها وقت البناء بناخدها زي ما هي، وإلا بنحسبها
     // من السطور اللي على الديسك (مرة واحدة، وقت القفل).

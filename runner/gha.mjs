@@ -712,6 +712,14 @@ async function main() {
     onManifest: async (m) => { try { await store.setSetting(manifestKey, JSON.stringify(m)); } catch { /* الحفظ الجاي هياخده */ } },
     fpStore,
     wiStore,
+    // خريطة دائمة «قطعة ← ملفات»: بتتكتب وقت الرفع في الحالة، عشان لو أصل
+    // ضاع بعد كده (زي الـ٢٢ اللي حالتهم starter) نعرف مين اللي جواه من غير
+    // أي تحقيق. المفتاح رقم القطعة، والقيمة الـuid مفصولة بمسافة.
+    onPiece: async ({ n, uids = [] }) => {
+      try {
+        await store.setSetting(`piece_uids_${Number(n)}`, (uids || []).join(' '));
+      } catch { /* الخريطة مش قاتلة */ }
+    },
     log: (m) => console.log(m),
   });
   // آخر طبع لرقم القراية الكاملة (كل ١٠ دقايق) وآخر قيمة عشان الفرق.
