@@ -1039,8 +1039,13 @@ export function createSqlStore(db, options = {}) {
   async function failedItems(chatId = null, limit = 2000) {
     const scope = chatId ? ' AND chat_id = ?' : '';
     return all(
+      // ⚠️ سبب الفشل مش دايمًا في extract_error: حلقة الاستخراج بتكتب رسالة
+      // الخطأ في `last_error` (finishItem)، و`extract_error` بيفضل فاضي. كان
+      // ده اللي بيخلّي ١١٩ ملف يتطبعوا «سبب تاني — التفاصيل في الداتابيز»
+      // ومفيش تفصيلة أصلًا (عيّنة الأخطاء طلعت «مفيش» في تشغيل 49253967106).
       `SELECT uid, COALESCE(ext, '') AS ext, COALESCE(size, 0) AS size,
-              COALESCE(extract_error, '') AS extract_error, COALESCE(attempts, 0) AS attempts
+              COALESCE(NULLIF(extract_error, ''), last_error, '') AS extract_error,
+              COALESCE(attempts, 0) AS attempts
          FROM items WHERE status = 'failed'${scope} LIMIT ?`,
       ...(chatId ? [Number(chatId)] : []),
       Number(limit) || 2000,
