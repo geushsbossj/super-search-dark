@@ -1,0 +1,127 @@
+// ═══════════════════════════════════════════════════════════════════════
+//  حارس تاني (revive): بيقوّم البوت لو مات، بشرط واحد واضح:
+//  **نبضة قديمة أكتر من ٢٥ دقيقة، ومفيش تشغيل بوت شغال**.
+//
+//  ليه ملف تاني غير watchdog.mjs؟ الحارس القديم بيعتمد على STATE_KEY عشان
+//  يقرا الداتابيز؛ ده بيقرا ملف النبضة بس (رقم واحد على فرع state). لو
+//  المفتاح مش موجود أو الداتابيز ما اتقرتش، القديم بيقف. ده مش بيقف.
+//
+//  الأرقام اللي بنى عليها: cron بتاع GitHub مش مضمون — الحارس القديم
+//  (كل ٥ دقايق) اشتغل مرتين بس في ١٩ ساعة (07:00 و22:43)، والبوت قعد ميت
+//  ٣١ دقيقة في ١٤ ديسمبر والتشغيل العالق فضل "in_progress" لحد ما حد قفله.
+//  فالملف ده مش بديل للحارس الخارجي على Cloudflare — ده طبقة تانية فوقه،
+//  بنفس مجموعة concurrency عشان الاتنين ما يشتغلوش مع بعض.
+//
+//  كل قرار بيتطبع بسطر: النبضة عمرها كام، فيه تشغيل ولا لأ، واتعمل إيه.
+// ═══════════════════════════════════════════════════════════════════════
+const API = 'https://api.github.com';
+const repo = process.env.GITHUB_REPOSITORY || 'geushsbossj/super-search-dark';
+const token = process.env.GITHUB_TOKEN || '';
+const STALE_SECONDS = Number(process.env.STALE_SECONDS || 25 * 60);
+
+const now = () => Math.floor(Date.now() / 1000);
+const say = (...a) => console.log(new Date().toISOString(), ...a);
+
+function headers() {
+  return {
+    authorization: `Bearer ${token}`,
+    accept: 'application/vnd.github+json',
+    'content-type': 'application/json',
+    'user-agent': 'reven-revive',
+  };
+}
+
+/** عمر النبضة بالثواني، أو null لو مش قادر أقراها. */
+async function heartbeatAge() {
+  try {
+    const r = await fetch(`https://raw.githubusercontent.com/${repo}/state/heartbeat.txt?t=${now()}`, {
+      headers: { 'cache-control': 'no-cache' },
+    });
+    if (!r.ok) return null;
+    const ts = Number(String(await r.text()).trim());
+    if (!Number.isFinite(ts) || ts <= 0) return null;
+    return now() - ts;
+  } catch {
+    return null;
+  }
+}
+
+async function botRuns() {
+  const r = await fetch(`${API}/repos/${repo}/actions/runs?per_page=40`, { headers: headers() });
+  if (!r.ok) return null; // مش عارفين = ما نعملش حاجة
+  const j = await r.json().catch(() => null);
+  const list = Array.isArray(j?.workflow_runs) ? j.workflow_runs : null;
+  if (!list) return null;
+  return list.filter((x) => x.name === 'bot' && (x.status === 'in_progress' || x.status === 'queued'));
+}
+
+async function cancelRun(id) {
+  try {
+    const r = await fetch(`${API}/repos/${repo}/actions/runs/${id}/cancel`, { method: 'POST', headers: headers() });
+    say(`قفل التشغيل ${id}: ${r.status}`);
+    return r.ok;
+  } catch (err) {
+    say(`مش قادر أقفل ${id}: ${err.message}`);
+    return false;
+  }
+}
+
+async function dispatch() {
+  try {
+    const r = await fetch(`${API}/repos/${repo}/actions/workflows/bot.yml/dispatches`, {
+      method: 'POST',
+      headers: headers(),
+      body: JSON.stringify({ ref: 'main' }),
+    });
+    say(`إرسال تشغيل: ${r.status}`);
+    return r.ok;
+  } catch (err) {
+    say(`فشل الإرسال: ${err.message}`);
+    return false;
+  }
+}
+
+async function main() {
+  if (!token) { say('مفيش توكن — مش هعمل حاجة'); return; }
+
+  const age = await heartbeatAge();
+  if (age === null) {
+    say('النبضة مش مقروءة — حالة مش مؤكدة، مش هعمل حاجة');
+    return;
+  }
+  say(`النبضة عمرها ${age} ثانية (الحد ${STALE_SECONDS})`);
+  if (age < STALE_SECONDS) {
+    say('البوت حي — مفيش حاجة تتعمل');
+    return;
+  }
+
+  let runs = await botRuns();
+  if (runs === null) {
+    say('مش قادر أسأل عن التشغيلات — حالة مش مؤكدة، مش هبعت حاجة');
+    return;
+  }
+  say(`فيه ${runs.length} تشغيل بوت شغال: ${runs.map((r) => `${r.id}(${r.status})`).join(',') || 'مفيش'}`);
+
+  // تشغيل "شغال" ونبضته قديمة = عملية ميتة والـjob عالق. بنقفله الأول،
+  // وبعدها بنشوف الشرط تاني — مفيش إرسال وفيه تشغيل قايم.
+  if (runs.length) {
+    for (const r of runs) await cancelRun(r.id);
+    await new Promise((res) => setTimeout(res, 12000));
+    runs = await botRuns();
+    if (runs === null) { say('مش قادر أتأكد بعد القفل — مش هبعت'); return; }
+    say(`بعد القفل: ${runs.length} تشغيل لسه قايم`);
+    if (runs.length) { say('لسه فيه تشغيل قايم — مش هبعت عشان مايبقاش فيه اتنين'); return; }
+  }
+
+  const ok = await dispatch();
+  if (!ok) return;
+  // تأكيد إن التشغيل اتخلق فعلًا (الـ204 مش دليل)
+  for (let i = 0; i < 6; i += 1) {
+    await new Promise((res) => setTimeout(res, 5000));
+    const after = await botRuns();
+    if (after && after.length) { say(`التشغيل اتخلق: ${after.map((r) => r.id).join(',')}`); return; }
+  }
+  say('الإرسال اتقبل بس مفيش تشغيل ظهر — محتاج عين بشر');
+}
+
+await main();

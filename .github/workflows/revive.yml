@@ -1,0 +1,40 @@
+name: revive
+# حارس تاني للبوت: بيقوّم السلسلة لو البوت مات أو الـjob علق.
+#
+# ليه مع إن فيه watchdog؟ الحارس القديم بيمسك المفتاح وبيقرا الداتابيز،
+# وcron بتاع GitHub مش مضمون (اشتغل مرتين في ١٩ ساعة). ده طبقة تانية
+# بنفس مجموعة concurrency بتاعة watchdog، فالاتنين عمرهم ما يشتغلوا مع بعض
+# ومستحيل يبعتوا تشغيلين.
+#
+# الشرط الوحيد للإرسال: النبضة أقدم من ٢٥ دقيقة، ومفيش تشغيل بوت شغال.
+# أي حالة مش مؤكدة (نبضة مش مقروءة، API مش راد) = مفيش إرسال.
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  # نفس المجموعة بتاعة watchdog.yml عن قصد: الحارسين ما يشتغلوش في نفس الوقت.
+  group: reven-watchdog
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: write   # عشان يقدر يقفل تشغيل عالق ويبعت واحد جديد
+
+jobs:
+  revive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: قوّم البوت لو ميت
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          STALE_SECONDS: '1500'
+        run: node runner/revive.mjs
