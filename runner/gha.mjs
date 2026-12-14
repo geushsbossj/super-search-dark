@@ -727,6 +727,37 @@ async function main() {
   // وضع البناء بيتحفظ في الحالة، مش في مدخلات التشغيل: التشغيل بيموت فجأة
   // (زي ما بيحصل)، والتشغيل اللي بعده بيبدأ من غير مدخلات، فكان البناء بيقف
   // والفهرسة ترجع من غير ما حد يطلب. المحفوظ بيخلّي أي تشغيل يكمّل صح.
+  // ── تشخيص اللي ضاع من الفهرس (وضع مستقل: بيقرا ويطبع وبس) ──
+  // بيشتغل بمدخل missing=report على الوركفلو، وبيرجع قبل أي سحب تيليجرام —
+  // عشان يشتغل جنب البوت من غير ما ياخد مكانه ولا يزنق التنزيل.
+  const missingMode = String(process.env.MISSING_PIECES || '').trim();
+  if (missingMode) {
+    try {
+      const mp = await import('./missing-pieces.mjs');
+      await wiReady;
+      const assets = (await relStore.list()) || [];
+      const assetNames = assets.map((a) => String(a.name));
+      const items = await store.itemsForDiagnostics(5000);
+      const r = mp.planMissingPieces({ manifest, assetNames, wiStore, items });
+      const mb = Math.round(r.missing.reduce((s, m) => s + m.bytes, 0) / 1048576);
+      log(`🧩 قطع في المانيڤست: ${manifest.length} · موجودة على الريلز: ${assets.length}`);
+      log(`🧩 ناقصة: ${r.missing.length} قطعة · ${mb} ميجا`);
+      for (const m of r.missing) log(`   • ${m.name} · ${m.items} ملف · ${Math.round(m.bytes / 1048576)} ميجا`);
+      const perPiece = new Map();
+      for (const a of r.affected) perPiece.set(a.piece, (perPiece.get(a.piece) || 0) + 1);
+      log(`🧩 ملفات اتفحصت: ${items.length} · كلمات استُخدمت: ${r.words} · مش مقدر أحكم: ${r.undecided}`);
+      log(`🧩 كتب نصها في قطع ناقصة: ${r.affected.length} على ${perPiece.size} قطعة`);
+      for (const [n, c] of [...perPiece.entries()].sort((a, b) => a[0] - b[0])) log(`   • قطعة ${n}: ${c} كتاب`);
+      for (const a of r.affected.slice(0, 40)) log(`   • ${a.uid} → قطعة ${a.piece} · ${Math.round(a.share * 100)}٪ · ${a.lines} سطر · ${a.chars} حرف`);
+      try {
+        await store.setSetting('missing_report', JSON.stringify({ at: Date.now(), missing: r.missing, affected: r.affected, undecided: r.undecided, words: r.words }));
+      } catch { /* الحفظ مش قاتل */ }
+    } catch (err) {
+      log(`⚠️ تشخيص القطع الناقص فشل: ${String(err?.message || err).slice(0, 200)}`);
+    }
+    return;
+  }
+
   let buildModeSetting = '';
   try { buildModeSetting = String((await store.getSetting('build_mode')) || ''); } catch { /* مش قاتل */ }
   // CORPUS_FP_BUILD=0 معناها "اقفل البناء" بجد، مش "خُد المحفوظ".

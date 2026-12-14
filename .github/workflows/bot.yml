@@ -65,6 +65,9 @@ on:
       index_pass:
         description: 'meta = مرحلة الأسماء بس (قوايم اللي جوّه الأرشيف) | full = قراية المحتوى بس | فاضي = تلقائي: الأسماء الأول وبعدين القراية'
         required: false
+      missing:
+        description: 'report = تشخيص القطع الناقصة والكتب اللي كانت فيها (بيقرا ويطبع وبس، مش بيشغّل البوت)'
+        required: false
 
 # كل شريحة ليها مجموعة لوحدها، وإلا جيت هَب كان هيسطّر الشغلانات ورا بعض.
 concurrency:
@@ -72,7 +75,7 @@ concurrency:
   # ما يشتغلوش في نفس الوقت كنسختين بيردّوا على نفس الرسايل.
   # التشغيل العادي (والكرون) في reven-bot، كل شريحة في مجموعة لوحدها،
   # والسبليتر في مجموعة لوحده عشان ما يستناش الشغلانة الأساسية تخلص.
-  group: reven-bot${{ github.event.inputs.slice != '' && format('-{0}', github.event.inputs.slice) || (github.event.inputs.workers != '' && github.event.inputs.workers != '1' && format('-split-{0}', github.event.inputs.kind || 'all') || '') }}
+  group: ${{ github.event.inputs.missing != '' && 'reven-missing' || format('reven-bot{0}', github.event.inputs.slice != '' && format('-{0}', github.event.inputs.slice) || (github.event.inputs.workers != '' && github.event.inputs.workers != '1' && format('-split-{0}', github.event.inputs.kind || 'all') || '')) }}
   # التسليم من غير فتحة موت: التشغيل الجديد بيستنى في الطابور (pending) ورا
   # القديم، والقديم بيفضل بيرد على الرسايل لحد ما يتلغي. الإلغاء بيتم بعد ما
   # الجديد يبقى موجود في الطابور، فبيبدأ في ثواني بدل 4-5 دقايق انتظار
@@ -273,6 +276,7 @@ jobs:
           LOOP_SECONDS: ${{ inputs.loop_seconds || '20700' }}
           REQUEUE_TEXT: ${{ inputs.requeue || '' }}
           SLICE: ${{ inputs.slice }}
+          MISSING_PIECES: ${{ inputs.missing || '' }}
           WORK_KIND: ${{ inputs.kind }}
           # 300 ملف في اللفة و20 دقيقة استخراج متواصل: اللفة القصيرة (4 دقايق)
           # كانت بتقف كل شوية عشان تحفظ وترفع الكوربس، فالفهرسة بتخسر وقت في

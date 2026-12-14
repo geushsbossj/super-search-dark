@@ -1360,6 +1360,17 @@ export function createSqlStore(db, options = {}) {
   }
 
   // اللي البوت فاكره إنه محفوظ في الكوربس
+  // كل ملف عنده نص، بالبيانات اللي تشخيص «اللي ضاع من الفهرس» بيحتاجها:
+  // الكلمات اللي في مقتطفه (منها بنعرف القطعة اللي كان فيها) وحجمه.
+  async function itemsForDiagnostics(limit = 5000) {
+    return all(
+      `SELECT uid, COALESCE(text_excerpt, '') AS text_excerpt,
+              COALESCE(text_chars, 0) AS text_chars, COALESCE(lines, 0) AS lines
+         FROM items WHERE COALESCE(text_chars, 0) > 0 ORDER BY id LIMIT ?`,
+      Number(limit) || 5000,
+    );
+  }
+
   async function corpusMarked() {
     const rows = await all('SELECT uid FROM items WHERE COALESCE(corpus_at, 0) > 0');
     return rows.map((r) => String(r.uid));
@@ -1405,7 +1416,7 @@ export function createSqlStore(db, options = {}) {
     claimNext, finishItem,
     searchCandidates, recent, listRecent, listByCategory, listReview,
     takeJobs, takeListingJobs, takeListedJobs, archivePending, markListedNonArchives, unreadForIndex, nudgeForIndex, ingestText, deferItem, setFileId, requeueTruncated, requeueArchiveFormatErrors, requeueCapped, requeueThinText, corpusMarked, unmarkCorpus, textCharsByUid,
-    searchChunks, searchEntities, countMatches, markCorpus, needCorpus, requeueCorpus, requeueStranded, smallCorpusItems, unqueueSmallForCorpus,
+    searchChunks, searchEntities, countMatches, markCorpus, needCorpus, requeueCorpus, requeueStranded, smallCorpusItems, unqueueSmallForCorpus, itemsForDiagnostics,
     stats, extBreakdown, charStats, statusCrossTab, failedItems, realQueue, queueAge, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped, listUnsupportedSkipped, listPartSet, markPartsJoined, markJoinedPartsAll, countByFileId, scrubErrorTokens,
   };
 }

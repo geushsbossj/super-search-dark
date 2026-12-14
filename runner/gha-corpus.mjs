@@ -59,7 +59,7 @@ export function githubReleaseStore({
       if (!res.ok) throw new Error(`قايمة القطع فشلت: ${res.status}`);
       const body = await res.json();
       if (!Array.isArray(body) || !body.length) break;
-      for (const a of body) out.push({ name: String(a.name), asset: String(a.id), bytes: Number(a.size || 0) });
+      for (const a of body) out.push({ name: String(a.name), asset: String(a.id), bytes: Number(a.size || 0), state: String(a.state || 'uploaded') });
       if (body.length < 100) break;
     }
     return out;
@@ -135,6 +135,26 @@ export function githubReleaseStore({
   }
 
   const UPLOAD_TIMEOUT_MS = Number(process.env.REVEN_UPLOAD_TIMEOUT_MS || 8 * 60 * 1000);
+
+  // حالة الأصل زي ما الـ API بيقولها دلوقتي. `starter` معناها الاسم اتحجز
+  // والحجم اتسجل والبایتات لسه ما وصلتش (أو ضاعت) — والـ GET بيرجّع 404.
+  async function assetState(id) {
+    try {
+      const res = await fetchImpl(`${api}/repos/${repo}/releases/assets/${id}`, { headers });
+      if (!res.ok) return { ok: false, state: `HTTP ${res.status}`, bytes: 0 };
+      const j = await res.json();
+      return { ok: String(j.state || '') === 'uploaded', state: String(j.state || '?'), bytes: Number(j.size || 0) };
+    } catch (err) {
+      return { ok: false, state: `خطأ ${String(err?.message || err).slice(0, 60)}`, bytes: 0 };
+    }
+  }
+
+  async function deleteAsset(id) {
+    try {
+      await fetchImpl(`${api}/repos/${repo}/releases/assets/${id}`, { method: 'DELETE', headers });
+      return true;
+    } catch { return false; }
+  }
   async function upload(name, buffer) {
     const already = await knownAsset(name);
     if (already) {
@@ -153,10 +173,35 @@ export function githubReleaseStore({
       });
       if (res.ok) {
         const body = await res.json();
+        const id = String(body.id);
+        const claimed = Number(body.size || buffer.length);
+        // ⚠️ الرد 201 مش دليل إن البايتات اتخزنت: جيت هَب بيسجّل الحجم
+        // والأصل بيفضل `starter` لو الجسم اتقطع. ٢٣ قطعة (٤.١ جيجا) اتسجلوا
+        // كده وبقوا مش موجودين. فبنسأل عن الأصل نفسه قبل ما نعلنه محفوظ.
+        // جيت هَب بيرجّع حالة الأصل في نفس الرد. لو قال `starter` يبقى الاسم
+        // اتحجز والبایتات مش متخزنة. لو الحالة مش في الرد (أو مش معروفة)
+        // بنسأل عن الأصل، وسؤال فاشل مش دليل على فشل الرفع — بنكمّل وبنقول.
+        const claimedState = body.state === undefined ? '' : String(body.state);
+        let bad = Boolean(claimedState) && claimedState !== 'uploaded';
+        let why = claimedState;
+        if (!claimedState) {
+          const check = await assetState(id);
+          if (check.ok === false && /starter|pending|HTTP 4/.test(String(check.state))) { bad = true; why = check.state; }
+          else if (check.bytes && check.bytes !== claimed) { bad = true; why = `حجمه ${check.bytes} مش ${claimed}`; }
+          else if (!check.ok) log(`ℹ️ ${name}: مش قادر أتأكد من الأصل (${check.state}) — الرد ${res.status} وبنسجّله`);
+        }
+        if (bad) {
+          log(`⚠️ ${name}: الرفع رد ${res.status} بس الأصل «${why}» — بنشيله ونعيد`);
+          await deleteAsset(id);
+          rel.assets = Math.max(0, rel.assets - 1);
+          if (nameIndex) nameIndex.delete(String(name));
+          await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+          continue;
+        }
         rel.assets += 1;
-        log(`☁️ قطعة ${name} اترفعت (${(Number(body.size || buffer.length) / 1048576).toFixed(1)} ميجا · ${((Date.now() - tUp) / 1000).toFixed(0)} ث)`);
-        if (nameIndex) nameIndex.set(String(name), { name: String(name), asset: String(body.id), bytes: Number(body.size || buffer.length), release: rel.tag });
-        return { asset: String(body.id), bytes: Number(body.size || buffer.length), release: rel.tag };
+        log(`☁️ قطعة ${name} اترفعت واتأكدت (${(claimed / 1048576).toFixed(1)} ميجا · ${((Date.now() - tUp) / 1000).toFixed(0)} ث)`);
+        if (nameIndex) nameIndex.set(String(name), { name: String(name), asset: id, bytes: claimed, release: rel.tag });
+        return { asset: id, bytes: claimed, release: rel.tag };
       }
       const text = await res.text().catch(() => '');
       // الاسم موجود بالفعل (رفعة سابقة عدّت قبل ما الرد يوصل): مش رفع جديد،
@@ -164,6 +209,13 @@ export function githubReleaseStore({
       if (res.status === 422 && /already_exists/i.test(text)) {
         const existing = await findAsset(rel.id, name);
         if (existing) {
+          const st = await assetState(existing.id);
+          if (!st.ok) {
+            log(`⚠️ ${name} موجود بالاسم على ${rel.tag} بس حالته ${st.state} — بنشيله ونرفع من جديد`);
+            await deleteAsset(existing.id);
+            rel.assets = Math.max(0, rel.assets - 1);
+            continue;
+          }
           log(`↩️ ${name} موجود بالفعل على ${rel.tag} — بنستخدمه بدل ما نرفع تاني`);
           return { asset: String(existing.id), bytes: Number(existing.size || buffer.length), release: rel.tag };
         }
@@ -188,6 +240,16 @@ export function githubReleaseStore({
     const seen = new Map();
     for (const rel of await ourReleases()) {
       for (const a of await assetsOf(rel.id)) {
+        // ⚠️ الأصل اللي حالته مش `uploaded` اسمه موجود وحجمه مسجّل بس
+        // بايتاته مش متخزنة (رفعة اتقطعت). حسابه كأنه موجود كان بيخلّي
+        // الرفع يقول «مرفوعة قبل كده» والقطعة تفضل ضايعة للأبد.
+        if (a.state !== 'uploaded') {
+          if (!stubNames.has(a.name)) {
+            stubNames.add(a.name);
+            log(`⚠️ ${a.name} على ${rel.tag} حالته «${a.state}» — اسم من غير بايتات، مش بيتحسب`);
+          }
+          continue;
+        }
         if (seen.has(a.name)) {
           if (seen.get(a.name) !== a.asset) log(`⚠️ قطعة ${a.name} مكررة بين ريلزين — بنستخدم القديمة`);
           continue;
@@ -206,6 +268,7 @@ export function githubReleaseStore({
   // التشغيل: البحث عنها بيلف على كل الريلز وكل الأصول، وكل مرة بيوقف التحميل
   // دقيقة أو أكتر. ١٢ قطعة ناقصة كانت بتوقف التنزيل دقايق كل ما تعدي عليها.
   const missingNames = new Set();
+  const stubNames = new Set();
 
   async function download(assetId, name = null) {
     if (assetId) {
