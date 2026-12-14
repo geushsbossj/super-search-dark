@@ -1408,7 +1408,9 @@ async function main() {
           // في نص القياس والاستعلام البارد لوحده ٢٩ دقيقة.
           const latLines = [];
           const persist = async (r) => {
-            latLines.push(`جولة ${r.round} · استعلام ${r.i} · ${r.ms} مللي · ${r.total === null ? '؟' : r.total} نتيجة · ${r.bytes} بايت${r.err ? ` · فشل: ${r.err}` : ''}`);
+            // السطر لازم يقول السقف: «جولة null» مش رقم حد يفهمه بعدين.
+            const tag = r.capMb ? `سقف ${r.capMb} ميجا` : `جولة ${r.round}`;
+            latLines.push(`${tag} · استعلام ${r.i} · ${r.ms} مللي · ${r.total === null ? '؟' : r.total} نتيجة · ${r.bytes} بايت${r.err ? ` · فشل: ${r.err}` : ''}`);
             try {
               writeFileSync(join(STATE_DIR, 'latency.txt'), `${new Date().toISOString()}\n${latLines.join('\n')}\n`);
               git(['add', '-f', 'latency.txt'], STATE_DIR);
