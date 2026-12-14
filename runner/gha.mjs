@@ -749,6 +749,24 @@ async function main() {
       log(`🧩 كتب نصها في قطع ناقصة: ${r.affected.length} على ${perPiece.size} قطعة`);
       for (const [n, c] of [...perPiece.entries()].sort((a, b) => a[0] - b[0])) log(`   • قطعة ${n}: ${c} كتاب`);
       for (const a of r.affected.slice(0, 40)) log(`   • ${a.uid} → قطعة ${a.piece} · ${Math.round(a.share * 100)}٪ · ${a.lines} سطر · ${a.chars} حرف`);
+      // الطريق التاني للتعريف: القطع الناقصة ضخمة (50–416 ميجا مضغوطة)،
+      // فبنقابلها بأكبر الملفات بحجم النص من الداتابيز، ونطبع النسبة
+      // (الحروف ÷ الميجا المضغوطة) عشان يبان لو المقابلة 1:1 ولا لأ.
+      try {
+        const top = await store.topByText(60);
+        const ratio = top.map((it) => ({ uid: it.uid, chars: Number(it.text_chars) || 0, lines: Number(it.lines) || 0 }));
+        log(`🧩 أكبر الملفات بالنص: ${ratio.length} · أكبرهم ${Math.round((ratio[0]?.chars || 0) / 1000000)} مليون حرف`);
+        const sorted = [...r.missing].sort((a, b) => b.bytes - a.bytes);
+        for (let i = 0; i < Math.min(sorted.length, ratio.length); i += 1) {
+          const pc = sorted[i];
+          const it = ratio[i];
+          const per = pc.bytes ? (it.chars / (pc.bytes / 1048576)) : 0;
+          log(`   • ${pc.name} ${Math.round(pc.bytes / 1048576)}م ↔ ${it.uid} ${Math.round(it.chars / 1000000)}م حرف · ${it.lines} سطر · ${Math.round(per / 1000000)} مليون حرف/ميجا`);
+        }
+        for (const it of ratio.slice(0, 40)) log(`   · ملف ${it.uid} · ${Math.round(it.chars / 1000000)}م حرف · ${it.lines} سطر`);
+      } catch (err) {
+        log(`⚠️ مقارنة الأحجام فشلت: ${String(err?.message || err).slice(0, 120)}`);
+      }
       try {
         await store.setSetting('missing_report', JSON.stringify({ at: Date.now(), missing: r.missing, affected: r.affected, undecided: r.undecided, words: r.words }));
       } catch { /* الحفظ مش قاتل */ }

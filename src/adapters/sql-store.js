@@ -1371,6 +1371,17 @@ export function createSqlStore(db, options = {}) {
     );
   }
 
+  // أكبر الملفات بالنص المستخرج (مش بحجم الملف الأصلي): القطع الضايعة
+  // الضخمة بتتقابل مع الكتب الضخمة بالحجم، والعدد ده هو اللي بيتقارن.
+  async function topByText(limit = 60) {
+    return all(
+      `SELECT uid, COALESCE(text_chars, 0) AS text_chars, COALESCE(lines, 0) AS lines,
+              COALESCE(ext, '') AS ext, COALESCE(size, 0) AS size
+         FROM items WHERE COALESCE(text_chars, 0) > 0 ORDER BY text_chars DESC LIMIT ?`,
+      Math.max(1, Math.min(200, Number(limit) || 60)),
+    );
+  }
+
   async function corpusMarked() {
     const rows = await all('SELECT uid FROM items WHERE COALESCE(corpus_at, 0) > 0');
     return rows.map((r) => String(r.uid));
@@ -1416,7 +1427,7 @@ export function createSqlStore(db, options = {}) {
     claimNext, finishItem,
     searchCandidates, recent, listRecent, listByCategory, listReview,
     takeJobs, takeListingJobs, takeListedJobs, archivePending, markListedNonArchives, unreadForIndex, nudgeForIndex, ingestText, deferItem, setFileId, requeueTruncated, requeueArchiveFormatErrors, requeueCapped, requeueThinText, corpusMarked, unmarkCorpus, textCharsByUid,
-    searchChunks, searchEntities, countMatches, markCorpus, needCorpus, requeueCorpus, requeueStranded, smallCorpusItems, unqueueSmallForCorpus, itemsForDiagnostics,
+    searchChunks, searchEntities, countMatches, markCorpus, needCorpus, requeueCorpus, requeueStranded, smallCorpusItems, unqueueSmallForCorpus, itemsForDiagnostics, topByText,
     stats, extBreakdown, charStats, statusCrossTab, failedItems, realQueue, queueAge, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped, listUnsupportedSkipped, listPartSet, markPartsJoined, markJoinedPartsAll, countByFileId, scrubErrorTokens,
   };
 }
