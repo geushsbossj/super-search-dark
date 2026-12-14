@@ -52,7 +52,7 @@ export function pickLatencyQueries(rows = [], n = 3, words = 3) {
  * مع بعض: رقم واحد لوحده بيوصف حالة واحدة بس.
  */
 export async function measureChatLatency({
-  store, searchAndReply, chatId, scope = null, n = 3, rounds = 2, log = () => {}, onResult = null,
+  store, searchAndReply, chatId, scope = null, n = 3, rounds = 2, caps = [], log = () => {}, onResult = null,
 } = {}) {
   if (typeof searchAndReply !== 'function') return { ok: false, reason: 'searchAndReply مش موجود' };
   if (!store || typeof store.recent !== 'function') return { ok: false, reason: 'مفيش store' };
@@ -67,15 +67,28 @@ export async function measureChatLatency({
     log('⏱ زمن الرد: مفيش ملف مقروء أقيس عليه — الرقم مش موجود');
     return { ok: false, reason: 'مفيش ملفات مقروءة' };
   }
+  // الخطة: يا جولات على نفس السقف (بتثبت إن الجولة التانية بتقرا من
+  // الديسك)، يا سقوف مختلفة على نفس الاستعلام (جدول: سقف ← زمن ← نتايج).
+  const plan = [];
+  if (Array.isArray(caps) && caps.length) {
+    for (const c of caps) plan.push({ label: `سقف ${c} ميجا`, capMb: Number(c) });
+  } else {
+    for (let round = 1; round <= Math.max(1, rounds); round += 1) {
+      for (let i = 0; i < queries.length; i += 1) plan.push({ label: `جولة ${round}`, i, round });
+    }
+  }
   const results = [];
-  for (let round = 1; round <= Math.max(1, rounds); round += 1) {
-    for (let i = 0; i < queries.length; i += 1) {
+  const capBefore = process.env.CORPUS_CHAT_BYTES;
+  try {
+    for (const step of plan) {
+      if (step.capMb) process.env.CORPUS_CHAT_BYTES = String(Math.max(1, Math.round(step.capMb * 1024 * 1024)));
+      const qIndex = step.i !== undefined ? step.i : 0;
       const messenger = stubMessenger({ log });
       const t0 = Date.now();
       let total = null;
       let err = '';
       try {
-        const r = await searchAndReply({ store, messenger, chatId }, queries[i]);
+        const r = await searchAndReply({ store, messenger, chatId }, queries[qIndex]);
         total = r && r.total !== undefined ? r.total : null;
       } catch (e) {
         err = String(e?.message || e).slice(0, 120);
@@ -83,16 +96,18 @@ export async function measureChatLatency({
       const ms = Date.now() - t0;
       const doc = messenger.sent.filter((s) => s.type === 'doc').pop();
       const bytes = doc ? doc.bytes : 0;
-      const one = { round, i: i + 1, ms, total, bytes, err };
+      const one = { label: step.label, capMb: step.capMb || null, round: step.round || null, i: qIndex + 1, ms, total, bytes, err };
       results.push(one);
-      log(`⏱ زمن الرد: جولة ${round} · استعلام ${i + 1}/${queries.length} · ${ms} مللي · ${total === null ? '؟' : total} نتيجة · ملف ${bytes} بايت${err ? ` · فشل: ${err}` : ''}`);
+      log(`⏱ زمن الرد: ${step.label} · استعلام ${qIndex + 1}/${queries.length} · ${ms} مللي · ${total === null ? '؟' : total} نتيجة · ملف ${bytes} بايت${err ? ` · فشل: ${err}` : ''}`);
       // ⚠️ الرقم بيتسلّم بعد كل استعلام، مش بعد آخر واحد: التشغيل ممكن يخلص
-      // في نص القياس (الاستعلام البارد لوحده ٢٩ دقيقة)، والرقم اللي اتقاس
-      // يتضيع معاه. ده اللي حصل في 49131162202.
+      // في نص القياس، والرقم اللي اتقاس يتضيع معاه.
       if (typeof onResult === 'function') {
         try { await onResult(one); } catch { /* مش قاتل */ }
       }
     }
+  } finally {
+    if (capBefore === undefined) delete process.env.CORPUS_CHAT_BYTES;
+    else process.env.CORPUS_CHAT_BYTES = capBefore;
   }
   return { ok: true, queries: queries.length, results };
 }

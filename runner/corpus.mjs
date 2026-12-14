@@ -720,18 +720,23 @@ export function createCorpus({
         lists.push(hit);
       }
       if (exact && lists.length) {
-        let cand = [...lists[0]].filter((n) => !open.has(n));
+        // ⚠️ بنختار من كل المرشحين، مش من «اللي مش مفتوح»: الترشيح قبل
+        // الاختيار كان بيخلّي كل استعلام ياخد ٥٠٠ ميجا جديدة من القطع
+        // (الاستعلام التاني على نفس الكلمة نزّل ٤٨٨ ميجا تانية ودفع ١٨٣
+        // ثانية)، بدل ما يستخدم اللي مفتوح أصلًا. الاختيار دلوقتي ثابت
+        // لنفس الكلمة، والتنزيل بس بيتخطى المفتوح.
+        let cand = [...lists[0]];
         for (const l of lists.slice(1)) { const set = l; cand = cand.filter((n) => set.has(n)); }
         const byN2 = new Map((manifest || []).map((m) => [Number(m.n), m]));
         let opened = 0;
-        let bytes = 0;
+        let reused = 0;
         const total = cand.length;
-        // الأصغر الأول لحد سقف البايتات. مش "أول ٦٠": الترتيب برقم القطعة
-        // كان بياخد أقدم القطع، والترتيب بالحجم بياخد أرخصها.
         const pick2 = pickPiecesByBytes({ candidates: cand, metaByN: byN2, maxBytes, maxPieces });
+        let downloaded = 0;
         for (const n of pick2.picked) {
           const meta = byN2.get(Number(n));
           if (!meta) continue;
+          if (open.has(Number(n))) { reused += 1; continue; }
           await makeRoom(Number(meta.bytes) || 0, budget);
           try {
             const enc = await download(meta.asset, SEG_ASSET(Number(n)));
@@ -740,20 +745,22 @@ export function createCorpus({
             segments.push({ n: Number(n), db, path: pathOf(Number(n)), items: Number(meta.items) || 0, bytes: Number(meta.bytes) || 0 });
             openedOrder.push(Number(n));
             opened += 1;
-            bytes += Number(meta.bytes) || 0;
+            downloaded += Number(meta.bytes) || 0;
           } catch (err) {
             log(`⚠️ قطعة ${n} محتاجة للبحث بس تنزيلها فشل: ${String(err?.message || err).slice(0, 100)}`);
           }
         }
         segments.sort((a, b) => a.n - b.n);
-        return { opened, candidates: total, exact: true, capped: total > opened, bytes };
+        return { opened, reused, candidates: total, exact: true, capped: total > pick2.picked.length, bytes: pick2.bytes, downloaded };
       }
     }
     if (!fpStore) return { opened: 0, candidates: 0 };
     const score = new Map();
     for (const meta of manifest || []) {
       const n = Number(meta.n);
-      if (open.has(n)) continue;
+      // المفتوح مش بيتشال من الترشيح: لو هو الأقرب للكلمة، لازم يتحسب في
+      // السقف ويترجع «مستخدم» بدل ما يتحسب ناقص (نفس سبب تعديل مسار فهرس
+      // الكلمات: الترشيح قبل الاختيار كان بيخلّي كل استعلام ينزّل من جديد).
       const f = fpStore.get(n);
       if (!f) continue;
       let c = 0;
@@ -770,13 +777,17 @@ export function createCorpus({
       .map(([n]) => n);
     if (!order.length) return { opened: 0, candidates: 0, bytes: 0 };
     let opened = 0;
+    let reused = 0;
+    let downloaded = 0;
     let bytes = 0;
     for (const n of order) {
-      if (opened >= maxPieces) break;
+      if (opened + reused >= maxPieces) break;
       const meta = byN.get(n) || {};
-      // السقف بالبايتات: بنوقف قبل ما نعدّيه (القطعة الأولى دايمًا بتاخد مكانها).
-      if (opened && bytes + (Number(meta.bytes) || 0) > maxBytes) break;
       const want = Number(meta.bytes) || 0;
+      // السقف بالبايتات: بنوقف قبل ما نعدّيه (القطعة الأولى دايمًا بتاخد مكانها).
+      if ((opened + reused) && bytes + want > maxBytes) break;
+      // مفتوحة أصلًا: بتتحسب في السقف (البايتات محمّلة فعلًا) بس مش بتتنزّل.
+      if (open.has(n)) { reused += 1; bytes += want; continue; }
       await makeRoom(want, budget);
       const path = pathOf(n);
       try {
@@ -787,13 +798,14 @@ export function createCorpus({
         openedOrder.push(n);
         opened += 1;
         bytes += want;
+        downloaded += want;
       } catch (err) {
         // فشل تنزيل مش بيشيل القطعة من المانيڤست — هنجربها في بحث تاني.
         log(`⚠️ قطعة ${n} محتاجة للبحث بس تنزيلها فشل: ${String(err?.message || err).slice(0, 100)}`);
       }
     }
     segments.sort((a, b) => a.n - b.n);
-    return { opened, candidates: order.length, capped: order.length > opened, bytes };
+    return { opened, reused, candidates: order.length, capped: order.length > opened + reused, bytes, downloaded };
   }
 
   // بيفضّي مساحة على الديسك بشيل أقدم قطعة مفتوحة (النسخة الأصلية على الريلز).

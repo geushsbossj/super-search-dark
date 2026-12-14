@@ -47,3 +47,20 @@ export function failuresLine(rows = [], tag = (x) => String(x || '؟')) {
     .map(([k, v]) => `${k} ${v.n} (${Math.round(v.bytes / 1048576)} ميجا)`);
   return `فشل ${(rows || []).length} ملف: ${parts.join(' · ') || 'مفيش'}`;
 }
+
+// عيّنة من نصوص الأخطاء الحقيقية: التجميع بيقول «سبب تاني» ومش بيقول السبب.
+// ⚠️ اللوج ده عام، فأي اسم ملف أو مسار أو امتداد بيتشال قبل الطبع، وأي
+// توكن بيتشال قبله في اللي بينادي. النص بيتقص عند ١٢٠ حرف.
+export function failureSamples(errors = [], max = 6) {
+  const clean = [];
+  for (const raw of errors || []) {
+    let t = String(raw || '').replace(/\s+/g, ' ').trim();
+    if (!t) continue;
+    t = t.replace(/[\w\u0600-\u06FF._\-/\\]+\.(zip|rar|7z|001|002|003|004|mp4|mkv|pdf|txt|docx?|pptx?|xlsx?|srt|vtt|iso|cbz|cbr)\b/gi, '<ملف>');
+    t = t.replace(/[A-Za-z]:\\[^\s]+|\/(?:[\w.\-]+\/){1,}[\w.\-]+/g, '<مسار>');
+    t = t.slice(0, 120);
+    if (!clean.includes(t)) clean.push(t);
+    if (clean.length >= max) break;
+  }
+  return `أخطاء (عيّنة ${clean.length}): ${clean.join(' || ') || 'مفيش'}`;
+}

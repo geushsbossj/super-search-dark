@@ -27,7 +27,7 @@ import { probeSearch, awaitIndexes } from './search-probe.mjs';
 import { measureChatLatency } from './latency-probe.mjs';
 import { searchAndReply } from '../src/core/commands.js';
 import { pushErrorText, makePushQueue } from './push.mjs';
-import { fullTextLine, queueStatesLine, crossTabLine, failuresLine } from './progress.mjs';
+import { fullTextLine, queueStatesLine, crossTabLine, failuresLine, failureSamples } from './progress.mjs';
 import { dispatchAndVerify } from '../src/core/chain.js';
 import { freeDiskBytes, redactToken } from '../src/adapters/tg-download.mjs';
 import { memLine } from './mem-line.mjs';
@@ -1414,7 +1414,9 @@ async function main() {
               git(['add', '-f', 'latency.txt'], STATE_DIR);
             } catch { /* مش قاتل */ }
           };
-          const lat = await measureChatLatency({ store, searchAndReply, chatId: owner, scope, n: 1, rounds: 2, log, onResult: persist });
+          // ٥٠٠ مرتين (بارد ثم دافي: إثبات إن القطع بتتستخدم من الديسك)،
+          // وبعدين ١٥٠ و٦٤ على نفس الاستعلام (جدول السقف ← الزمن ← النتايج).
+          const lat = await measureChatLatency({ store, searchAndReply, chatId: owner, scope, n: 1, caps: [500, 500, 150, 64], log, onResult: persist });
           if (!lat.ok) log(`⏱ زمن الرد: اتوقف — ${lat.reason}`);
 
         } catch (err) {
@@ -1547,6 +1549,13 @@ async function main() {
             statesDetailed = true;
             try { log(crossTabLine(await store.statusCrossTab(scope), 8)); } catch { /* مش قاتل */ }
             try { log(failuresLine(await store.failedItems(scope), errorTag)); } catch { /* مش قاتل */ }
+            // عيّنة من نص الخطأ الحقيقي للحالات غير المصنفة: التجميع لوحده
+            // بيقول «سبب تاني» ومش بيقول السبب. النص بيتنضّف من أسماء الملفات
+            // والتوكنات قبل ما يطلع، لأن اللوج عام.
+            try {
+              const bad = (await store.failedItems(scope)).filter((r) => errorTag(r.extract_error) === 'سبب تاني — التفاصيل في الداتابيز');
+              log(failureSamples(bad.map((r) => redactToken(String(r.extract_error || ''))), 6));
+            } catch { /* مش قاتل */ }
           }
           // الرقم اللي بيتابع منه إن الفهرس بيمتلي: كام ملف نصه جوه الكوربس
           // فعلًا. عدّاد «اتقرا» بينزل لما دفعة ترجع تتقرا تاني (وده مقصود)،

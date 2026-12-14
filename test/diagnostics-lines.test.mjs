@@ -3,7 +3,7 @@
 // السبب: «خلص 759» و«مقروء 157» كانوا بيتقروا كإن ٦٠٠ ملف مضروب عليهم خلص
 // وهم ما اتقروش. السطر الأول بيوضّح إن «خلص» معناها شغل الاستخراج (ومرحلة
 // الأسماء بتخلّص برضه)، والتاني بيجمّع أسباب الفشل بالعدد.
-import { crossTabLine, failuresLine } from '../runner/progress.mjs';
+import { crossTabLine, failuresLine, failureSamples } from '../runner/progress.mjs';
 
 let pass = 0, fail = 0; const bad = [];
 const check = (n, ok, x = '') => { if (ok) { pass++; console.log(`  PASS  ${n}`); } else { fail++; bad.push(n); console.log(`  FAIL  ${n}  ->  ${x}`); } };
@@ -23,6 +23,21 @@ check('الفشل متجمّع بالعدد', l2.includes('مش متاح 2') && 
 check('الفشل بيقول الإجمالي', l2.includes('فشل 3 ملف'), l2);
 check('الفشل بيقول الميجا', l2.includes('143 ميجا'), l2);
 check('مفيش فشل = بيقول مفيش', failuresLine([]).includes('مفيش'), failuresLine([]));
+
+// عيّنة الأخطاء: النص بيتنضّف من أسماء الملفات والمسارات قبل الطبع
+{
+  const sample = failureSamples([
+    '7z: cannot open file كورس المونتاج.zip',
+    'ENOENT: /home/runner/work/_temp/tba/12345/ملف.pdf',
+    '7z: cannot open file كورس المونتاج.zip',
+    'timeout after 300s',
+  ], 6);
+  check('اسم الملف بيتشال', !sample.includes('.zip') && !sample.includes('كورس المونتاج'), sample);
+  check('المسار بيتشال', !sample.includes('/home/runner'), sample);
+  check('المكرر بيتشال', (sample.match(/timeout after 300s/g) || []).length === 1, sample);
+  check('بيقول عدد العيّنة', sample.includes('عيّنة 3'), sample);
+  check('فاضي = مفيش', failureSamples([]).includes('مفيش'), failureSamples([]));
+}
 
 console.log(`\n${fail ? 'FAIL' : 'OK'}  ${pass} passed, ${fail} failed`);
 if (fail) { console.log('failed:', bad.join(' | ')); process.exit(1); }

@@ -91,5 +91,21 @@ const row = (title, status = 'done') => ({ uid: `u${title.length}`, title, clean
   check('والتسليم مش بيغيّر النتيجة', out.results.length === 2, String(out.results.length));
 }
 
+// ٧) وضع السقوف: نفس الاستعلام بأكتر من سقف، وكل سقف بيتظبط قبل النداء
+{
+  const seenCaps = [];
+  const searchAndReply = async ({ messenger }) => {
+    seenCaps.push(process.env.CORPUS_CHAT_BYTES);
+    await messenger.sendText('c', '2 نتيجة');
+    return { total: 2 };
+  };
+  const store = { recent: async () => [row('كورس المونتاج الاحترافي على بريمير')] };
+  const before = process.env.CORPUS_CHAT_BYTES;
+  const out = await measureChatLatency({ store, searchAndReply, chatId: 1, caps: [500, 150, 64], log: () => {} });
+  check('بيمشي على السقوف بالترتيب', JSON.stringify(seenCaps) === JSON.stringify([String(500 * 1024 * 1024), String(150 * 1024 * 1024), String(64 * 1024 * 1024)]), JSON.stringify(seenCaps));
+  check('بيرجّع سطر لكل سقف', out.results.length === 3 && out.results[1].capMb === 150, JSON.stringify(out.results.map((r) => r.capMb)));
+  check('بيرجّع السقف زي ما كان', (before === undefined ? process.env.CORPUS_CHAT_BYTES === undefined : process.env.CORPUS_CHAT_BYTES === before), String(process.env.CORPUS_CHAT_BYTES));
+}
+
 console.log(`\nالنتيجة: ${pass} نجح، ${fail} فشل`);
 if (fail) { console.log('فشل:', bad.join(' · ')); process.exit(1); }

@@ -785,7 +785,8 @@ export async function searchAndReply({ store, messenger, chatId, search = smartS
         // قياس بعد خطوة القطع: الوقت والبايتات والقطع — الرقم اللي بيشرح الانتظار.
         try {
           const mb = Math.round((Number(pieces?.bytes) || 0) / 1048576);
-          messenger.log?.(`بحث/قطع: ${Date.now() - tPieces} مللي · ${Number(pieces?.opened) || 0} قطعة · ${mb} ميجا · ${Number(pieces?.candidates) || 0} مرشح${pieces?.capped ? ' (سقف)' : ''}`);
+          const dl = Math.round((Number(pieces?.downloaded) || 0) / 1048576);
+          messenger.log?.(`بحث/قطع: ${Date.now() - tPieces} مللي · ${Number(pieces?.opened) || 0} جديدة · ${Number(pieces?.reused) || 0} من الديسك · ${mb} ميجا (نزّل ${dl}) · ${Number(pieces?.candidates) || 0} مرشح${pieces?.capped ? ' (سقف)' : ''}`);
         } catch { /* القياس مش قاتل */ }
       }
       // قياس المسح نفسه (بعد ما القطع بقت مفتوحة): ده اللي بيفرّق بين
