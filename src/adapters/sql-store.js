@@ -190,6 +190,22 @@ export function createSqlStore(db, options = {}) {
     return Number(res?.meta?.changes ?? res?.changes ?? 0) > 0;
   }
 
+  // إعادة قراية ملف من الأول خالص (لإصلاح نص ضاع): الطابور والحالة مع بعض.
+  // ⚠️ `retryByUid` مش كفاية: بيصفّر attempts بس ويسيب `ticks` — واللوب
+  // بيسقط الملف فورًا لو ticks > maxTicks، فإعادة القراية كانت هتفشل في نفس
+  // اللفة. وكمان لازم علامة «محفوظ في الكوربس» تتشال، وإلا الملف مايتعادش.
+  async function reviveForRebuild(uid) {
+    const res = await run(
+      `UPDATE items SET status = 'pending', ticks = 0, attempts = 0, cursor = NULL,
+              last_error = NULL, locked_at = NULL, retry_after = 0,
+              corpus_at = 0, text_status = 'queued', updated_at = ?
+        WHERE uid = ?`,
+      now(),
+      String(uid),
+    );
+    return (res?.meta?.changes ?? 0) > 0;
+  }
+
   async function retryByUid(uid) {
     const res = await run(
       `UPDATE items SET status = 'pending', attempts = 0, cursor = NULL,
@@ -1424,7 +1440,7 @@ export function createSqlStore(db, options = {}) {
   return {
     getSetting, setSetting, delSetting, claimOwner, getOwners, addOwner, delOwner,
     addItem, getItem, itemByUniqueId, requeueExtract, doneSince, applySliceDone, archiveLeftovers, markOcr, markOcrSweep, ocrPending, saveClassification, deleteByUid, retryByUid,
-    claimNext, finishItem,
+    claimNext, finishItem, reviveForRebuild,
     searchCandidates, recent, listRecent, listByCategory, listReview,
     takeJobs, takeListingJobs, takeListedJobs, archivePending, markListedNonArchives, unreadForIndex, nudgeForIndex, ingestText, deferItem, setFileId, requeueTruncated, requeueArchiveFormatErrors, requeueCapped, requeueThinText, corpusMarked, unmarkCorpus, textCharsByUid,
     searchChunks, searchEntities, countMatches, markCorpus, needCorpus, requeueCorpus, requeueStranded, smallCorpusItems, unqueueSmallForCorpus, itemsForDiagnostics, topByText,

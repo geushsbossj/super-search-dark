@@ -788,9 +788,11 @@ async function main() {
         let unmarked = 0;
         if (list.length) {
           try {
-            await store.unmarkCorpus(list);
-            unmarked = list.length;
-            log(`♻️ رجّعت ${unmarked} ملف للطابور بإعادة القراية: ${list.join(' ')}`);
+            for (const uid of list) {
+              if (await store.reviveForRebuild(uid)) unmarked += 1;
+              else log(`⚠️ ${uid}: مفيش صف اتغيّر (مش موجود؟)`);
+            }
+            log(`♻️ رجّعت ${unmarked} من ${list.length} ملف للطابور بإعادة قراية كاملة: ${list.join(' ')}`);
           } catch (err) {
             log(`⚠️ ترجيع الملفات فشل: ${String(err?.message || err).slice(0, 120)}`);
           }
