@@ -811,6 +811,20 @@ async function main() {
         } catch (err) {
           log(`⚠️ تنضيف المانيڤست فشل: ${String(err?.message || err).slice(0, 120)}`);
         }
+        // ⚠️ التشغيل ده ما بيدخلش حلقة البوت، فمش بيسلسل نفسه. من غير السطر
+        // ده الكتب المرجّعة للطابور تقعد مستنية لحد ما حارس يفتكر يشغّل
+        // البوت — يعني إعادة القراية ما بتبدأش خالص.
+        try {
+          const nxt = await dispatchAndVerify({
+            repo,
+            token: process.env.GITHUB_TOKEN,
+            workflow: workflowFile(),
+            body: { ref: process.env.GITHUB_REF_NAME || 'main' },
+          });
+          log(nxt.ok ? `▶️ التشغيل اللي بعده اتخلق: ${nxt.runId}` : `⚠️ مش عارف أشغّل اللي بعده: ${nxt.reason || ''}`);
+        } catch (err) {
+          log(`⚠️ إرسال التشغيل اللي بعده فشل: ${String(err?.message || err).slice(0, 120)}`);
+        }
       }
     } catch (err) {
       log(`⚠️ تشخيص القطع الناقص فشل: ${String(err?.message || err).slice(0, 200)}`);
