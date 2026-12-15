@@ -994,6 +994,53 @@ async function main() {
     log(`كوربس: التحميل فشل — ${String(err?.message || err).slice(0, 120)}`);
     return { loaded: 0, failed: 0 };
   });
+  // ── فحص صلة البحث (وضع مستقل) ──
+  // لكل كويري: بندوّر بنفس مسار الرد (الترتيب من الداتابيز + سطور الكوربس)،
+  // وبنطبع لكل نتيجة: هل الكلمة موجودة في الاسم؟ في السطر؟ — من غير أي نص،
+  // لأن اللوج عام. الرقم اللي بيهم: نتيجة مش فيها الكلمة = نتيجة ملهاش علاقة.
+  if (String(process.env.SEARCH_QUERY || '').trim()) {
+    try {
+      const { smartSearch } = await import('../src/core/search.js');
+      const { searchTokens } = await import('../src/core/normalize.js');
+      const { normalizeAr } = await import('../src/core/normalize.js');
+      const queries = String(process.env.SEARCH_QUERY).split('|').map((q) => q.trim()).filter(Boolean);
+      await corpusLoading;
+      for (const q of queries) {
+        const t0 = Date.now();
+        const tokens = searchTokens(q);
+        const full = await smartSearch(store, q, { limit: 50, filters: scope ? { chat_id: scope } : {} });
+        let pieces = null;
+        try { pieces = await store.corpus.ensurePiecesFor(tokens, { maxPieces: 60, maxBytes: Number(process.env.CORPUS_CHAT_BYTES || 500 * 1024 * 1024) }); } catch { /* مش قاتل */ }
+        const tPieces = Date.now();
+        const lineHits = store.corpus && tokens.length ? store.corpus.search(tokens, { limit: 8, weights: full.weights }) : [];
+        const ms = Date.now() - t0;
+        const norm = normalizeAr(q);
+        const has = (txt) => String(normalizeAr(txt || '')).includes(norm);
+        const items = (full.items || []).slice(0, 6).map((it) => ({
+          uid: String(it.uid).slice(0, 4) + '…',
+          inName: has(it.title || it.clean_title),
+          score: Math.round(Number(it.score) || 0),
+        }));
+        const lines = lineHits.slice(0, 6).map((h) => ({
+          uid: String(h.uid).slice(0, 4) + '…',
+          inLine: has(h.line),
+          score: Math.round(Number(h.score) || 0),
+          len: String(h.line || '').length,
+        }));
+        log(`🔎 «${q}» · ${ms} مللي (قطع ${tPieces - t0}) · ${tokens.length} كلمة · ${(full.items || []).length} ترتيب · ${lineHits.length} سطر`);
+        log(`   قطع: ${pieces ? `${pieces.opened} جديدة · ${pieces.reused} من الديسك · نزّل ${Math.round((pieces.downloaded || 0) / 1048576)} ميجا` : 'مفيش'}`);
+        for (const it of items) log(`   • ترتيب ${it.uid} · الاسم فيه الكلمة: ${it.inName ? 'أيوه' : 'لأ'} · ${it.score}`);
+        for (const l of lines) log(`   • سطر ${l.uid} · فيه الكلمة: ${l.inLine ? 'أيوه' : 'لأ'} · ${l.score} · طول ${l.len}`);
+        const bad = items.filter((i) => !i.inName).length + lines.filter((l) => !l.inLine).length;
+        log(`   ⇒ نتايج مش فيها الكلمة: ${bad} من ${items.length + lines.length}`);
+      }
+    } catch (err) {
+      log(`⚠️ فحص البحث فشل: ${String(err?.message || err).slice(0, 200)}`);
+    }
+    await new Promise((r) => setTimeout(r, 250));
+    process.exit(0);
+  }
+
   // الملفات الصغيرة (نصها ≤ سقف المقتطف): نصها الكامل محفوظ في الداتابيز
   // أصلاً، فبندخّلها الكوربس من غير تنزيل. ده بيوفّر جيجابايتات من إعادة القراية.
   async function seedSmall(limit = 400) {

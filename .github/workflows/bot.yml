@@ -71,6 +71,9 @@ on:
       rebuild_uids:
         description: 'uids مفصولة بمسافة: الملفات اللي هتتعاد قرايتها في وضع rebuild'
         required: false
+      search_query:
+        description: 'كويريهات بحث مفصولة بـ| لفحص الصلة والزمن (بيقرا ويطبع وبس)'
+        required: false
 
 # كل شريحة ليها مجموعة لوحدها، وإلا جيت هَب كان هيسطّر الشغلانات ورا بعض.
 concurrency:
@@ -78,7 +81,7 @@ concurrency:
   # ما يشتغلوش في نفس الوقت كنسختين بيردّوا على نفس الرسايل.
   # التشغيل العادي (والكرون) في reven-bot، كل شريحة في مجموعة لوحدها،
   # والسبليتر في مجموعة لوحده عشان ما يستناش الشغلانة الأساسية تخلص.
-  group: ${{ github.event.inputs.missing != '' && 'reven-missing' || format('reven-bot{0}', github.event.inputs.slice != '' && format('-{0}', github.event.inputs.slice) || (github.event.inputs.workers != '' && github.event.inputs.workers != '1' && format('-split-{0}', github.event.inputs.kind || 'all') || '')) }}
+  group: ${{ (github.event.inputs.missing != '' || github.event.inputs.search_query != '') && 'reven-missing' || format('reven-bot{0}', github.event.inputs.slice != '' && format('-{0}', github.event.inputs.slice) || (github.event.inputs.workers != '' && github.event.inputs.workers != '1' && format('-split-{0}', github.event.inputs.kind || 'all') || '')) }}
   # التسليم من غير فتحة موت: التشغيل الجديد بيستنى في الطابور (pending) ورا
   # القديم، والقديم بيفضل بيرد على الرسايل لحد ما يتلغي. الإلغاء بيتم بعد ما
   # الجديد يبقى موجود في الطابور، فبيبدأ في ثواني بدل 4-5 دقايق انتظار
@@ -281,6 +284,7 @@ jobs:
           SLICE: ${{ inputs.slice }}
           MISSING_PIECES: ${{ inputs.missing || '' }}
           REBUILD_UIDS: ${{ inputs.rebuild_uids || '' }}
+          SEARCH_QUERY: ${{ inputs.search_query || '' }}
           WORK_KIND: ${{ inputs.kind }}
           # 300 ملف في اللفة و20 دقيقة استخراج متواصل: اللفة القصيرة (4 دقايق)
           # كانت بتقف كل شوية عشان تحفظ وترفع الكوربس، فالفهرسة بتخسر وقت في
