@@ -956,7 +956,15 @@ async function main() {
     // اللي البوت فاكره محفوظ ونصه مش في القطع فعلاً: بنشيل علامته، ودورة
     // الطابور بعد كده بترجّعه يتقرا ويتفهرس من جديد بدل ما يفضل ضايع.
     try {
-      const present = corpus.knownUids ? await corpus.knownUids() : null;
+      // ⚠️ المقارنة دي بتشوف القطع **المفتوحة في التشغيل ده** بس، مش الفهرس
+      // كله. الفهرس ٣٥٧٢ قطعة والتشغيل بيفتح جزء صغير منهم — فأي ملف نصه في
+      // قطعة مش مفتوحة كان بيتشال منه «محفوظ في الكوربس» ويتقرا من الأول.
+      // النتيجة: عدّاد «مقروء» بينزل من غير سبب (١٥٨ ← ٣٨ في ليلة) وشغل
+      // قراية بيتكرر. الحكم ما ينفعش يتقال غير لما كل القطع تكون متحمّلة.
+      const cs2 = corpus.stats ? corpus.stats() : null;
+      const loadedAll = Boolean(cs2 && Array.isArray(manifest) && cs2.segments >= manifest.length);
+      const present = loadedAll && corpus.knownUids ? await corpus.knownUids() : null;
+      if (!loadedAll) log(`ℹ️ مقارنة الكوربس اتخطّت: ${cs2 ? cs2.segments : 0} قطعة متحمّلة من ${Array.isArray(manifest) ? manifest.length : 0}`);
       if (present) {
         const marked = await store.corpusMarked();
         const missing = marked.filter((u) => !present.has(String(u)));
