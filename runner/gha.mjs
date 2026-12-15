@@ -351,6 +351,17 @@ const statePush = makePushQueue((branchName) => new Promise((resolve) => {
   if (child.unref) child.unref();
 }));
 
+// آخر سطر إحصاءات (حالات + كوربس) مكتوب ملف نصي على فرع الحالة.
+// ⚠️ لوج Actions مش بيتقرا غير بعد ما الشغلانة تخلص، والشغلانة بتقعد ٦ ساعات
+// وبتموت بإشارة إيقاف فيبقى اللوج فاضي — يعني أي رقم محتاجينه في نص التشغيل
+// بيضيع. الملف ده بيتدفع مع النبضة كل دقيقتين، فبيبقى مقروء في أي لحظة.
+let latestStats = '';
+
+export function setStatsLine(line) {
+  const t = String(line || '').trim();
+  if (t) latestStats = `${new Date().toISOString()} ${t}`;
+}
+
 export function startHeartbeat() {
   if (heartbeatTimer) return heartbeatTimer;
   heartbeatTimer = setInterval(() => {
@@ -359,6 +370,12 @@ export function startHeartbeat() {
     try {
       writeFileSync(join(STATE_DIR, 'heartbeat.txt'), String(Math.floor(Date.now() / 1000)));
       git(['add', '-f', 'heartbeat.txt'], STATE_DIR);
+      if (latestStats) {
+        try {
+          writeFileSync(join(STATE_DIR, 'stats.txt'), `${latestStats}\n`);
+          git(['add', '-f', 'stats.txt'], STATE_DIR);
+        } catch { /* المرة الجاية */ }
+      }
       try { git(['commit', '-q', '--amend', '--no-edit'], STATE_DIR); }
       catch { git(['commit', '-q', '-m', `heartbeat ${new Date().toISOString()}`], STATE_DIR); }
       if (!statePush.busy()) { void statePush.run(branch); lastStateAt = Date.now(); }
@@ -1652,6 +1669,7 @@ async function main() {
           lastFullCount = nowFull;
           // حالات الملفات كلها على سطر واحد: عشان أي حد يسأل «فين باقي الملفات»
           // يلاقي إجابة من اللوج بدل ما يستنتجها. أرقام بس، مفيش أسماء.
+          setStatsLine(queueStatesLine(st));
           log(queueStatesLine(st));
           // مرة واحدة في التشغيل: تقاطع (حالة الاستخراج × حالة النص) وأسباب
           // الفشل مجمّعة. السؤال اللي بيجاوبوا عليه: الـ«خلص» دي نص مقروء
