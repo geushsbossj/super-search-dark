@@ -21,7 +21,10 @@ import { fileURLToPath } from 'node:url';
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { normalizeAr, searchTokens } from '../src/core/normalize.js';
 import { join } from 'node:path';
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync, createGunzip } from 'node:zlib';
+import { createWriteStream } from 'node:fs';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { createFilter, addText, toBase64, fromBase64, mayContain, saturated, indexable } from '../src/core/fingerprint.mjs';
 import { pickPiecesByBytes, PIECE_MAX_BYTES } from './piece-pick.mjs';
 import { WI_MIN_COUNT } from './wordindex.mjs';
@@ -502,6 +505,16 @@ export function createCorpus({
   // ── تعبئة بصمات القطع القديمة ──
   // القطع اللي اتعملت قبل البصمات مالهاش بصمة. بننزّل القطعة، نحسبها، نمسح
   // النسخة المحلية على طول، ونحفظ. بتكمل من حيث وقفت في التشغيل اللي بعده.
+  // فك ضغط القطعة على الديسك من غير ما نحمل النسخة المفكوكة في الذاكرة.
+  // ⚠️ `writeFileSync(path, gunzipSync(enc))` كان بيحمل الـ٢ جيجا المفكوكة
+  // كاملة في الرام لكل قطعة، و`fpBackfill` بيشتغل ٣ قطعة مع بعض — يعني لحد
+  // ٦ جيجا لحظية فوق بافر التنزيل. التشغيل كان بيوصل ١٣.٤ جيجا والرام الفاضي
+  // ١.٤ جيجا وبعدها بيتقفل بإشارة إيقاف (exit 143) في نص الشغل.
+  async function writeGunzipped(enc, destPath) {
+    await pipeline(Readable.from(enc), createGunzip(), createWriteStream(destPath));
+    return destPath;
+  }
+
   async function fpBackfill({ limit = 40, parallel = 1, noDownload = false, openOnly = false } = {}) {
     if (!fpStore) return { done: 0, left: 0, total: 0 };
     // ⚠️ القطعة بتتنزّل في ملف مؤقت باسم مختلف عن ملف القطعة الحقيقي. لو
@@ -517,6 +530,10 @@ export function createCorpus({
         .filter((seg) => seg !== current && ((!fpStore.has(Number(seg.n)) && !fpSaturated.has(Number(seg.n))) || (wiStore && !wiStore.has(Number(seg.n)))))
         .map((seg) => ({ n: seg.n, asset: null }))
       : (manifest || []).filter((m) => !fpStore.has(Number(m.n)) || (wiStore && !wiStore.has(Number(m.n))));
+    // ⚠️ سقف حجم للقطعة الواحدة في البصم: القطعة بتنزّل كاملة كـBuffer قبل
+    // فكّها، و٤٠٠ ميجا × ٣ عمال = ١.٢ جيجا فوق الباقي. القطع الضخمة دي بنديها
+    // للفة تانية (أو تتساب) بدل ما توقّع التشغيل كله.
+    const MAX_FP_BYTES = Math.max(10, Number(process.env.CORPUS_FP_MAX_BYTES || 0) || 250 * 1024 * 1024);
     const total = todo.length;
     const batch = todo.slice(0, Math.max(0, Number(limit) || 0));
     let done = 0;
@@ -547,9 +564,13 @@ export function createCorpus({
               }
             }
           } else if (!noDownload && download && meta.asset) {
+            if (Number(meta.bytes) > MAX_FP_BYTES) {
+              log(`⏭️ بصمة قطعة ${n} اتخطّت: ${Math.round(Number(meta.bytes) / 1048576)} ميجا أكبر من سقف الذاكرة (${Math.round(MAX_FP_BYTES / 1048576)})`);
+              continue;
+            }
             const enc = await download(meta.asset, SEG_ASSET(n));
             rmSync(tmpPath, { force: true });
-            writeFileSync(tmpPath, gunzipSync(enc));
+            await writeGunzipped(enc, tmpPath);
             const db = openSegment(tmpPath);
             const fp = fpFromDb(db);
             if (saturated(fp)) { fpSaturated.add(n); log(`⚠️ بصمة قطعة ${n} مليانة — مش هتتخزن`); }
