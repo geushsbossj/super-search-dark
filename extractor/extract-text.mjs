@@ -189,20 +189,23 @@ function decodeTextFileToPath(src, dst) {
   return chars;
 }
 
-export function extractTextFromPath({ path, ext, mime = '', passwords = [], selective = false, textPath = null, slice = false }) {
+export function extractTextFromPath({ path, ext, mime = '', passwords = [], selective = false, textPath = null, slice = false, fromIndex = 0 }) {
   const named = String(ext || '').toLowerCase();
   // النوع الحقيقي من البايتات بيكسب لما الاتنين أرشيفات مختلفة (اسم .zip وجوه rar)
   const sniffed = sniffArchiveExt(path);
   const e = ARCHIVE_EXT.includes(named) && sniffed && sniffed !== named ? sniffed : named;
   if (ARCHIVE_EXT.includes(e)) {
-    const arc = extractArchiveAtPath({ path, ext: e, passwords, selective, textPath, slice });
+    const arc = extractArchiveAtPath({ path, ext: e, passwords, selective, textPath, slice, fromIndex });
+    // مؤشر الجزء لازم يطلع مع النتيجة: الرانر بيحفظه عشان
+    // الجزء اللي بعده يكمّل من بعد المداخل اللي اتقرت.
+    const part = { fromIndex: arc.fromIndex, nextIndex: arc.nextIndex, entriesTotal: arc.entriesTotal };
     // وضع الملف: النص اتكتب على الديسك على طول (مفيش سلسلة واحدة كبيرة)
     if (textPath) {
       if (!arc.chars) throw new Error(arc.reason || 'الأرشيف فاضي');
-      return { text: '', textPath, chars: arc.chars, method: arc.method, files: arc.files, passwordUsed: arc.passwordUsed };
+      return { text: '', textPath, chars: arc.chars, method: arc.method, files: arc.files, passwordUsed: arc.passwordUsed, ...part };
     }
     if (!arc.text) throw new Error(arc.reason || 'الأرشيف فاضي');
-    return { text: arc.text, method: arc.method, files: arc.files, passwordUsed: arc.passwordUsed };
+    return { text: arc.text, method: arc.method, files: arc.files, passwordUsed: arc.passwordUsed, ...part };
   }
   if (textPath && (TEXT_EXT.includes(e) || String(mime).toLowerCase().startsWith('text/'))) {
     const chars = decodeTextFileToPath(path, textPath);

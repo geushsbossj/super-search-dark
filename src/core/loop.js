@@ -15,7 +15,13 @@ export async function runTick({ store, messenger, config }) {
     const item = await store.claimNext(t - config.leaseSeconds);
     if (!item) break;
 
-    if (item.ticks > config.maxTicks) {
+    // ⚠️ عدّاد اللفات لحماية اللوب من ملف بيلف في التصنيف، مش عقوبة لملف
+    // مستني دوره في طابور الاستخراج. الملف اللي حالته النصية 'queued'/'coverage'
+    // /'listed' شغال في طابور تاني خالص (takeJobs)، وكل لفة تصنيف بتزيد عدّاده
+    // لحد ما يوصل ٥٠٠ ويتعلّم فاشل وهو سليم — ده اللي عمل ١٢٠ ملف "فاشل" في
+    // القناة. الملفات دي بتتعدّى من غير ما تتعلّم فاشلة.
+    const waitingText = ['queued', 'coverage', 'listed'].includes(String(item.text_status || ''));
+    if (item.ticks > config.maxTicks && !waitingText) {
       await store.finishItem(item.id, {
         status: 'failed',
         error: `تجاوز حد اللفات (${config.maxTicks})`,

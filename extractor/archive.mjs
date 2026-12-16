@@ -219,21 +219,38 @@ export function listArchiveNames({ path: filePath, buffer, ext = '', passwords =
   }
 }
 
-/** بيختار الملفات النصية الصغيرة اللي تستاهل القراية */
-export function pickEntries(items = []) {
+/** \u0628\u064a\u062e\u062a\u0627\u0631 \u0627\u0644\u0645\u0644\u0641\u0627\u062a \u0627\u0644\u0646\u0635\u064a\u0629 \u0627\u0644\u0635\u063a\u064a\u0631\u0629 \u0627\u0644\u0644\u064a \u062a\u0633\u062a\u0627\u0647\u0644 \u0627\u0644\u0642\u0631\u0627\u064a\u0629
+ * from: من أنهي مدخل نبدأ — الأرشيف الضخم بيتقرا على أجزاء، وكل جزء بيكمّل من
+ *       اللي قبله. من غير المؤشر ده كل مرور كان بيبدأ من أول الأرشيف، فالملف
+ *       اللي أكبر من سقف المرور كان بيتقرا منه نفس الجزء للأبد والباقي ما
+ *       يتفهرسش أبدًا.
+ * next: أول مدخل ما اتقريش لسه (الجزء اللي بعده يبدأ منه). */
+export function pickEntries(items = [], { from = 0 } = {}) {
   const picked = [];
   let total = 0;
-  for (const it of items) {
+  let next = Math.min(Math.max(0, Number(from) || 0), items.length);
+  for (let i = next; i < items.length; i += 1) {
+    const it = items[i];
+    // كل مدخل بيتعدّى (مجلد/باينري/كبير) لازم يحرّك المؤشر، وإلا الجزء اللي
+    // بعده يبدأ من نفس المكان وياخد نفس المداخل تاني.
+    next = i + 1;
     if (it.folder) continue;
     const ext = extname(it.name).replace('.', '').toLowerCase();
     if (BINARY_ENTRY_EXT.includes(ext)) continue;
     if (it.size > cap().entry) continue;
-    if (total + it.size > cap().select) continue;
-    if (picked.length >= cap().files) break;
+    if (total + it.size > cap().select) { next = i; break; }
+    if (picked.length >= cap().files) { next = i; break; }
     picked.push(it.name);
     total += it.size;
   }
-  return { names: picked, total, count: picked.length, of: items.filter((x) => !x.folder).length };
+  return {
+    names: picked,
+    total,
+    count: picked.length,
+    of: items.filter((x) => !x.folder).length,
+    next,
+    entries_total: items.length,
+  };
 }
 
 /** بيفكّ ملفات محددة بس من الأرشيف */
@@ -336,17 +353,17 @@ function extractArchiveInner({ buffer, ext, passwords = [], depth = 0 }) {
  * نفس الفتح، بس من ملف على الديسك (المجموعات الكبيرة بتتضم هناك).
  * الملف اللي جاي من برّه ما بيتشالش هنا — صاحبه هو اللي بينضفه.
  */
-export function extractArchiveAtPath({ path: zipPath, ext, passwords = [], depth = 0, selective = false, textPath = null, slice = false }) {
+export function extractArchiveAtPath({ path: zipPath, ext, passwords = [], depth = 0, selective = false, textPath = null, slice = false, fromIndex = 0 }) {
   const prevSlice = SLICE_MODE;
   if (slice) SLICE_MODE = true;
   try {
-    return extractArchiveAtPathInner({ path: zipPath, ext, passwords, depth, selective, textPath });
+    return extractArchiveAtPathInner({ path: zipPath, ext, passwords, depth, selective, textPath, fromIndex });
   } finally {
     SLICE_MODE = prevSlice;
   }
 }
 
-function extractArchiveAtPathInner({ path: zipPath, ext, passwords = [], depth = 0, selective = false, textPath = null }) {
+function extractArchiveAtPathInner({ path: zipPath, ext, passwords = [], depth = 0, selective = false, textPath = null, fromIndex = 0 }) {
   const files = [];
   const work = mkdtempSync(join(tmpdir(), 'reven-arc-'));
   const outDir = join(work, 'out');
@@ -359,7 +376,7 @@ function extractArchiveAtPathInner({ path: zipPath, ext, passwords = [], depth =
     let pick = null;
     if (selective) {
       try {
-        pick = pickEntries(listEntries(zipPath));
+        pick = pickEntries(listEntries(zipPath), { from: fromIndex });
       } catch {
         pick = null; // مش قادرين نقرا القايمة (باسورد مثلاً) → نرجع للفتح الكامل
       }
@@ -536,9 +553,10 @@ function extractArchiveAtPathInner({ path: zipPath, ext, passwords = [], depth =
       }
     }
 
-    const method = pick && pick.count ? `archive(${ext} · ${pick.count}/${pick.of} ملف)` : `archive(${ext})`;
+    const part = pick ? { fromIndex: Number(fromIndex) || 0, nextIndex: pick.next, entriesTotal: pick.entries_total } : {};
+    const method = pick && pick.count ? `archive(${ext} · ${pick.count}/${pick.of} ملف${part.fromIndex ? ` · جزء من ${part.fromIndex}` : ''})` : `archive(${ext})`;
     if (textPath) {
-      return { text: '', textPath, chars, method, files, passwordUsed: opened || null, attempts };
+      return { text: '', textPath, chars, method, files, passwordUsed: opened || null, attempts, ...part };
     }
     return {
       text: parts.join('\n\n'),
@@ -546,6 +564,7 @@ function extractArchiveAtPathInner({ path: zipPath, ext, passwords = [], depth =
       files,
       passwordUsed: opened || null,
       attempts,
+      ...part,
     };
   } finally {
     rmSync(work, { recursive: true, force: true });

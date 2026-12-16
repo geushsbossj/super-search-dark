@@ -52,6 +52,7 @@ const SAVE_EVERY_SECONDS = Number(process.env.SAVE_EVERY_SECONDS || 60);
 let searchSelfTested = false; // اختبار بحث حقيقي مرة واحدة بعد تحميل الكوربس
 let latencyTested = false; // قياس زمن الرد مرة واحدة في التشغيل
 let statesDetailed = false; // تفصيل الحالات وأسباب الفشل مرة واحدة في التشغيل
+let revivedTicks = false; // ترجيع الملفات اللي وقعت بعدّاد اللفات — مرة واحدة في التشغيل
 // سقف الـ job 6 ساعات. بنسيب ربع ساعة عشان الحفظ والتنظيف.
 const LOOP_SECONDS = Number(process.env.LOOP_SECONDS || 20_700); // 5س 45د
 const HARD_CAP_SECONDS = 20_400; // 5س 40د — ما نتعداش الـ 6 ساعات أبداً
@@ -1390,6 +1391,16 @@ async function main() {
             const n = await store.requeueStranded(60);
             if (n) log(`♻️ ${n} ملف كان مركون بحالة خلص ونصه لسه مستني — رجع الطابور`);
           }
+        } catch { /* مش قاتل */ }
+      }
+      // ⚠️ الملفات اللي اتعلّمت فاشلة بعدّاد اللفات بترجع الطابور مرة واحدة في
+      // التشغيل: السبب اللي اتكتب («تجاوز حد اللفات») مش عطل في الملف، ده عدّاد
+      // التصنيف بيزيد على ملف مستني دوره في الاستخراج.
+      if (!slicesOn && !revivedTicks && store.reviveTickFailed) {
+        revivedTicks = true;
+        try {
+          const n = await store.reviveTickFailed(500);
+          if (n) log(`♻️ ${n} ملف كان متعلّم فاشل بعدّاد اللفات — رجع الطابور`);
         } catch { /* مش قاتل */ }
       }
       const exDeadline = Date.now() + Number(env.EXTRACT_BUDGET_SECONDS || 240) * 1000;

@@ -772,9 +772,20 @@ export function createRuntime(envIn) {
         // أقل من 20000 حرف = ما اتقراش فعليًا (نص الرابط اللي في أرشيف مقصوص
         // كان 23 حرف، وكان بيخلّي الملف محسوب مقروء).
         const firstPass = Number(job.text_chars || 0) < 20000;
+        // ⚠️ مؤشر الجزء للأرشيفات الضخمة: الأرشيف اللي أكبر من سقف المرور كان
+        // بيتقرا منه أول جزء بس كل مرة (الاختيار بيبدأ من أول الأرشيف)، فالباقي
+        // ما يتفهرسش أبدًا. المؤشر بيتحفظ لكل ملف، وكل مرور يكمّل من اللي قبله
+        // لحد آخر مدخل — والأرشيف الأصلي ما بيتغيّرش، التقسيم على مستوى
+        // المعالجة بس.
+        const archPartKey = `arch_part_${job.uid}`;
+        const archLike = isArchive(joinedExt || job.ext);
+        let archFrom = 0;
+        if (archLike) {
+          try { archFrom = Math.max(0, Number(await store.getSetting(archPartKey)) || 0); } catch { archFrom = 0; }
+        }
         const payload = joinedPath
-          ? { path: joinedPath, ext: joinedExt || job.ext, mime: job.mime_type, passwords: tryList, selective: true, ...(firstPass ? { slice: true } : {}), ...(textPath ? { textPath } : {}) }
-          : { buffer, ext: joinedExt || job.ext, mime: job.mime_type, passwords: tryList, ...(firstPass ? { slice: true } : {}) };
+          ? { path: joinedPath, ext: joinedExt || job.ext, mime: job.mime_type, passwords: tryList, selective: true, ...(firstPass ? { slice: true } : {}), ...(textPath ? { textPath } : {}), ...(archFrom ? { fromIndex: archFrom } : {}) }
+          : { buffer, ext: joinedExt || job.ext, mime: job.mime_type, passwords: tryList, ...(firstPass ? { slice: true } : {}), ...(archFrom ? { fromIndex: archFrom } : {}) };
         // فكّ الملف الكبير بياخد دقايق من غير سطر: بنطبع حجم النص اللي
         // بيتكتب على الديسك لحد ما يخلص.
         const stopExtractWatch = textPath ? watchBytes(label, [() => sizeOfFile(textPath)], { verb: '📄', unit: 'ميجا نص' }) : () => {};
@@ -796,6 +807,15 @@ export function createRuntime(envIn) {
         } finally { stopExtractWatch(); }
         const tExt = Date.now();
         const { text, method, files, passwordUsed } = extracted;
+        // الجزء اللي اتقرا في المرور ده: بنحفظ اللي بعده، ولو خلصنا بنمسح المؤشر
+        // عشان الملف ما يفضلش يلف على أجزاء خلصت.
+        const partNext = Number(extracted.nextIndex || 0);
+        const partTotal = Number(extracted.entriesTotal || 0);
+        const partMode = archLike && partTotal > 0 && partNext > archFrom;
+        if (partMode) {
+          try { await store.setSetting(archPartKey, partNext >= partTotal ? '0' : String(partNext)); } catch { /* مش قاتل */ }
+          log(`  🧩 ${label} — جزء الأرشيف: من ${archFrom} لـ ${partNext} من ${partTotal} مدخل${partNext >= partTotal ? ' (آخر جزء)' : ''}`);
+        }
         const fileChars = Number(extracted.chars || 0);
         const textOnDisk = extracted.textPath || null;
         if (textOnDisk) {
@@ -845,7 +865,9 @@ export function createRuntime(envIn) {
         // ويبقى قابل للبحث، ويرجع للطابور في مرور أعمق. مش "خلص".
         // جزئي = فيه مداخل اتسابت، في أي مرور مش في الأول بس. الملف ما
         // يستقرش على "جزئي": بيفضل في الطابور لحد ما كل مداخله تتقرا.
-        const partialRead = Boolean(files && files.some((f) => f.status === 'skipped' || f.status === 'capped'));
+        // جزئي = فيه مداخل اتسابت، أو لسه فيه أجزاء من الأرشيف ما اتقريتش
+        const partialRead = Boolean((files && files.some((f) => f.status === 'skipped' || f.status === 'capped'))
+          || (partMode && partNext < partTotal));
         const ingest = { ...applied, ...detail, extracted_at: now() };
         if (partialRead && applied.status === 'done') ingest.status = 'coverage';
         await store.ingestText(job.uid, ingest);
@@ -863,7 +885,9 @@ export function createRuntime(envIn) {
         // محسوب مفهرس لو موجود وفي نفس الوقت نصه المفهرس قريب من اللي اتقرا
         const idxMap = corp && corp.uidChars ? await corp.uidChars() : null;
         const indexedChars = idxMap ? (idxMap.get(String(job.uid)) || 0) : 0;
-        const alreadyIndexed = Boolean(corp && corp.has && corp.has(job.uid)
+        // ⚠️ في وضع الأجزاء كل مرور بيقرا مداخل مختلفة، فالمقارنة بعدد الحروف
+        // المفهرسة كانت بتمنع إضافة الجزء الجديد (المفهرس أكبر من حروف الجزء).
+        const alreadyIndexed = Boolean(!partMode && corp && corp.has && corp.has(job.uid)
           && indexedChars >= Number(applied.text_chars || 0) * 0.8);
         if (corp && (applied.status === 'done' || applied.status === 'listed') && (text || textOnDisk) && !alreadyIndexed) {
           try {

@@ -206,6 +206,24 @@ export function createSqlStore(db, options = {}) {
     return (res?.meta?.changes ?? 0) > 0;
   }
 
+  // الملفات اللي اتعلّمت فاشلة بسبب عدّاد اللفات: السبب ده مش عطل في الملف،
+  // ده عدّاد التصنيف بيزيد على ملف مستني دوره في طابور الاستخراج. بترجع
+  // الطابور بتصفير العدّاد، وتفضل في طابور النص زي ما هي.
+  async function reviveTickFailed(limit = 500) {
+    const res = await run(
+      `UPDATE items SET status = 'pending', ticks = 0, attempts = 0, locked_at = NULL,
+              retry_after = 0, updated_at = ?
+        WHERE id IN (
+          SELECT id FROM items
+           WHERE status = 'failed' AND COALESCE(last_error, '') LIKE 'تجاوز حد اللفات%'
+           ORDER BY COALESCE(size, 0) DESC LIMIT ?
+        )`,
+      now(),
+      Number(limit) || 500,
+    );
+    return Number(res?.meta?.changes ?? res?.changes ?? 0);
+  }
+
   async function retryByUid(uid) {
     const res = await run(
       `UPDATE items SET status = 'pending', attempts = 0, cursor = NULL,
@@ -1440,7 +1458,7 @@ export function createSqlStore(db, options = {}) {
   return {
     getSetting, setSetting, delSetting, claimOwner, getOwners, addOwner, delOwner,
     addItem, getItem, itemByUniqueId, requeueExtract, doneSince, applySliceDone, archiveLeftovers, markOcr, markOcrSweep, ocrPending, saveClassification, deleteByUid, retryByUid,
-    claimNext, finishItem, reviveForRebuild,
+    claimNext, finishItem, reviveForRebuild, reviveTickFailed,
     searchCandidates, recent, listRecent, listByCategory, listReview,
     takeJobs, takeListingJobs, takeListedJobs, archivePending, markListedNonArchives, unreadForIndex, nudgeForIndex, ingestText, deferItem, setFileId, requeueTruncated, requeueArchiveFormatErrors, requeueCapped, requeueThinText, corpusMarked, unmarkCorpus, textCharsByUid,
     searchChunks, searchEntities, countMatches, markCorpus, needCorpus, requeueCorpus, requeueStranded, smallCorpusItems, unqueueSmallForCorpus, itemsForDiagnostics, topByText,
