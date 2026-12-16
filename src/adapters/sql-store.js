@@ -313,6 +313,44 @@ export function createSqlStore(db, options = {}) {
     return { done, chars, budgetHit, ftsRebuilt, skipped: false };
   }
 
+  // ⚠️ ملف متعلّم «خلص» ونصه صفر = حالة مستحيلة: الاستخراج إما بيرجّع نص
+  // (done + حروف) أو بيرجّعه skipped بسبب واضح. الحالة دي معناها إن النص ضاع
+  // أو ما اتكتبش، والملف بيبقى غير موجود في البحث خالص. قِسنا ٨٨ ملف كده من
+  // ٨٨٤. بيرجع للطابور لوحده، بحد أقصى محاولتين، عشان ما يلفّش للأبد.
+  async function requeueEmptyText({ limit = 200, maxTries = 2 } = {}) {
+    const res = await run(
+      `UPDATE items
+          SET status = 'pending', attempts = 0, cursor = NULL, locked_at = NULL,
+              last_error = NULL, retry_after = 0,
+              stranded_tries = COALESCE(stranded_tries, 0) + 1, updated_at = ?
+        WHERE id IN (
+          SELECT id FROM items
+           WHERE status = 'done'
+             AND COALESCE(text_chars, 0) = 0
+             AND COALESCE(stranded_tries, 0) < ?
+           ORDER BY id
+           LIMIT ?
+        )`,
+      now(),
+      Math.max(1, Number(maxTries) || 2),
+      Math.max(1, Number(limit) || 200),
+    );
+    const requeued = res?.meta?.changes ?? 0;
+    // اللي استنفد محاولاته ما يفضلش «خلص» وهو مش موجود في البحث: بيتعلّم
+    // فاشل بخطأ واضح، فيبان في عدّاد الفشل ومحدش يفتكره مفهرس.
+    const dead = await run(
+      `UPDATE items
+          SET status = 'failed', last_error = 'نص صفر بعد محاولتين', updated_at = ?
+        WHERE status = 'done'
+          AND COALESCE(text_chars, 0) = 0
+          AND COALESCE(stranded_tries, 0) >= ?`,
+      now(),
+      Math.max(1, Number(maxTries) || 2),
+    );
+    const leftRow = await first("SELECT count(*) AS n FROM items WHERE status = 'done' AND COALESCE(text_chars,0) = 0 AND COALESCE(stranded_tries,0) < ?", Math.max(1, Number(maxTries) || 2));
+    return { requeued, dead: dead?.meta?.changes ?? 0, left: Number(leftRow?.n || 0) };
+  }
+
   async function retryByUid(uid) {
     const res = await run(
       `UPDATE items SET status = 'pending', attempts = 0, cursor = NULL,
@@ -1573,7 +1611,7 @@ export function createSqlStore(db, options = {}) {
 
   return {
     getSetting, setSetting, delSetting, claimOwner, getOwners, addOwner, delOwner,
-    addItem, getItem, itemByUniqueId, requeueExtract, doneSince, applySliceDone, archiveLeftovers, markOcr, markOcrSweep, ocrPending, saveClassification, deleteByUid, retryByUid,
+    addItem, getItem, itemByUniqueId, requeueExtract, doneSince, applySliceDone, archiveLeftovers, markOcr, markOcrSweep, ocrPending, saveClassification, deleteByUid, retryByUid, requeueEmptyText,
     claimNext, finishItem, reviveForRebuild, reviveTickFailed, rebuildSearchIndex, backfillChunks,
     searchCandidates, recent, listRecent, listByCategory, listReview,
     takeJobs, takeListingJobs, takeListedJobs, archivePending, markListedNonArchives, unreadForIndex, nudgeForIndex, ingestText, deferItem, setFileId, requeueTruncated, requeueArchiveFormatErrors, requeueCapped, requeueThinText, corpusMarked, unmarkCorpus, textCharsByUid,

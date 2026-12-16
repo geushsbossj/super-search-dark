@@ -578,6 +578,19 @@ async function main() {
   const rt = createRuntime();
   const { app, env, log, extractionPass, pollLoop, requestStop, DB_PATH, store, installCommands, messenger, corpusRef } = rt;
 
+  // ── حارس «خلص ونصه صفر» ──
+  // الملف اللي الاستخراج علّمه خلص ونصه صفر بيبقى غير موجود في البحث خالص
+  // (قِسنا ٨٨ ملف من ٨٨٤). بيرجع للطابور لوحده كل تشغيل، بحد أقصى محاولتين،
+  // فالمشكلة ما بتتكررش في ملفات جديدة وما بنكتشفهاش بعد شهر.
+  // المسبار (SEARCH_QUERY) مش بيكتب الحالة، فمش بيشغّل الحارس ده.
+  if (!String(process.env.SEARCH_QUERY || '').trim()) {
+    try {
+      const rq = await store.requeueEmptyText({ limit: 200 });
+      if (rq.requeued) log(`♻️ ${rq.requeued} ملف متعلّم «خلص» ونصه صفر — رجع للطابور (باقي ${rq.left})`);
+      if (rq.dead) log(`⛔ ${rq.dead} ملف نصه فضل صفر بعد محاولتين — اتعلّم فاشل بدل ما يفضل «خلص»`);
+    } catch (err) { log(`⚠️ حارس النص الفاضي فشل: ${String(err?.message || err).slice(0, 100)}`); }
+  }
+
   // ── الكاتب الوحيد: بيدمج اللي خلص في الشغلانات المتوازية قبل أي حاجة ──
   if (!SLICE) {
     try { await mergeSliceBranches(); } catch { /* الدمج مش قاتل */ }
