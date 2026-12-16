@@ -788,7 +788,11 @@ export async function searchAndReply({ store, messenger, chatId, search = smartS
         // قطع، وبأسرع سرعة (١٢-١٤ ميجا/ث بعد التوازي) ده ١٠-٢٥ ثانية انتظار
         // قبل أي كلمة تظهر. فبنستخدم القطع اللي مفتوحة دلوقتي بس، والتنزيل
         // بيكمّل في الخلفية عشان البحث اللي بعده يلاقيها على الديسك.
-        const chatDeadline = Math.max(0, Number(process.env.CORPUS_CHAT_DEADLINE_MS || 0) || 0);
+        // ⚠️ مهلة ٨ ثواني مش صفر: الداتابيز بتفهرس أول ١٢٠٠ حرف بس من كل ملف
+        // (CHUNK_SIZE 400 × MAX_CHUNKS 3)، فأي كلمة أعمق من كده مش موجودة فيها
+        // — الكوربس هو اللي بيلاقيها. «صفر انتظار» كان معناه رد «مفيش نتيجة»
+        // من غير ما ندور في المحتوى أصلاً.
+        const chatDeadline = Math.max(0, Number(process.env.CORPUS_CHAT_DEADLINE_MS || 8000) || 0);
         let pieces = null;
         try { pieces = await store.corpus.ensurePiecesFor(full.tokens, { maxPieces: chatPieces, maxBytes: chatBytes, deadlineMs: chatDeadline, noWait: chatDeadline === 0 }); } catch { /* البحث بيكمل بالقطع اللي موجودة */ }
         // التنزيل في الخلفية: نفس الاختيار، من غير مهلة ومن غير ما الرد يستناه.
