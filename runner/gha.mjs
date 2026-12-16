@@ -1004,35 +1004,59 @@ async function main() {
       const { searchTokens } = await import('../src/core/normalize.js');
       const { normalizeAr } = await import('../src/core/normalize.js');
       const queries = String(process.env.SEARCH_QUERY).split('|').map((q) => q.trim()).filter(Boolean);
-      await corpusLoading;
+      // \u26a0\ufe0f المسبار القديم قاس قبل ما الفهارس تتحمّل (فهرس الكلمات بيوصل بعد
+      // دقايق) وقبل ما الكوربس يفتح ولا قطعة، فطبع صفر على كلمة موجودة في
+      // الفهرس — والرقم كان بيوصف المسبار مش البحث. القاعدة: استنى الفهارس،
+      // واطبع لو ما خلصتش، واطبع كام قطعة مفتوحة قبل أي استعلام.
+      const idx = await awaitIndexes([wiReady, fpReady], { log });
+      if (!idx.ready) log('⚠️ مسبار البحث: الفهارس ما خلصتش تحميل — الأرقام دي مش نهائية');
+      try { await corpusLoading; } catch { /* الفشل بيتقال في اللوج */ }
+      log(`مسبار البحث: ${queries.length} كلمة · قطع مفتوحة قبل أي استعلام ${corpus.stats().segments}`);
+      const { searchAndReply } = await import('../src/core/commands.js');
+      const ownerId = Number(await store.getSetting('owner_id')) || 0;
       for (const q of queries) {
+        // ١) الزمن اللي المستخدم بيحسه: نفس دالة الرد بالظبط، على مسنجر وهمي
+        // (مفيش رسالة بتتبعت لحد)، وبنسجّل ملف النتايج اللي كان هيوصله.
         const t0 = Date.now();
-        const tokens = searchTokens(q);
-        const full = await smartSearch(store, q, { limit: 50, filters: scope ? { chat_id: scope } : {} });
-        let pieces = null;
-        try { pieces = await store.corpus.ensurePiecesFor(tokens, { maxPieces: 60, maxBytes: Number(process.env.CORPUS_CHAT_BYTES || 500 * 1024 * 1024) }); } catch { /* مش قاتل */ }
-        const tPieces = Date.now();
-        const lineHits = store.corpus && tokens.length ? store.corpus.search(tokens, { limit: 8, weights: full.weights }) : [];
-        const ms = Date.now() - t0;
+        let total = null;
+        let fileBody = '';
+        let felt = 0;
+        const fake = {
+          sendText: async () => ({ ok: true }),
+          sendDocument: async (_c, d) => {
+            try { fileBody = Buffer.from(d.buffer).toString('utf8'); } catch { fileBody = ''; }
+            return { ok: true };
+          },
+          log: () => {},
+        };
+        try {
+          const r = await searchAndReply({ store, messenger: fake, chatId: ownerId, scope: null }, q, null);
+          total = r && Number.isFinite(Number(r.total)) ? Number(r.total) : null;
+          felt = Date.now() - t0;
+        } catch (err) {
+          log(`⚠️ مسبار البحث «${q}» فشل: ${String(err?.message || err).slice(0, 120)}`);
+          continue;
+        }
+        // ٢) صلة النتايج: كل نتيجة بنقيس نصها هي (الاسم + المحتوى + السطر)
+        // — الكلمة زي ما المستخدم كتبها موجودة فيه ولا لأ. مفيش أي نص من
+        // الملفات في اللوج: أعداد بس، لأن اللوج ده عام.
         const norm = normalizeAr(q);
         const has = (txt) => String(normalizeAr(txt || '')).includes(norm);
-        const items = (full.items || []).slice(0, 6).map((it) => ({
-          uid: String(it.uid).slice(0, 4) + '…',
-          inName: has(it.title || it.clean_title),
-          score: Math.round(Number(it.score) || 0),
-        }));
-        const lines = lineHits.slice(0, 6).map((h) => ({
-          uid: String(h.uid).slice(0, 4) + '…',
-          inLine: has(h.line),
-          score: Math.round(Number(h.score) || 0),
-          len: String(h.line || '').length,
-        }));
-        log(`🔎 «${q}» · ${ms} مللي (قطع ${tPieces - t0}) · ${tokens.length} كلمة · ${(full.items || []).length} ترتيب · ${lineHits.length} سطر`);
-        log(`   قطع: ${pieces ? `${pieces.opened} جديدة · ${pieces.reused} من الديسك · نزّل ${Math.round((pieces.downloaded || 0) / 1048576)} ميجا` : 'مفيش'}`);
-        for (const it of items) log(`   • ترتيب ${it.uid} · الاسم فيه الكلمة: ${it.inName ? 'أيوه' : 'لأ'} · ${it.score}`);
-        for (const l of lines) log(`   • سطر ${l.uid} · فيه الكلمة: ${l.inLine ? 'أيوه' : 'لأ'} · ${l.score} · طول ${l.len}`);
-        const bad = items.filter((i) => !i.inName).length + lines.filter((l) => !l.inLine).length;
-        log(`   ⇒ نتايج مش فيها الكلمة: ${bad} من ${items.length + lines.length}`);
+        let rows = [];
+        let lineHits = 0;
+        try {
+          const full = await smartSearch(store, q, { limit: 1000, answerLimit: 8, filters: scope ? { chat_id: scope } : {} });
+          rows = (full.items || []).slice(0, 8);
+          lineHits = store.corpus && full.tokens ? store.corpus.search(full.tokens, { limit: 8, weights: full.weights }).length : 0;
+        } catch { rows = []; }
+        const inName = rows.filter((it) => has(it.title || it.clean_title)).length;
+        const inText = rows.filter((it) => has([it.title, it.clean_title, it.search_text, it.chunk_text, it.snippet, it.line].filter(Boolean).join(' \n '))).length;
+        log(`🔎 «${q}» · ${felt} مللي · ${total === null ? '؟' : total} نتيجة · من أول ${rows.length}: الاسم فيه الكلمة ${inName} · النص فيه الكلمة ${inText} · سطور ${lineHits} · ملف ${fileBody ? `${Math.round(fileBody.length / 1024)} كيلو` : 'مفيش'}`);
+        // ملف النتايج نفسه (اللي المستخدم بيقراه): الكلمة ظهرت فيه كام مرة.
+        // صفر مع نتيجة واحدة معناه إن الرد مش جاي من مطابقة الكلمة.
+        const esc = norm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const inFile = fileBody ? (String(normalizeAr(fileBody)).match(new RegExp(esc, 'g')) || []).length : 0;
+        log(`   ملف النتايج: الكلمة فيه ${inFile} مرة · قطع مفتوحة ${corpus.stats().segments}`);
       }
     } catch (err) {
       log(`⚠️ فحص البحث فشل: ${String(err?.message || err).slice(0, 200)}`);
