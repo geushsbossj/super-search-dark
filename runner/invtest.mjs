@@ -47,8 +47,19 @@ try {
   for (const r of sdb.prepare('SELECT uid, text_chars, title, text_status FROM items').iterate()) {
     dbChars.set(String(r.uid), { chars: Number(r.text_chars || 0), title: String(r.title || ''), text: String(r.text_status || '') });
   }
+  // ⚠️ الفحص اللي بيحدد لو «النص مش موجود» في الداتابيز: كام ملف الداتابيز
+  // فاكرة إنه مفيهوش نص (text_chars = 0) وهو في الكوربس عنده ملايين الحروف.
+  // ده عطل تغطية، مش حد حرفي.
+  const zero = sdb.prepare("SELECT count(*) AS n FROM items WHERE COALESCE(text_chars,0) = 0").get().n;
+  const zeroDone = sdb.prepare("SELECT count(*) AS n FROM items WHERE COALESCE(text_chars,0) = 0 AND status = 'done'").get().n;
+  const emptyEx = sdb.prepare("SELECT count(*) AS n FROM items WHERE length(coalesce(text_excerpt,'')) = 0").get().n;
+  const emptySearch = sdb.prepare("SELECT count(*) AS n FROM items WHERE length(coalesce(search_text,'')) = 0").get().n;
+  const sumChars = sdb.prepare('SELECT COALESCE(SUM(text_chars),0) AS n FROM items').get().n;
+  globalThis.__sumChars = Number(sumChars);
+  const stCnt = sdb.prepare('SELECT status, count(*) AS n FROM items GROUP BY status').all().map((r) => `${r.status}=${r.n}`).join(' ');
   sdb.close();
-  log(`🗃️ الداتابيز: ${n(dbChars.size)} ملف · مجموع text_chars ${( [...dbChars.values()].reduce((a, b) => a + b.chars, 0) / 1e6).toFixed(1)} مليون حرف`);
+  log(`🗃️ الداتابيز: ${n(dbChars.size)} ملف · مجموع text_chars ${(Number(sumChars) / 1e6).toFixed(1)} مليون حرف · حالات ${stCnt}`);
+  log(`🕳️ ملفات الداتابيز فاكرة إن نصها صفر: ${n(zero)} (منهم خلص استخراج ${n(zeroDone)}) · نص محفوظ فاضي: ${n(emptyEx)} · نص بحث فاضي: ${n(emptySearch)}`);
 } catch (err) {
   log(`⚠️ الداتابيز ما اتحمّلتش: ${String(err?.message || err).slice(0, 120)}`);
 }
@@ -152,7 +163,7 @@ log(`📦 الفهرس: ${done.length} ملف · ${n(totalChars)} حرف · ${n(
 log(`📦 الحجم: خام ${(fullBytes / 1048576).toFixed(1)} ميجا (قبل فهرس الكلمة ${(rawBytes / 1048576).toFixed(1)}) · مضغوط ${(gz / 1048576).toFixed(1)} ميجا · بناء فهرس الكلمة ${secs(indexMs)} ث`);
 log(`📦 زمن البناء: ${secs(buildMs)} ث لقراءة وعدّ الملفات · ${secs(Date.now() - t0)} ث للتشغيل كله`);
 const perM = totalChars ? fullBytes / (totalChars / 1e6) : 0;
-log(`📐 بايت لكل مليون حرف: ${perM.toFixed(2)} · على ٢٤٠ مليار حرف → ${((perM * 240000) / 1048576).toFixed(0)} جيجا خام`);
+log(`📐 بايت لكل مليون حرف: ${perM.toFixed(2)} · على ${(Number(globalThis.__sumChars || 0) / 1e9).toFixed(0)} مليار حرف (نص الداتابيز كله) → ${((perM * (Number(globalThis.__sumChars || 0) / 1e6)) / 1e9).toFixed(0)} جيجا خام · ${((perM * (Number(globalThis.__sumChars || 0) / 1e6)) / 1e9 * (gz / fullBytes)).toFixed(0)} جيجا مضغوط`);
 if (skipped.length) log(`⏭️ اتخطّى ${n(skipped.length)} ملف أكبر من ${(FILE_MAX / 1e6).toFixed(0)} مليون حرف · أكبرهم ${((Math.max(...skipped.map((s) => s.chars))) / 1e9).toFixed(1)} مليار حرف`);
 
 // ── ٥) الاستعلام ──
