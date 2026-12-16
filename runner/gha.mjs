@@ -1010,7 +1010,11 @@ async function main() {
     } else {
       const bf = await store.backfillChunks();
       if (bf.skipped) log(`📑 تغطية المقاطع مظبوطة خلاص (${bf.done ? '' : 'مفيش ترقية مطلوبة'})`);
-      else log(`📑 تغطية المقاطع اتوسّعت: ${bf.done} ملف · ${Math.round((bf.chars || 0) / 1000)} ألف حرف · الداتابيز قبل ${dbMb.toFixed(0)} ميجا`);
+      else {
+        let after = 0;
+        try { after = statSync(DB_PATH).size / 1048576; } catch { after = 0; }
+        log(`📑 تغطية المقاطع اتوسّعت: ${bf.done} ملف · ${Math.round((bf.chars || 0) / 1000)} ألف حرف · الداتابيز ${dbMb.toFixed(0)} → ${after.toFixed(0)} ميجا${bf.budgetHit ? ' · ⏸ السقف الكلي (١٢ مليون حرف) اتستهلك' : ''}`);
+      }
     }
   } catch (err) { log(`⚠️ توسيع تغطية المقاطع فشل: ${String(err?.message || err).slice(0, 120)}`); }
 

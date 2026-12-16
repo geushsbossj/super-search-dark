@@ -279,19 +279,34 @@ export function createSqlStore(db, options = {}) {
     const want = String(chunkMaxCount());
     const flag = await first("SELECT value FROM settings WHERE key = 'chunks_cover'");
     if (String(flag?.value || '') === want) return { done: 0, skipped: true };
-    const rows = await all("SELECT id, uid, text_excerpt FROM items WHERE length(coalesce(text_excerpt,'')) > 1200 ORDER BY id LIMIT ?", Number(limit) || 3000);
+    // كل الدفعات، مش دفعة واحدة: ٣٠٠٠ ملف مش سقف للشغل، هو حجم الصفحة بس.
+    // والقاعدة اللي اتكسرت قبل كده: مفيش سقف على عدد الملفات اللي بتتحسن.
     let done = 0;
     let chars = 0;
-    for (const r of rows) {
-      const chunks = splitChunks(String(r.text_excerpt || ''));
-      if (!chunks.length) continue;
-      await run('DELETE FROM chunks WHERE item_id = ?', r.id);
-      chunkCharsCache = null;
-      chars += await writeChunks(r.id, chunks);
-      done += 1;
+    let budgetHit = false;
+    let last = 0;
+    for (;;) {
+      const rows = await all(
+        "SELECT id, uid, text_excerpt FROM items WHERE id > ? AND length(coalesce(text_excerpt,'')) > 1200 ORDER BY id LIMIT ?",
+        last,
+        Number(limit) || 3000,
+      );
+      if (!rows.length) break;
+      for (const r of rows) {
+        last = r.id;
+        const chunks = splitChunks(String(r.text_excerpt || ''));
+        if (!chunks.length) continue;
+        await run('DELETE FROM chunks WHERE item_id = ?', r.id);
+        chunkCharsCache = null;
+        const wrote = await writeChunks(r.id, chunks);
+        chars += wrote;
+        done += 1;
+        if (!wrote) { budgetHit = true; break; }
+      }
+      if (budgetHit) break;
     }
     await run("INSERT INTO settings (key, value, updated_at) VALUES ('chunks_cover', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at", want, now());
-    return { done, chars, skipped: false };
+    return { done, chars, budgetHit, skipped: false };
   }
 
   async function retryByUid(uid) {

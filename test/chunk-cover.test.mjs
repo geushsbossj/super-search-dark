@@ -48,7 +48,8 @@ await store.ingestText(row2.uid, { text_status: 'done', text_chars: deep.length,
   text_excerpt: deep, search_text: normalizeForSearch('كتاب تاني'), chunks: splitChunks(deep).slice(0, 3) });
 ok('الملف القديم عنده ١٢٠٠ حرف بس', raw.prepare('SELECT COALESCE(SUM(length(text)),0) AS n FROM chunks WHERE item_id = ?').get(row2.id).n === 1200, 'old');
 raw.prepare("DELETE FROM settings WHERE key = 'chunks_cover'").run();
-const bf = await store.backfillChunks();
+// صفحة واحدة صغيرة: الترقية لازم تكمّل كل الملفات، مش تقف عند حجم الصفحة.
+const bf = await store.backfillChunks({ limit: 1 });
 ok('الترقية شغلت على الملفين', bf.done === 2, JSON.stringify(bf));
 ok('الملف القديم بقى ٨٠٠٠ حرف', raw.prepare('SELECT COALESCE(SUM(length(text)),0) AS n FROM chunks WHERE item_id = ?').get(row2.id).n === 8000, 'still old');
 const bf2 = await store.backfillChunks();
