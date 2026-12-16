@@ -13,6 +13,9 @@ on:
       pieces:
         description: 'أقصى عدد قطع تتنزّل'
         default: '4'
+      file_max:
+        description: 'أقصى حجم ملف يتفهرس (حرف)'
+        default: '20000000'
       words:
         description: 'كلمات مفصولة بـ|'
         default: 'كورس|مونتاج'
@@ -37,5 +40,6 @@ jobs:
           INV_FILES: ${{ inputs.files }}
           INV_CHARS: ${{ inputs.chars }}
           INV_PIECES: ${{ inputs.pieces }}
+          INV_FILE_MAX: ${{ inputs.file_max }}
           INV_WORDS: ${{ inputs.words }}
         run: node runner/invtest.mjs

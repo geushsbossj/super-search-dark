@@ -1,12 +1,12 @@
 // ═══════════════════════════════════════════════════════════════════════
-//  قياس فهرس مقلوب (كلمة → ملف) على أول ملفات حقيقية من الكوربس.
+//  قياس فهرس مقلوب (كلمة → ملف) على ملفات حقيقية من الكوربس.
 //  الغرض: أرقام حقيقية مش على الورق — الحجم، زمن البناء، زمن الاستعلام،
-//  وهل الكلمة العميقة بتتلاقى من غير تنزيل القطعة.
-//  بيشتغل جوّه Actions بس، لأن القطع مشفّرة بمفتاح مش موجود بره.
+//  وهل الكلمة العميقة بتتلاقى من غير تنزيل القطعة، وهل النص المفهرس كامل.
+//  بيشتغل جوّه Actions بس (القطع على ريلز الريبو).
 // ═══════════════════════════════════════════════════════════════════════
 import { readFileSync, writeFileSync, statSync, rmSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { gzipSync } from 'node:zlib';
+import { gzipSync, gunzipSync } from 'node:zlib';
 import { keyFromEnv, decryptBuffer } from './state-crypto.mjs';
 
 const REPO = process.env.GITHUB_REPOSITORY || 'geushsbossj/super-search-dark';
@@ -14,121 +14,28 @@ const TOKEN = process.env.GH_TOKEN || process.env.GITHUB_TOKEN || '';
 const TAG = process.env.CORPUS_TAG || 'corpus-1006081680032';
 const MAX_FILES = Math.max(1, Number(process.env.INV_FILES || 20) || 20);
 const MAX_CHARS = Math.max(1_000_000, Number(process.env.INV_CHARS || 40_000_000) || 40_000_000);
+const FILE_MAX = Math.max(100_000, Number(process.env.INV_FILE_MAX || 20_000_000) || 20_000_000);
 const MAX_PIECES = Math.max(1, Number(process.env.INV_PIECES || 4) || 4);
 const WORDS = String(process.env.INV_WORDS || 'كورس|مونتاج').split('|').map((w) => w.trim()).filter(Boolean);
 
 const t0 = Date.now();
 const secs = (ms) => (ms / 1000).toFixed(1);
+const n = (v) => Number(v || 0).toLocaleString('en');
 const log = (m) => console.log(`[${new Date().toISOString()}] ${m}`);
 
 async function api(path, accept = 'application/vnd.github+json') {
   const res = await fetch(`https://api.github.com${path}`, {
     headers: { Authorization: `Bearer ${TOKEN}`, Accept: accept, 'User-Agent': 'reven-inv' },
   });
-  if (!res.ok) throw new Error(`${path} → ${res.status} ${await res.text()}`);
+  if (!res.ok) throw new Error(`${path} → ${res.status} ${(await res.text()).slice(0, 120)}`);
   return res;
-}
-
-async function assetBuffer(assetId) {
-  const res = await api(`/repos/${REPO}/releases/assets/${assetId}`, 'application/octet-stream');
-  return Buffer.from(await res.arrayBuffer());
 }
 
 const key = keyFromEnv();
 if (!key) throw new Error('مفيش STATE_KEY');
 
-// ── ١) قطع الكوربس المتاحة، بالترتيب ──
-const rel = await (await api(`/repos/${REPO}/releases/tags/${TAG}`)).json();
-const segs = (rel.assets || [])
-  .map((a) => ({ name: a.name, id: a.id, size: a.size, n: Number((/^seg-(\d+)\.enc$/.exec(a.name) || [])[1]) }))
-  .filter((a) => Number.isFinite(a.n))
-  .sort((x, y) => x.n - y.n);
-log(`🧩 قطع متاحة: ${segs.length} · أول ${Math.min(MAX_PIECES, segs.length)} هتتنزّل`);
-
-// ── ٢) فهرس مقلوب مؤقت: كلمة → (ملف، عدد) ──
-const INV = '/tmp/inv.db';
-rmSync(INV, { force: true });
-const inv = new DatabaseSync(INV);
-inv.exec('PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF; PRAGMA cache_size=-200000;');
-inv.exec(`CREATE TABLE terms(word TEXT NOT NULL, uid TEXT NOT NULL, n INTEGER NOT NULL);`);
-
-const fileStats = [];
-const perUid = new Map(); // uid → {chars, lines, words, title}
-let totalChars = 0;
-let buildMs = 0;
-let piecesUsed = 0;
-
-function tokensOf(text) {
-  const out = [];
-  for (const tok of String(text || '').split(/[^\p{L}\p{N}_]+/u)) if (tok) out.push(tok);
-  return out;
-}
-
-const ins = inv.prepare('INSERT INTO terms(word, uid, n) VALUES (?, ?, ?)');
-for (const seg of segs) {
-  if (fileStats.length >= MAX_FILES || totalChars >= MAX_CHARS || piecesUsed >= MAX_PIECES) break;
-  const dl = Date.now();
-  const enc = await assetBuffer(seg.id);
-  const plain = decryptBuffer(enc, key);
-  const path = `/tmp/piece-${seg.n}.db`;
-  writeFileSync(path, plain);
-  log(`⬇️ قطعة ${seg.n}: ${(enc.length / 1048576).toFixed(1)} ميجا · تنزيل+فك ${secs(Date.now() - dl)} ث`);
-  piecesUsed += 1;
-  const db = new DatabaseSync(path, { readOnly: true });
-  db.exec('PRAGMA cache_size=-200000;');
-  const files = db.prepare('SELECT uid, title, lines FROM files ORDER BY uid').all();
-  for (const f of files) {
-    if (fileStats.length >= MAX_FILES || totalChars >= MAX_CHARS) break;
-    const bt = Date.now();
-    const counts = new Map();
-    let chars = 0;
-    let lines = 0;
-    for (const r of db.prepare('SELECT text FROM lines WHERE uid = ?').iterate(f.uid)) {
-      const txt = String(r.text || '');
-      chars += txt.length;
-      lines += 1;
-      for (const tok of tokensOf(txt)) counts.set(tok, (counts.get(tok) || 0) + 1);
-    }
-    if (!chars) continue;
-    inv.exec('BEGIN');
-    for (const [w, c] of counts) ins.run(w, f.uid, c);
-    inv.exec('COMMIT');
-    totalChars += chars;
-    buildMs += Date.now() - bt;
-    const st = { uid: f.uid, title: String(f.title || '').slice(0, 60), chars, lines, words: counts.size, ms: Date.now() - bt };
-    fileStats.push(st);
-    perUid.set(f.uid, st);
-    log(`📄 ملف ${fileStats.length}: ${st.chars.toLocaleString('en')} حرف · ${st.lines.toLocaleString('en')} سطر · ${st.words.toLocaleString('en')} كلمة مختلفة · ${secs(st.ms)} ث · «${st.title}»`);
-    counts.clear();
-  }
-  db.close();
-  rmSync(path, { force: true });
-}
-
-// ── ٣) الحجم: خام ومضغوط، وزمن بناء فهرس البحث عليه ──
-const rawBytes = statSync(INV).size;
-const ix = Date.now();
-inv.exec('CREATE INDEX idx_terms_word ON terms(word)');
-const indexMs = Date.now() - ix;
-const withIndexBytes = statSync(INV).size;
-const rows = inv.prepare('SELECT count(*) AS n FROM terms').get().n;
-const uniq = inv.prepare('SELECT count(DISTINCT word) AS n FROM terms').get().n;
-const gz = gzipSync(readFileSync(INV), { level: 6 }).length;
-log(`📦 الفهرس: ${fileStats.length} ملف · ${totalChars.toLocaleString('en')} حرف · ${rows.toLocaleString('en')} صف (كلمة×ملف) · ${uniq.toLocaleString('en')} كلمة مختلفة`);
-log(`📦 الحجم: خام ${(withIndexBytes / 1048576).toFixed(1)} ميجا (قبل فهرس الكلمة ${(rawBytes / 1048576).toFixed(1)}) · مضغوط ${(gz / 1048576).toFixed(1)} ميجا · فهرس الكلمة ${secs(indexMs)} ث`);
-log(`📦 زمن البناء: ${secs(buildMs)} ث للملفات (قراءة+عدّ+كتابة) · ${secs(Date.now() - t0)} ث للتشغيل كله`);
-const perM = totalChars ? withIndexBytes / (totalChars / 1e6) : 0;
-log(`📐 بايت لكل مليون حرف: ${perM.toFixed(2)} · لو الكوربس ٢٤٠ مليار حرف → ${((perM * 240000) / 1048576).toFixed(0)} جيجا`);
-
-// ── ٤) الاستعلام ──
-for (const w of WORDS) {
-  const q = Date.now();
-  const hit = inv.prepare('SELECT uid, n FROM terms WHERE word = ?').all(w);
-  const ms = Date.now() - q;
-  log(`🔎 «${w}»: ${hit.length} ملف · ${ms} مللي · ${hit.slice(0, 3).map((h) => `${h.uid.slice(0, 8)}=${h.n}`).join(' ') || 'مفيش'}`);
-}
-
-// ── ٥) هل النص اللي في القطعة هو نفسه اللي في الداتابيز؟ (اكتمال الفهرسة) ──
+// ── ١) الداتابيز: عشان نختار الملفات بأحجامها الحقيقية ونقارن الاكتمال ──
+const dbChars = new Map();
 try {
   const res = await fetch(`https://raw.githubusercontent.com/${REPO}/state/reven.db.enc`, {
     headers: { Authorization: `Bearer ${TOKEN}` },
@@ -137,21 +44,136 @@ try {
   const st = decryptBuffer(Buffer.from(await res.arrayBuffer()), key);
   writeFileSync('/tmp/state.db', st);
   const sdb = new DatabaseSync('/tmp/state.db', { readOnly: true });
-  let same = 0;
-  let diff = 0;
-  const worst = [];
-  for (const [uid, info] of perUid) {
-    const row = sdb.prepare('SELECT text_chars, text_status, status, title FROM items WHERE uid = ?').get(uid);
-    const dbChars = Number(row?.text_chars || 0);
-    if (!row) { diff += 1; worst.push(`${uid.slice(0, 8)} مش في الداتابيز`); continue; }
-    const ratio = info.chars ? dbChars / info.chars : 0;
-    if (ratio > 0.95) same += 1;
-    else { diff += 1; worst.push(`${uid.slice(0, 8)} ${(ratio * 100).toFixed(0)}% (${dbChars} من ${info.chars})`); }
+  for (const r of sdb.prepare('SELECT uid, text_chars, title, text_status FROM items').iterate()) {
+    dbChars.set(String(r.uid), { chars: Number(r.text_chars || 0), title: String(r.title || ''), text: String(r.text_status || '') });
   }
-  log(`✅ اكتمال: ${same} ملف نصه في الداتابيز مطابق للقطعة · ${diff} ناقص${worst.length ? ' → ' + worst.slice(0, 5).join(' · ') : ''}`);
   sdb.close();
+  log(`🗃️ الداتابيز: ${n(dbChars.size)} ملف · مجموع text_chars ${( [...dbChars.values()].reduce((a, b) => a + b.chars, 0) / 1e6).toFixed(1)} مليون حرف`);
 } catch (err) {
-  log(`⚠️ مقارنة الداتابيز فشلت: ${String(err?.message || err).slice(0, 120)}`);
+  log(`⚠️ الداتابيز ما اتحمّلتش: ${String(err?.message || err).slice(0, 120)}`);
 }
+
+// ── ٢) قطع الكوربس، من كل الريلز (جيت هب بيسقّف ١٠٠٠ أصل للريل) ──
+const rels = [];
+for (let page = 1; page <= 5; page += 1) {
+  const batch = await (await api(`/repos/${REPO}/releases?per_page=100&page=${page}`)).json();
+  if (!Array.isArray(batch) || !batch.length) break;
+  rels.push(...batch);
+  if (batch.length < 100) break;
+}
+const tagRe = new RegExp(`^${TAG}(-\\d+)?$`);
+const seen = new Set();
+const segs = [];
+for (const r of rels) {
+  if (!tagRe.test(String(r.tag_name || ''))) continue;
+  for (const a of r.assets || []) {
+    const m = /^seg-(\d+)\.enc$/.exec(a.name);
+    if (!m || seen.has(a.name)) continue;
+    seen.add(a.name);
+    segs.push({ name: a.name, id: a.id, size: a.size, n: Number(m[1]) });
+  }
+}
+segs.sort((x, y) => x.n - y.n);
+log(`🧩 قطع متاحة: ${n(segs.length)} · هنجرّب لحد ${MAX_PIECES} قطعة`);
+
+// ── ٣) الفهرس المقلوب ──
+const INV = '/tmp/inv.db';
+rmSync(INV, { force: true });
+const inv = new DatabaseSync(INV);
+inv.exec('PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF; PRAGMA cache_size=-200000;');
+inv.exec('CREATE TABLE terms(word TEXT NOT NULL, uid TEXT NOT NULL, n INTEGER NOT NULL);');
+const ins = inv.prepare('INSERT INTO terms(word, uid, n) VALUES (?, ?, ?)');
+
+const done = [];
+let totalChars = 0;
+let buildMs = 0;
+let piecesUsed = 0;
+const skipped = [];
+
+for (const seg of segs) {
+  if (done.length >= MAX_FILES || totalChars >= MAX_CHARS || piecesUsed >= MAX_PIECES) break;
+  const dl = Date.now();
+  const enc = Buffer.from(await (await api(`/repos/${REPO}/releases/assets/${seg.id}`, 'application/octet-stream')).arrayBuffer());
+  let plain = enc;
+  if (enc[0] === 0x1f && enc[1] === 0x8b) plain = gunzipSync(enc);
+  if (plain.subarray(0, 15).toString('latin1') !== 'SQLite format 3') {
+    log(`⚠️ قطعة ${seg.n}: المحتوى مش داتابيز (${enc.subarray(0, 8).toString('hex')}) — اتخطّت`);
+    continue;
+  }
+  const path = `/tmp/piece-${seg.n}.db`;
+  writeFileSync(path, plain);
+  piecesUsed += 1;
+  log(`⬇️ قطعة ${seg.n}: ${(enc.length / 1048576).toFixed(1)} ميجا مضغوط · ${(plain.length / 1048576).toFixed(1)} ميجا داتابيز · تنزيل+فك ${secs(Date.now() - dl)} ث`);
+  const db = new DatabaseSync(path, { readOnly: true });
+  db.exec('PRAGMA cache_size=-200000;');
+  const files = db.prepare('SELECT uid, title, lines FROM files ORDER BY uid').all();
+  log(`   جواها ${n(files.length)} ملف`);
+  for (const f of files) {
+    if (done.length >= MAX_FILES || totalChars >= MAX_CHARS) break;
+    const known = dbChars.get(String(f.uid));
+    const wantChars = known ? known.chars : 0;
+    if (wantChars > FILE_MAX) { skipped.push({ uid: f.uid, chars: wantChars }); continue; }
+    const bt = Date.now();
+    const counts = new Map();
+    let chars = 0;
+    let lines = 0;
+    for (const r of db.prepare('SELECT text FROM lines WHERE uid = ?').iterate(f.uid)) {
+      const txt = String(r.text || '');
+      chars += txt.length;
+      lines += 1;
+      for (const tok of txt.split(/[^\p{L}\p{N}_]+/u)) if (tok) counts.set(tok, (counts.get(tok) || 0) + 1);
+    }
+    if (!chars) continue;
+    inv.exec('BEGIN');
+    for (const [w, c] of counts) ins.run(w, f.uid, c);
+    inv.exec('COMMIT');
+    const ms = Date.now() - bt;
+    totalChars += chars;
+    buildMs += ms;
+    const st = { uid: String(f.uid), title: String(f.title || '').slice(0, 50), chars, lines, words: counts.size, ms };
+    done.push(st);
+    log(`📄 ${done.length}: ${n(chars)} حرف · ${n(lines)} سطر · ${n(counts.size)} كلمة مختلفة · ${secs(ms)} ث · «${st.title}»${known ? '' : ' (مش في الداتابيز)'}`);
+    counts.clear();
+  }
+  db.close();
+  rmSync(path, { force: true });
+}
+
+// ── ٤) الحجم والزمن ──
+const rawBytes = statSync(INV).size;
+const ix = Date.now();
+inv.exec('CREATE INDEX idx_terms_word ON terms(word)');
+const indexMs = Date.now() - ix;
+const fullBytes = statSync(INV).size;
+const rows = inv.prepare('SELECT count(*) AS x FROM terms').get().x;
+const uniq = inv.prepare('SELECT count(DISTINCT word) AS x FROM terms').get().x;
+const gz = gzipSync(readFileSync(INV), { level: 6 }).length;
+log(`📦 الفهرس: ${done.length} ملف · ${n(totalChars)} حرف · ${n(rows)} صف (كلمة×ملف) · ${n(uniq)} كلمة مختلفة`);
+log(`📦 الحجم: خام ${(fullBytes / 1048576).toFixed(1)} ميجا (قبل فهرس الكلمة ${(rawBytes / 1048576).toFixed(1)}) · مضغوط ${(gz / 1048576).toFixed(1)} ميجا · بناء فهرس الكلمة ${secs(indexMs)} ث`);
+log(`📦 زمن البناء: ${secs(buildMs)} ث لقراءة وعدّ الملفات · ${secs(Date.now() - t0)} ث للتشغيل كله`);
+const perM = totalChars ? fullBytes / (totalChars / 1e6) : 0;
+log(`📐 بايت لكل مليون حرف: ${perM.toFixed(2)} · على ٢٤٠ مليار حرف → ${((perM * 240000) / 1048576).toFixed(0)} جيجا خام`);
+if (skipped.length) log(`⏭️ اتخطّى ${n(skipped.length)} ملف أكبر من ${(FILE_MAX / 1e6).toFixed(0)} مليون حرف · أكبرهم ${((Math.max(...skipped.map((s) => s.chars))) / 1e9).toFixed(1)} مليار حرف`);
+
+// ── ٥) الاستعلام ──
+for (const w of WORDS) {
+  const q = Date.now();
+  const hit = inv.prepare('SELECT uid, n FROM terms WHERE word = ?').all(w);
+  const ms = Date.now() - q;
+  log(`🔎 «${w}»: ${hit.length} ملف · ${ms} مللي · ${hit.slice(0, 3).map((h) => `${String(h.uid).slice(0, 8)}=${h.n}`).join(' ') || 'مفيش'}`);
+}
+
+// ── ٦) اكتمال النص: القطعة مقابل الداتابيز ──
+let same = 0;
+let diff = 0;
+const worst = [];
+for (const f of done) {
+  const known = dbChars.get(f.uid);
+  if (!known) { diff += 1; worst.push(`${f.uid.slice(0, 8)} مش في الداتابيز`); continue; }
+  const ratio = f.chars ? known.chars / f.chars : 0;
+  if (ratio > 0.95) same += 1;
+  else { diff += 1; worst.push(`${f.uid.slice(0, 8)} ${(ratio * 100).toFixed(0)}% (${n(known.chars)} من ${n(f.chars)})`); }
+}
+log(`✅ اكتمال: ${same} ملف نصه في الداتابيز مطابق للقطعة · ${diff} ناقص${worst.length ? ' → ' + worst.slice(0, 5).join(' · ') : ''}`);
 inv.close();
 log('خلص');
