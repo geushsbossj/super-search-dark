@@ -1021,13 +1021,16 @@ async function main() {
         let total = null;
         let fileBody = '';
         let felt = 0;
+        const steps = [];
         const fake = {
           sendText: async () => ({ ok: true }),
           sendDocument: async (_c, d) => {
             try { fileBody = Buffer.from(d.buffer).toString('utf8'); } catch { fileBody = ''; }
             return { ok: true };
           },
-          log: () => {},
+          // سطور التقسيم الداخلي (ترتيب/قطع/مسح) أرقام بس — بنطبعها زي ما هي
+          // عشان الزمن الكلي يبان منه اللي بياكله التنزيل واللي بياكله البحث.
+          log: (m) => { const t = String(m || '').trim(); if (t) steps.push(t); },
         };
         try {
           const r = await searchAndReply({ store, messenger: fake, chatId: ownerId, scope: null }, q, null);
@@ -1055,6 +1058,7 @@ async function main() {
         // ملف النتايج نفسه (اللي المستخدم بيقراه): الكلمة ظهرت فيه كام مرة.
         // صفر مع نتيجة واحدة معناه إن الرد مش جاي من مطابقة الكلمة.
         const esc = norm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        for (const t of steps) log(`   ${t}`);
         const inFile = fileBody ? (String(normalizeAr(fileBody)).match(new RegExp(esc, 'g')) || []).length : 0;
         log(`   ملف النتايج: الكلمة فيه ${inFile} مرة · قطع مفتوحة ${corpus.stats().segments}`);
       }
