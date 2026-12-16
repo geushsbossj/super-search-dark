@@ -64,14 +64,32 @@ export function createFingerprintStore({ download = null, upload = null, list = 
     });
     let blocks = 0;
     if (names.length) {
+      // \u26a0\ufe0f نسخة كاملة لكل بلوك: أحدث نسخة بس، وتنزيل متوازي (كان ورا
+      // بعضه فالبصمات كانت بتوصل بعد دقايق من بداية كل تشغيل).
+      const newest = new Map();
       for (const name of names) {
-        try {
-          absorb(await download(ids.get(name), name), name);
-          blocks += 1;
-        } catch (err) {
-          log(`⚠️ بصمات: ${name} مش مقروء — ${String(err?.message || err).slice(0, 100)}`);
-        }
+        const m = nameRe.exec(name);
+        const b = Number(m[1]);
+        const v = Number(m[2]);
+        const cur = newest.get(b);
+        if (!cur || v > cur.v) newest.set(b, { name, v });
       }
+      const pick = [...newest.entries()].sort((a, b) => a[0] - b[0]).map(([, x]) => x.name);
+      const POOL = Math.max(1, Math.min(16, Number(process.env.CORPUS_INDEX_POOL || 8) || 8));
+      let cursor = 0;
+      const workers = Array.from({ length: Math.max(1, Math.min(POOL, pick.length)) }, async () => {
+        while (cursor < pick.length) {
+          const name = pick[cursor];
+          cursor += 1;
+          try {
+            absorb(await download(ids.get(name), name), name);
+            blocks += 1;
+          } catch (err) {
+            log(`⚠️ بصمات: ${name} مش مقروء — ${String(err?.message || err).slice(0, 100)}`);
+          }
+        }
+      });
+      await Promise.all(workers);
     } else {
       // احتياطي: من غير قايمة، بنجرّب البلوكات بالترتيب وكل نسخ البلوك،
       // وبنسمح بفجوات في أرقام البلوكات.

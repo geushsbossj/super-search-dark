@@ -80,15 +80,38 @@ export function createWordIndexStore({ download = null, upload = null, list = nu
       const mb = nameRe.exec(b);
       return Number(ma[1]) - Number(mb[1]) || Number(ma[2]) - Number(mb[2]);
     });
-    let blocks = 0;
+    // \u26a0\ufe0f كل ملف بلوك نسخة كاملة من البلوك (شوف save تحت)، فأحدث نسخة بس
+    // اللي ليها لازمة. قبل كده كان بينزّل ويضم كل النسخ — نفس البلوك عشرات
+    // المرات، وكلها نفس الشغل.
+    const newest = new Map();
     for (const name of names) {
-      try {
-        absorb(await download(ids.get(name) || name, name), name, metaOnly);
-        blocks += 1;
-      } catch (err) {
-        log(`⚠️ فهرس الكلمات: ${name} مش مقروء — ${String(err?.message || err).slice(0, 100)}`);
-      }
+      const m = nameRe.exec(name);
+      const b = Number(m[1]);
+      const v = Number(m[2]);
+      const cur = newest.get(b);
+      if (!cur || v > cur.v) newest.set(b, { name, v });
     }
+    const pick = [...newest.entries()].sort((a, b) => a[0] - b[0]).map(([, x]) => x.name);
+    // \u26a0\ufe0f التحميل كان واحد ورا التاني: ~٢٤٤ بلوك · طلب واحد من الريلز
+    // ~١.٨ ميجا/ث، فالفهرس كان بيوصل بعد ٩-١٢ دقيقة من بداية كل تشغيل، وأي
+    // بحث في الفترة دي بيتاخد على خريطة فاضية (ولا قطعة بتتفتح). التنزيل بقى
+    // متوازي، والضم أول ما الملف يوصل.
+    const POOL = Math.max(1, Math.min(16, Number(process.env.CORPUS_INDEX_POOL || 8) || 8));
+    let blocks = 0;
+    let cursor = 0;
+    const workers = Array.from({ length: Math.max(1, Math.min(POOL, pick.length)) }, async () => {
+      while (cursor < pick.length) {
+        const name = pick[cursor];
+        cursor += 1;
+        try {
+          absorb(await download(ids.get(name) || name, name), name, metaOnly);
+          blocks += 1;
+        } catch (err) {
+          log(`⚠️ فهرس الكلمات: ${name} مش مقروء — ${String(err?.message || err).slice(0, 100)}`);
+        }
+      }
+    });
+    await Promise.all(workers);
     return { blocks, words: byWord.size, pieces: pieces.size };
   }
 
