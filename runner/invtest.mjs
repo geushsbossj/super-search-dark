@@ -60,9 +60,22 @@ try {
   sdb.close();
   log(`🗃️ الداتابيز: ${n(dbChars.size)} ملف · مجموع text_chars ${(Number(sumChars) / 1e6).toFixed(1)} مليون حرف · حالات ${stCnt}`);
   log(`🕳️ ملفات الداتابيز فاكرة إن نصها صفر: ${n(zero)} (منهم خلص استخراج ${n(zeroDone)}) · نص محفوظ فاضي: ${n(emptyEx)} · نص بحث فاضي: ${n(emptySearch)}`);
+  // أسباب الفشل وعدّاد المحاولات: عشان الرقم يبقى مفهوم مش رقم.
+  try {
+    const pend = sdb.prepare("SELECT count(*) AS n FROM items WHERE status='pending'").get().n;
+    const fail = sdb.prepare("SELECT count(*) AS n FROM items WHERE status='failed'").get().n;
+    const tries = sdb.prepare('SELECT stranded_tries AS t, count(*) AS n FROM items GROUP BY t ORDER BY t').all().map((r) => `${r.t}×${r.n}`).join(' ');
+    log(`🚦 حالات: pending ${n(pend)} · failed ${n(fail)} · محاولات النص الفاضي: ${tries}`);
+    for (const r of sdb.prepare("SELECT last_error AS e, count(*) AS n FROM items WHERE status='failed' GROUP BY e ORDER BY n DESC LIMIT 6").all()) {
+      log(`   ❌ ${n(r.n)} ملف: ${String(r.e || '').slice(0, 90)}`);
+    }
+  } catch (err) { log(`⚠️ تشخيص الحالات فشل: ${String(err?.message || err).slice(0, 90)}`); }
 } catch (err) {
   log(`⚠️ الداتابيز ما اتحمّلتش: ${String(err?.message || err).slice(0, 120)}`);
 }
+
+// وضع التشخيص: أرقام الداتابيز بس، من غير أي تنزيل قطع.
+if (String(process.env.INV_DUMP || '') === '1') { log('خلص (وضع التشخيص)'); process.exit(0); }
 
 // ── ٢) قطع الكوربس، من كل الريلز (جيت هب بيسقّف ١٠٠٠ أصل للريل) ──
 const rels = [];

@@ -19,6 +19,9 @@ on:
       words:
         description: 'كلمات مفصولة بـ|'
         default: 'كورس|مونتاج'
+      dump:
+        description: '1 = أرقام الداتابيز بس بدون تنزيل قطع'
+        default: '0'
 
 concurrency:
   group: reven-inv
@@ -42,4 +45,5 @@ jobs:
           INV_PIECES: ${{ inputs.pieces }}
           INV_FILE_MAX: ${{ inputs.file_max }}
           INV_WORDS: ${{ inputs.words }}
+          INV_DUMP: ${{ inputs.dump }}
         run: node runner/invtest.mjs
