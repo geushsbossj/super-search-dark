@@ -57,7 +57,6 @@ try {
   const sumChars = sdb.prepare('SELECT COALESCE(SUM(text_chars),0) AS n FROM items').get().n;
   globalThis.__sumChars = Number(sumChars);
   const stCnt = sdb.prepare('SELECT status, count(*) AS n FROM items GROUP BY status').all().map((r) => `${r.status}=${r.n}`).join(' ');
-  sdb.close();
   log(`🗃️ الداتابيز: ${n(dbChars.size)} ملف · مجموع text_chars ${(Number(sumChars) / 1e6).toFixed(1)} مليون حرف · حالات ${stCnt}`);
   log(`🕳️ ملفات الداتابيز فاكرة إن نصها صفر: ${n(zero)} (منهم خلص استخراج ${n(zeroDone)}) · نص محفوظ فاضي: ${n(emptyEx)} · نص بحث فاضي: ${n(emptySearch)}`);
   // أسباب الفشل وعدّاد المحاولات: عشان الرقم يبقى مفهوم مش رقم.
@@ -70,6 +69,7 @@ try {
       log(`   ❌ ${n(r.n)} ملف: ${String(r.e || '').slice(0, 90)}`);
     }
   } catch (err) { log(`⚠️ تشخيص الحالات فشل: ${String(err?.message || err).slice(0, 90)}`); }
+  sdb.close();
 } catch (err) {
   log(`⚠️ الداتابيز ما اتحمّلتش: ${String(err?.message || err).slice(0, 120)}`);
 }
