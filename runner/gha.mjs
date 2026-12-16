@@ -1041,19 +1041,6 @@ async function main() {
             if (w) { try { finds = raw.prepare('SELECT rowid FROM items_fts WHERE items_fts MATCH ? LIMIT 1').all(`"${w}"*`).length; } catch { finds = -1; } }
           }
           log(`فهرس الداتابيز: ملفات ${one('SELECT count(*) FROM items')} · نص بحث مش فاضي ${one("SELECT count(*) FROM items WHERE length(coalesce(search_text,''))>0")} · كلمة من صف موجود بتتلاقي في الفهرس: ${finds} · مقاطع ${one('SELECT count(*) FROM chunks')}`);
-          // \u0645\u0642\u0627\u0631\u0646\u0629 \u0645\u0633\u0627\u0631\u0627\u062a \u0627\u0644\u0628\u062d\u062b \u0627\u0644\u062b\u0644\u0627\u062b\u0629 \u0639\u0644\u0649 \u0646\u0641\u0633 \u0627\u0644\u0643\u0644\u0645\u0629: MATCH \u0628\u062f\u0648\u0646 \u0641\u0644\u062a\u0631\u060c MATCH \u0645\u0639 \u0627\u0644\u0642\u0646\u0627\u0629\u060c \u0648 LIKE.
-          try {
-            const toks = String(q).split(/\s+/).filter(Boolean);
-            const w = toks[0] || '';
-            const m1 = raw.prepare('SELECT count(*) AS n FROM items_fts JOIN items i ON i.id=items_fts.rowid WHERE items_fts MATCH ?').get(`${w}*`).n;
-            const m2 = scope
-              ? raw.prepare('SELECT count(*) AS n FROM items_fts JOIN items i ON i.id=items_fts.rowid WHERE items_fts MATCH ? AND i.chat_id = ?').get(`${w}*`, scope).n
-              : -1;
-            const l1 = raw.prepare("SELECT count(*) AS n FROM items i WHERE i.search_text LIKE ? ESCAPE '\\'").get(`%${w}%`).n;
-            const c1 = raw.prepare('SELECT count(*) AS n FROM items i WHERE i.chat_id = ?').get(scope).n;
-            const ty = raw.prepare('SELECT typeof(chat_id) AS t, chat_id AS v FROM items LIMIT 1').get();
-            log(`   SQL: MATCH بلا فلتر ${m1} · MATCH مع القناة ${m2} · LIKE ${l1} · صفوف القناة ${c1} · نوع chat_id ${ty.t} · قيمته ${ty.v} · القناة ${scope}`);
-          } catch (err) { log(`   SQL: فشل — ${String(err?.message || err).slice(0, 120)}`); }
         } else {
           log('فهرس الداتابيز: مفيش وصول خام للداتابيز');
         }
@@ -1061,6 +1048,8 @@ async function main() {
         log(`فهرس الداتابيز: القياس فشل — ${String(err?.message || err).slice(0, 100)}`);
       }
       const { searchAndReply } = await import('../src/core/commands.js');
+      const rawDb = store._db && store._db.raw ? store._db.raw : null;
+      const { searchTokens: toksOf } = await import('../src/core/normalize.js');
       const ownerId = Number(await store.getSetting('owner_id')) || 0;
       for (const q of queries) {
         // ١) الزمن اللي المستخدم بيحسه: نفس دالة الرد بالظبط، على مسنجر وهمي
@@ -1125,6 +1114,18 @@ async function main() {
           const tt = sample ? String(sample.clean_title || sample.title || '').length : 0;
           const rec = (await store.recent(1, flt)).length;
           log(`   المسار: مرشحين كل الكلمات ${cAll} · أي كلمة ${cAny} · مقاطع ${cChunk} · أحدث ملف ${rec} · طول search_text ${st} · طول الاسم ${tt}`);
+          if (rawDb) {
+            try {
+              const w = (toksOf(q)[0] || '');
+              const one2 = (sql, ...args) => { try { const r = rawDb.prepare(sql).get(...args); return Number(Object.values(r || {})[0] || 0); } catch { return -1; } };
+              const mNo = one2('SELECT count(*) AS n FROM items_fts JOIN items i ON i.id=items_fts.rowid WHERE items_fts MATCH ?', `${w}*`);
+              const mSc = scope ? one2('SELECT count(*) AS n FROM items_fts JOIN items i ON i.id=items_fts.rowid WHERE items_fts MATCH ? AND i.chat_id = ?', `${w}*`, scope) : -1;
+              const lk = one2("SELECT count(*) AS n FROM items i WHERE i.search_text LIKE ? ESCAPE '\\'", `%${w}%`);
+              const inSc = scope ? one2('SELECT count(*) AS n FROM items i WHERE i.chat_id = ?', scope) : -1;
+              const ty = rawDb.prepare('SELECT typeof(chat_id) AS t, chat_id AS v FROM items LIMIT 1').get();
+              log(`   SQL «${w}»: MATCH ${mNo} · MATCH+قناة ${mSc} · LIKE ${lk} · صفوف القناة ${inSc} · نوع ${ty.t} · قيمة ${ty.v} · القناة ${scope}`);
+            } catch (err) { log(`   SQL: فشل — ${String(err?.message || err).slice(0, 120)}`); }
+          }
         } catch (err) {
           log(`   المسار: التشخيص فشل — ${String(err?.message || err).slice(0, 100)}`);
         }
