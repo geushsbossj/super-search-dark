@@ -870,6 +870,8 @@ async function main() {
   // البناء بيمشي على القطع اللي التحميل فتحها بس، والفهرسة شغالة عادي في نفس
   // الوقت — من غير تنزيل زيادة للبناء يزنق على تنزيل الملفات.
   const BUILD_OPEN_ONLY = String(process.env.CORPUS_BUILD_OPEN_ONLY || '') === '1';
+  // نهاية التشغيل بالمللي — بتتظبط بعد ما `until` يتعرّف، وبتتقرا في اللوب.
+  let runDeadline = 0;
   // وضع البناء: مفيش فهرسة لملفات جديدة خالص. البحث بيفضل شغال على الفهرس
   // اللي التحميل فتحه زي ما هو، والبناء بيمشي على القطع المفتوحة بس — من غير
   // تنزيل زيادة — عشان البحث ياخد كل الخط وما يستناش.
@@ -885,7 +887,11 @@ async function main() {
       buildState.left = 1;
       try { await store.setSetting('build_mode', '1'); } catch { /* مش قاتل */ }
       for (let round = 0; round < 2000; round += 1) {
-        const buildUntil = (typeof until === 'number' ? until : Date.now() + 3600000);
+        // ⚠️ `until` بيتعرّف بعد كده في الملف، فقرايته هنا كانت بترمي
+        // «Cannot access 'until' before initialization» ووقفت تعبئة البصمات
+        // خالص في كل تشغيل (اللوج: تعبئة البصمات وقفت). الحل: متغير بيتقرا
+        // كل لفة، وبيتظبط لما `until` يتعرّف.
+        const buildUntil = runDeadline || Date.now() + 3600000;
         if (PAUSE_INDEX && Date.now() > buildUntil - 90000) {
           log(`🧠 بصمات: ${done} قطعة في التشغيل ده — الوقت خلص، الباقي في التشغيل الجاي`);
           buildState.active = true;
@@ -1062,6 +1068,14 @@ async function main() {
             if (w) { try { finds = raw.prepare('SELECT rowid FROM items_fts WHERE items_fts MATCH ? LIMIT 1').all(`"${w}"*`).length; } catch { finds = -1; } }
           }
           log(`فهرس الداتابيز: ملفات ${one('SELECT count(*) FROM items')} · نص بحث مش فاضي ${one("SELECT count(*) FROM items WHERE length(coalesce(search_text,''))>0")} · كلمة من صف موجود بتتلاقي في الفهرس: ${finds} · مقاطع ${one('SELECT count(*) FROM chunks')}`);
+          // ⚠️ الأرقام اللي بتحدد لو «الفهرس بس» ممكن: كام حرف نص في الكوربس
+          // كله، وكام منهم داخل المقاطع دلوقتي. الحجم على الديسك = حروف × ~٢.٨
+          // بايت (نص المقطع + فهرس FTS)، فالرقم ده هو قرار التصميم مش رأيي.
+          const totChars = one('SELECT COALESCE(SUM(text_chars),0) FROM items');
+          const exChars = one("SELECT COALESCE(SUM(length(coalesce(text_excerpt,''))),0) FROM items");
+          const chChars = one('SELECT COALESCE(SUM(length(text)),0) FROM chunks');
+          const bigChars = one('SELECT COALESCE(MAX(text_chars),0) FROM items');
+          log(`نص الكوربس: ${(totChars / 1e6).toFixed(1)} مليون حرف في ${one('SELECT count(*) FROM items')} ملف · محفوظ منه كنص ${(exChars / 1e6).toFixed(1)} مليون · داخل المقاطع ${(chChars / 1e6).toFixed(1)} مليون · أكبر ملف ${(bigChars / 1e6).toFixed(2)} مليون حرف · تغطية المقاطع ${totChars ? ((chChars / totChars) * 100).toFixed(1) : '0'}%`);
         } else {
           log('فهرس الداتابيز: مفيش وصول خام للداتابيز');
         }
@@ -1292,6 +1306,7 @@ async function main() {
 
   const seconds = Math.min(LOOP_SECONDS, HARD_CAP_SECONDS);
   const until = Date.now() + seconds * 1000;
+  runDeadline = until;
   log(`هشتغل ${(seconds / 3600).toFixed(1)} ساعة، وبعدها أحفظ وأكمّل.`);
   {
     const gb = (b) => (b / 1073741824).toFixed(1);
