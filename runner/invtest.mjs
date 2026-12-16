@@ -68,6 +68,26 @@ try {
     for (const r of sdb.prepare("SELECT last_error AS e, count(*) AS n FROM items WHERE status='failed' GROUP BY e ORDER BY n DESC LIMIT 6").all()) {
       log(`   ❌ ${n(r.n)} ملف: ${String(r.e || '').slice(0, 90)}`);
     }
+    // ⚠️ الرقم اللي بيهم: ملف عنده نص في الكوربس والداتابيز فاكرة إنه صفر.
+    // اللي نصه صفر ومفيش له نص في الكوربس مش عطل — ده ملف مفيهوش نص فعلاً.
+    try {
+      const raw = sdb.prepare("SELECT value FROM settings WHERE key = 'corpus_counts'").get();
+      const counts = raw ? JSON.parse(String(raw.value)) : null;
+      const uids = counts && counts.uidChars ? counts.uidChars : {};
+      let gapZero = 0;
+      let gapPartial = 0;
+      let noText = 0;
+      for (const [uid, c] of Object.entries(uids)) {
+        const corp = Number(c) || 0;
+        const row = sdb.prepare('SELECT COALESCE(text_chars,0) AS t FROM items WHERE uid = ?').get(uid);
+        const db = row ? Number(row.t) : 0;
+        if (corp <= 0) continue;
+        if (db <= 0) gapZero += 1;
+        else if (db < corp * 0.5) gapPartial += 1;
+      }
+      for (const [uid, info] of dbChars) if (!uids[uid] && info.chars === 0) noText += 1;
+      log(`🕳️ النص الضايع فعلاً: ${n(gapZero)} ملف عنده نص في الكوربس والداتابيز صفر · ${n(gapPartial)} ملف عنده أقل من نصه في الكوربس · ${n(noText)} ملف مفيش له نص في الكوربس أصلاً (مش عطل) · ملفات الكوربس ${n(Object.keys(uids).length)}`);
+    } catch (err) { log(`⚠️ مقارنة الكوربس فشلت: ${String(err?.message || err).slice(0, 90)}`); }
   } catch (err) { log(`⚠️ تشخيص الحالات فشل: ${String(err?.message || err).slice(0, 90)}`); }
   sdb.close();
 } catch (err) {
