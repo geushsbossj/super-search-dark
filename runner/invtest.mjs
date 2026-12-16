@@ -68,6 +68,14 @@ try {
     for (const r of sdb.prepare("SELECT last_error AS e, count(*) AS n FROM items WHERE status='failed' GROUP BY e ORDER BY n DESC LIMIT 6").all()) {
       log(`   ❌ ${n(r.n)} ملف: ${String(r.e || '').slice(0, 90)}`);
     }
+    // كام بايت لسه محتاج تنزيل عشان يتقري: الرقم اللي بيحدد الزمن.
+    try {
+      for (const r of sdb.prepare("SELECT COALESCE(text_status,'') AS s, count(*) AS n, COALESCE(SUM(size),0) AS b FROM items WHERE COALESCE(text_status,'') IN ('listed','queued') GROUP BY s ORDER BY s").all()) {
+        log(`   ⏳ باقي قراية: ${r.s} · ${n(r.n)} ملف · ${(Number(r.b) / 1e9).toFixed(1)} جيجا بايت`);
+      }
+      const tot = sdb.prepare("SELECT count(*) AS n, COALESCE(SUM(size),0) AS b FROM items WHERE COALESCE(text_status,'') IN ('listed','queued')").get();
+      log(`   ⏳ الإجمالي: ${n(tot.n)} ملف · ${(Number(tot.b) / 1e9).toFixed(1)} جيجا`);
+    } catch (err) { log(`⚠️ حساب الباقي فشل: ${String(err?.message || err).slice(0, 80)}`); }
     // إيه حالة النص للملفات اللي نصها صفر: مفيش نص اتقرا؟ ولا استخراج فشل؟
     try {
       for (const r of sdb.prepare("SELECT COALESCE(text_status,'') AS s, COALESCE(status,'') AS st, count(*) AS n FROM items WHERE COALESCE(text_chars,0)=0 GROUP BY s, st ORDER BY n DESC").all()) {
