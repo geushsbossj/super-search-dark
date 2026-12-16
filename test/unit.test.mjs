@@ -205,9 +205,20 @@ check('كلمة مش موجودة خالص → مفيش نتايج، مش أقر
 r = await smartSearch(oddStore, 'xyz محاسبة');
 check('كلمة واحدة بس من الكويري → مفيش نتايج', r.items.length === 0 && r.kind === 'none', r.kind);
 
-// الغلطة الحقيقية لسه بتتطابق (تحمّل الغلطات شغال)
+// الغلطة الحقيقية لسه بتتطابق (تحمّل الغلطات شغال): حرف ناقص في كلمة طويلة
+const typoStore = createMemoryStore();
+await typoStore.addItem({ title: 'python.txt', file_id: 'f2', file_unique_id: 'u2', kind: 'document' });
+const typoItem = await typoStore.getItem((await typoStore.searchCandidates({ tokens: [], mode: 'all' }))[0].uid);
+await typoStore.saveClassification(typoItem.id, { search_text: 'python', category: 'document', confidence: 80 });
+r = await smartSearch(typoStore, 'pythn');
+check('حرف ناقص لسه بيلاقي الملف', r.items.length === 1 && r.kind === 'fuzzy', r.kind);
+// ⚠️ الكلمة القصيرة (٤ حروف) ما بتاخدش تحمّل غلطة: «جزة» كلمة تانية غير «جزمة».
+r = await smartSearch(oddStore, 'xyzz');
+check('كلمة قصيرة بحرف زيادة مش مطابقة', r.items.length === 0 && r.kind === 'none', r.kind);
+// ⚠️ حرف بدل حرف مش غلطة، ده كلمة تانية: «جزمة» مش «حزمة». التبديل الحر كان
+// بيرجّع مستندات ملهاش علاقة (شكوى طارق)، فبقى مرفوض.
 r = await smartSearch(oddStore, 'xyq');
-check('غلطة حرف واحد لسه بتلاقي الملف', r.items.length === 1 && r.kind === 'fuzzy', r.kind);
+check('حرف مختلف = كلمة تانية، مش نتيجة', r.items.length === 0 && r.kind === 'none', r.kind);
 
 r = await smartSearch(store, 'zzzzzzzz');
 check('كلام ملهوش أي علاقة → مفيش نتايج', r.items.length === 0 && r.kind === 'none', r.kind);

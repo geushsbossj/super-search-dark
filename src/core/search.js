@@ -112,9 +112,12 @@ export function editDistance(a, b, max = 2) {
 }
 
 // أفضل درجة لكلمة بحث واحدة وسط كلمات الصف:
-// 100 = زي ما هي، 70 = بتبدأ بيها، 45 = جواها، 35 = غلطة، 18 = غلطتين
+// 100 = زي ما هي، 70 = بتبدأ بيها، 45 = جواها، 35 = غلطة كتابة واحدة
 function tokenScore(docTokens, q) {
-  const maxDist = q.length >= 6 ? 2 : 1;
+  // ⚠️ غلطة واحدة بس. كان فيه مستوى تاني (غلطتين) للكلمات الطويلة، وغلطتين
+  // (حرف بيتشال وحرف بيتحط) = استبدال حر لحرف، يعني نفس مشكلة «جزمة/حزمة»:
+  // مستند ملهوش علاقة بيتعرض كأنه نتيجة. الدقة أهم من تحمّل غلطتين.
+  const maxDist = 1;
   let best = 0;
   const scoreOne = (d) => {
     if (d === q) return 100;
@@ -123,9 +126,14 @@ function tokenScore(docTokens, q) {
     if (d.startsWith(q)) return 70;
     if (fd.startsWith(q)) return 70;
     if (q.length >= 3 && (d.includes(q) || fd.includes(q))) return 45;
-    if (q.length >= 3) {
-      const dist = editDistance(q, d, maxDist);
-      if (dist <= maxDist) return dist === 1 ? 35 : 18;
+    if (q.length >= 5) {
+      // ⚠️ ٥ حروف على الأقل: الكلمة القصيرة (٤ حروف) في العربي قريبة من
+      // كلمات تانية كثيرة بحرف واحد («جزة»/«جزمة»)، فتحمّل الغلطة فيها بيرجّع
+      // كلمة تانية خالص. الطويلة (بايثن/بايثون) الغلطة فيها غلطة فعلًا.
+      // ⚠️ typoEdits مش editDistance: المسافة العادية بتقبل أي حرف مكان أي
+      // حرف، فـ«جزمة» بقت تطابق «حزمة» وترجّع ملفات ملهاش علاقة بالبحث.
+      const dist = typoEdits(q, d, maxDist);
+      if (dist <= maxDist) return 35;
     }
     return 0;
   };
@@ -151,6 +159,62 @@ function tokenScore(docTokens, q) {
 const FOLD = { '\u0623': '\u0627', '\u0625': '\u0627', '\u0622': '\u0627', '\u0671': '\u0627', '\u0649': '\u064A', '\u0629': '\u0647', '\u0624': '\u0648', '\u0626': '\u064A' };
 function foldChars(t) {
   return String(t).replace(/[\u0623\u0625\u0622\u0671\u0649\u0629\u0624\u0626]/g, (c) => FOLD[c] || c).replace(/\u0640/g, '');
+}
+
+// الحروف اللي بتتلخبط مع بعضها في اتجاهين (س/ص، ت/ط، ...). التبديل بين
+// حرفين من دول غلطة كتابة معروفة، وأي تبديل تاني بينتج كلمة تانية خالص.
+const CONF_SET = new Map(Object.entries(CONFUSABLE).map(([k, v]) => [k, new Set(v)]));
+function confusablePair(a, b) {
+  if (a === b) return true;
+  const f = CONF_SET.get(a);
+  if (f && f.has(b)) return true;
+  const r = CONF_SET.get(b);
+  return Boolean(r && r.has(a));
+}
+
+/**
+ * تعديلات «غلطة كتابة» بس: حرف ناقص، حرف زيادة، حرفين مقلوبين، أو حرف من
+ * الحروف اللي بتتلخبط مع بعضها. التبديل الحر مش مسموح.
+ *
+ * ⚠️ ده الفرق بين «غلطة» و«كلمة تانية»: مسافة التعديل العادية بتعتبر «جزمة»
+ * و«حزمة» كلمة واحدة بغلطة، فالبحث عن جزمة كان بيرجّع أي ملف فيه حزمة.
+ * الكلمتين مختلفتين ومفيش علاقة بينهم، فلازم ما يتطابقوش.
+ *
+ * @returns {number} أقل عدد تعديلات من النوع ده، أو max+1 لو عدّت السقف
+ */
+export function typoEdits(a, b, max = 2) {
+  const A = String(a || '');
+  const B = String(b || '');
+  if (A === B) return 0;
+  const cap = Math.max(1, Number(max) || 1);
+  if (!A.length) return B.length <= cap ? B.length : cap + 1;
+  if (!B.length) return A.length <= cap ? A.length : cap + 1;
+  if (Math.abs(A.length - B.length) > cap) return cap + 1;
+  const INF = cap + 1;
+  const n = A.length;
+  const m = B.length;
+  let prev2 = null;
+  let prev = new Array(m + 1);
+  for (let j = 0; j <= m; j += 1) prev[j] = Math.min(j, INF);
+  for (let i = 1; i <= n; i += 1) {
+    const cur = new Array(m + 1).fill(INF);
+    cur[0] = Math.min(i, INF);
+    for (let j = 1; j <= m; j += 1) {
+      let best = INF;
+      if (A[i - 1] === B[j - 1]) best = prev[j - 1];
+      else if (confusablePair(A[i - 1], B[j - 1])) best = prev[j - 1] + 1;
+      if (prev[j] + 1 < best) best = prev[j] + 1; // حرف زيادة في الملف
+      if (cur[j - 1] + 1 < best) best = cur[j - 1] + 1; // حرف ناقص من الملف
+      if (i > 1 && j > 1 && A[i - 1] === B[j - 2] && A[i - 2] === B[j - 1] && prev2) {
+        const t = prev2[j - 2] + 1;
+        if (t < best) best = t;
+      }
+      cur[j] = best > INF ? INF : best;
+    }
+    prev2 = prev;
+    prev = cur;
+  }
+  return prev[m];
 }
 
 function docTokensOf(row) {
@@ -668,6 +732,12 @@ export async function smartSearch(store, rawQuery, opts = {}) {
   const filters = { ...(opts.filters || {}), ...parsedFilters };
   const chatScope = filters.chat_id || null;
   const tokens = searchTokens(text);
+  // ⚠️ كويري من غير أي حرف أو رقم (رموز/إيموجي): كان بيروح للداتابيز من غير
+  // كلمات، والداتابيز بترجّع أحدث الملفات، والرد كان بيقول "نتايج" لملفات
+  // ملهاش علاقة بالسؤال. مفيش كلمة = مفيش نتايج.
+  if (!tokens.length && !Object.keys(filters).length) {
+    return { items: [], groups: [], kind: 'none', tokens, filters, weights: null };
+  }
   // العبارة كاملة: عشان "ahmed@example.com" تتطابق مع كيان مخزّن كامل
   const phrase = normalizeForSearch(text).slice(0, 40);
   const kinds = opts.kinds || null;
