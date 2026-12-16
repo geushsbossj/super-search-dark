@@ -585,6 +585,9 @@ async function main() {
   // المسبار (SEARCH_QUERY) مش بيكتب الحالة، فمش بيشغّل الحارس ده.
   if (!String(process.env.SEARCH_QUERY || '').trim()) {
     try {
+      // تراجع مرة واحدة عن تعليم «فاشل» اللي حصل بالغلط من أول نسخة من الحارس.
+      const rv = await store.reviveEmptyFailed();
+      if (rv) log(`↩️ ${rv} ملف كان متعلّم فاشل بسبب عدّاد غلط — رجع للطابور بمحاولة نظيفة`);
       const rq = await store.requeueEmptyText({ limit: 200 });
       if (rq.requeued) log(`♻️ ${rq.requeued} ملف متعلّم «خلص» ونصه صفر — رجع للطابور (باقي ${rq.left})`);
       if (rq.dead) log(`⛔ ${rq.dead} ملف نصه فضل صفر بعد محاولتين — اتعلّم فاشل بدل ما يفضل «خلص»`);

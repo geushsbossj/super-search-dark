@@ -317,38 +317,61 @@ export function createSqlStore(db, options = {}) {
   // (done + حروف) أو بيرجّعه skipped بسبب واضح. الحالة دي معناها إن النص ضاع
   // أو ما اتكتبش، والملف بيبقى غير موجود في البحث خالص. قِسنا ٨٨ ملف كده من
   // ٨٨٤. بيرجع للطابور لوحده، بحد أقصى محاولتين، عشان ما يلفّش للأبد.
+  // ⚠️ ملف متعلّم «خلص» ونصه صفر = حالة مستحيلة: الاستخراج إما بيرجّع نص
+  // (done + حروف) أو skipped بسبب واضح. الحالة دي معناها إن النص ضاع أو ما
+  // اتكتبش، والملف بيبقى غير موجود في البحث خالص (قِسنا ٨٨ من ٨٨٤).
+  // العدّاد هنا في settings بمفتاح خاص، **مش** stranded_tries: العمود ده
+  // بيستخدمه منطق تاني (ترجيع الملفات المركونة)، وأول نسخة من الحارس
+  // استخدمته فلقى ملفات عدّادها قديم وعلّمها فاشلة من غير محاولة حقيقية.
   async function requeueEmptyText({ limit = 200, maxTries = 2 } = {}) {
-    const res = await run(
-      `UPDATE items
-          SET status = 'pending', attempts = 0, cursor = NULL, locked_at = NULL,
-              last_error = NULL, retry_after = 0,
-              stranded_tries = COALESCE(stranded_tries, 0) + 1, updated_at = ?
-        WHERE id IN (
-          SELECT id FROM items
-           WHERE status = 'done'
-             AND COALESCE(text_chars, 0) = 0
-             AND COALESCE(stranded_tries, 0) < ?
-           ORDER BY id
-           LIMIT ?
-        )`,
-      now(),
-      Math.max(1, Number(maxTries) || 2),
+    const cap = Math.max(1, Number(maxTries) || 2);
+    let tries = {};
+    try { tries = JSON.parse((await getSetting('empty_text_tries')) || '{}') || {}; } catch { tries = {}; }
+    const rows = await all(
+      `SELECT id, uid FROM items
+        WHERE status = 'done' AND COALESCE(text_chars, 0) = 0
+        ORDER BY id LIMIT ?`,
       Math.max(1, Number(limit) || 200),
     );
-    const requeued = res?.meta?.changes ?? 0;
-    // اللي استنفد محاولاته ما يفضلش «خلص» وهو مش موجود في البحث: بيتعلّم
-    // فاشل بخطأ واضح، فيبان في عدّاد الفشل ومحدش يفتكره مفهرس.
-    const dead = await run(
-      `UPDATE items
-          SET status = 'failed', last_error = 'نص صفر بعد محاولتين', updated_at = ?
-        WHERE status = 'done'
-          AND COALESCE(text_chars, 0) = 0
-          AND COALESCE(stranded_tries, 0) >= ?`,
+    let requeued = 0;
+    let dead = 0;
+    const next = {};
+    for (const r of rows) {
+      const uid = String(r.uid);
+      const t = Number(tries[uid] || 0);
+      if (t >= cap) {
+        await run("UPDATE items SET status = 'failed', last_error = 'نص صفر بعد محاولتين', updated_at = ? WHERE id = ?", now(), r.id);
+        dead += 1;
+        continue;
+      }
+      await run(
+        `UPDATE items
+            SET status = 'pending', attempts = 0, cursor = NULL, locked_at = NULL,
+                last_error = NULL, retry_after = 0, updated_at = ?
+          WHERE id = ?`,
+        now(),
+        r.id,
+      );
+      next[uid] = t + 1;
+      requeued += 1;
+    }
+    // بنحفظ عدّاد الملفات اللي لسه في الحالة دي بس، عشان ما يكبرش للأبد.
+    const alive = new Set(rows.map((r) => String(r.uid)));
+    for (const [k, v] of Object.entries(tries)) if (!next[k] && alive.has(k) && Number(v) > 0) next[k] = Number(v);
+    try { await setSetting('empty_text_tries', JSON.stringify(next)); } catch { /* مش قاتل */ }
+    const leftRow = await first("SELECT count(*) AS n FROM items WHERE status = 'done' AND COALESCE(text_chars,0) = 0");
+    return { requeued, dead, left: Number(leftRow?.n || 0) };
+  }
+
+  // تراجع عن تعليم «نص صفر بعد محاولتين» اللي حصل بالغلط من أول نسخة من
+  // الحارس (كان بيقرا عدّاد مش بتاعه): الملفات ترجع للطابور بمحاولة نظيفة.
+  async function reviveEmptyFailed() {
+    const res = await run(
+      "UPDATE items SET status = 'pending', attempts = 0, cursor = NULL, locked_at = NULL, last_error = NULL, retry_after = 0, updated_at = ? WHERE status = 'failed' AND last_error = 'نص صفر بعد محاولتين'",
       now(),
-      Math.max(1, Number(maxTries) || 2),
     );
-    const leftRow = await first("SELECT count(*) AS n FROM items WHERE status = 'done' AND COALESCE(text_chars,0) = 0 AND COALESCE(stranded_tries,0) < ?", Math.max(1, Number(maxTries) || 2));
-    return { requeued, dead: dead?.meta?.changes ?? 0, left: Number(leftRow?.n || 0) };
+    try { await setSetting('empty_text_tries', '{}'); } catch { /* مش قاتل */ }
+    return res?.meta?.changes ?? 0;
   }
 
   async function retryByUid(uid) {
@@ -1611,7 +1634,7 @@ export function createSqlStore(db, options = {}) {
 
   return {
     getSetting, setSetting, delSetting, claimOwner, getOwners, addOwner, delOwner,
-    addItem, getItem, itemByUniqueId, requeueExtract, doneSince, applySliceDone, archiveLeftovers, markOcr, markOcrSweep, ocrPending, saveClassification, deleteByUid, retryByUid, requeueEmptyText,
+    addItem, getItem, itemByUniqueId, requeueExtract, doneSince, applySliceDone, archiveLeftovers, markOcr, markOcrSweep, ocrPending, saveClassification, deleteByUid, retryByUid, requeueEmptyText, reviveEmptyFailed,
     claimNext, finishItem, reviveForRebuild, reviveTickFailed, rebuildSearchIndex, backfillChunks,
     searchCandidates, recent, listRecent, listByCategory, listReview,
     takeJobs, takeListingJobs, takeListedJobs, archivePending, markListedNonArchives, unreadForIndex, nudgeForIndex, ingestText, deferItem, setFileId, requeueTruncated, requeueArchiveFormatErrors, requeueCapped, requeueThinText, corpusMarked, unmarkCorpus, textCharsByUid,
