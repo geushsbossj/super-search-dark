@@ -1067,6 +1067,22 @@ async function main() {
         // عدد النتايج أو «مفيش نتيجة»، ومفيش فيها أسماء ملفات. أول ٢٠٠ حرف.
         const said = chat.join(' ⏐ ').replace(/\s+/g, ' ').trim().slice(0, 200);
         log(`   الرد: «${said || 'مفيش رسالة'}»`);
+        // تشخيص المسار: كام مرشح بيرجع من كل طبقة (أعداد بس). صفر هنا معناه
+        // إن المشكلة في الداتابيز نفسها مش في الترتيب.
+        try {
+          const toks = String(q).split(/\s+/).filter(Boolean);
+          const flt = scope ? { chat_id: scope } : {};
+          const cAll = (await store.searchCandidates({ tokens: toks, mode: 'all', filters: flt, limit: 50 })).length;
+          const cAny = (await store.searchCandidates({ tokens: toks, mode: 'any', filters: flt, limit: 50 })).length;
+          const cChunk = (await store.searchChunks({ tokens: toks, mode: 'all', limit: 50, chat_id: scope || null })).length;
+          const sample = (await store.searchCandidates({ tokens: toks, mode: 'any', filters: flt, limit: 1 }))[0] || null;
+          const st = sample ? String(sample.search_text || '').length : 0;
+          const tt = sample ? String(sample.clean_title || sample.title || '').length : 0;
+          const rec = (await store.recent(1, flt)).length;
+          log(`   المسار: مرشحين كل الكلمات ${cAll} · أي كلمة ${cAny} · مقاطع ${cChunk} · أحدث ملف ${rec} · طول search_text ${st} · طول الاسم ${tt}`);
+        } catch (err) {
+          log(`   المسار: التشخيص فشل — ${String(err?.message || err).slice(0, 100)}`);
+        }
         const inFile = fileBody ? (String(normalizeAr(fileBody)).match(new RegExp(esc, 'g')) || []).length : 0;
         log(`   ملف النتايج: الكلمة فيه ${inFile} مرة · قطع مفتوحة ${corpus.stats().segments}`);
       }
