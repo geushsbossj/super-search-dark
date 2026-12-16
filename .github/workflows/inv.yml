@@ -1,0 +1,41 @@
+name: inv
+# قياس فهرس مقلوب (كلمة → ملف) على ملفات حقيقية من الكوربس.
+# مش بيمس أي حاجة في البوت: قراءة قطع بس، ومفيش رفع ولا تعديل.
+on:
+  workflow_dispatch:
+    inputs:
+      files:
+        description: 'أقصى عدد ملفات'
+        default: '20'
+      chars:
+        description: 'أقصى عدد حروف للفهرسة'
+        default: '40000000'
+      pieces:
+        description: 'أقصى عدد قطع تتنزّل'
+        default: '4'
+      words:
+        description: 'كلمات مفصولة بـ|'
+        default: 'كورس|مونتاج'
+
+concurrency:
+  group: reven-inv
+  cancel-in-progress: false
+
+jobs:
+  inv:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: قياس الفهرس المقلوب
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          STATE_KEY: ${{ secrets.STATE_KEY }}
+          INV_FILES: ${{ inputs.files }}
+          INV_CHARS: ${{ inputs.chars }}
+          INV_PIECES: ${{ inputs.pieces }}
+          INV_WORDS: ${{ inputs.words }}
+        run: node runner/invtest.mjs
