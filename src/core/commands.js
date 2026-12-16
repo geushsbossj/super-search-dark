@@ -780,8 +780,20 @@ export async function searchAndReply({ store, messenger, chatId, search = smartS
         // قياس قبل خطوة القطع: كام كلمة وكام مرشح من الترتيب.
         try { messenger.log?.(`بحث/ترتيب: ${Date.now() - t0} مللي · ${(full.tokens || []).length} كلمة`); } catch { /* القياس مش قاتل */ }
         const tPieces = Date.now();
+        // ⚠️ الرد ما يستناش التنزيل كله: ٤٧٢ ميجا على ~١.٨ ميجا/ثانية = ١٩١
+        // ثانية (مقاس في التشغيل 49653596347)، والمسح نفسه ٥٩ مللي. فبنستنى
+        // لحد مهلة قصيرة، والباقي بيكمّل في الخلفية عشان البحث اللي بعده
+        // يلاقيه على الديسك. الرد بيطلع باللي مفتوح دلوقتي.
+        const chatDeadline = Math.max(0, Number(process.env.CORPUS_CHAT_DEADLINE_MS || 8000) || 0);
         let pieces = null;
-        try { pieces = await store.corpus.ensurePiecesFor(full.tokens, { maxPieces: chatPieces, maxBytes: chatBytes }); } catch { /* البحث بيكمل بالقطع اللي موجودة */ }
+        try { pieces = await store.corpus.ensurePiecesFor(full.tokens, { maxPieces: chatPieces, maxBytes: chatBytes, deadlineMs: chatDeadline }); } catch { /* البحث بيكمل بالقطع اللي موجودة */ }
+        // الباقي في الخلفية (من غير مهلة): القطع اللي نزلت خلاص بتتستخدم زي ما
+        // هي، واللي لسه بتنزّل بتكمّل لحد ما تخلص.
+        if (pieces && pieces.late) {
+          Promise.resolve()
+            .then(() => store.corpus.ensurePiecesFor(full.tokens, { maxPieces: chatPieces, maxBytes: chatBytes }))
+            .catch(() => { /* التنزيل الخلفي مش قاتل */ });
+        }
         // قياس بعد خطوة القطع: الوقت والبايتات والقطع — الرقم اللي بيشرح الانتظار.
         try {
           const mb = Math.round((Number(pieces?.bytes) || 0) / 1048576);

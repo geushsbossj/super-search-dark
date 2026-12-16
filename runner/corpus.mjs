@@ -732,7 +732,100 @@ export function createCorpus({
   // ٦-١٢ جيجا بعد ما الفهرس كبر (٥٠٠٦ قطعة · ٢٠٥ جيجا · ٣٥٢ فوق ١٠٠ ميجا).
   // ٥٠٠ ميجا على ~٣٥ ميجا/ثانية = ~١٥ ثانية.
   const MAX_BYTES = PIECE_MAX_BYTES;
-  async function ensurePiecesFor(tokens = [], { budget = SEL_BUDGET, maxPieces = MAX_PIECES, maxBytes = MAX_BYTES } = {}) {
+  // \u26a0\ufe0f التنزيل المتوازي للقطع: القطعة ~٢٢ ميجا، وسرعة الطلب الواحد من الريلز
+  // ~١.٨ ميجا/ثانية (مقاس في التشغيل: ٢١ قطعة · ٤٧٢ ميجا · ١٩١ ثانية). التنزيل
+  // ورا بعضه هو اللي بياكل الوقت كله، مش البحث (المسح ٥٩ مللي). ٤ طلبات مع
+  // بعض بتقسّم الوقت على ٤، والفتح والكتابة على الديسك بيفضلوا بالترتيب.
+  const PIECE_POOL = Math.max(1, Math.min(8, Number(process.env.CORPUS_PIECE_POOL || 4) || 4));
+  const inflightPieces = new Map();
+  const sleepMs = (ms) => new Promise((r) => { const t = setTimeout(r, Math.max(0, ms)); if (t.unref) t.unref(); });
+  // قطع خلصت تنزيل بعد ما المهلة عدّت: بنحفظ البايتات بدل ما ننزّلها تاني في
+  // الطلب اللي بعده (٤ قطع = ~٨٨ ميجا، وبيكمّلوا للبحث الجاي).
+  const lateBufs = new Map();
+  const LATE_KEEP = 4;
+  async function grabPiece(n, meta, deadline) {
+    const left = deadline ? deadline - Date.now() : Infinity;
+    if (left <= 0) return { late: true };
+    if (lateBufs.has(n)) {
+      const buf = lateBufs.get(n);
+      lateBufs.delete(n);
+      return { ok: true, buf };
+    }
+    let p = inflightPieces.get(n);
+    if (!p) {
+      p = download(meta.asset, SEG_ASSET(n)).then(
+        (buf) => ({ ok: true, buf }),
+        (err) => ({ ok: false, err }),
+      );
+      inflightPieces.set(n, p);
+      p.then(() => inflightPieces.delete(n), () => inflightPieces.delete(n));
+    }
+    if (!Number.isFinite(left)) return p;
+    const raced = await Promise.race([p, sleepMs(left).then(() => ({ late: true }))]);
+    if (raced && raced.late) {
+      // التنزيل مكمّل في الخلفية: بنحفظ اللي يوصل عشان ما يتنزّلش مرتين.
+      p.then((r) => {
+        if (!r || !r.ok || !r.buf) return;
+        lateBufs.set(n, r.buf);
+        while (lateBufs.size > LATE_KEEP) lateBufs.delete(lateBufs.keys().next().value);
+      }, () => {});
+    }
+    return raced;
+  }
+  // بتفتح قايمة قطع مختارة: تنزيل متوازي، وبعدين كتابة وفتح بالترتيب.
+  // deadline: آخر لحظة مسموح نستنى فيها (الباقي بيكمّل في الخلفية للبحث اللي بعده).
+  async function openPicked(picked = [], metaByN = new Map(), { deadline = 0, budget = SEL_BUDGET } = {}) {
+    const openNow = new Set(segments.map((s) => s.n));
+    const need = [];
+    let reused = 0;
+    for (const n of picked) {
+      const num = Number(n);
+      const meta = metaByN.get(num);
+      if (!meta) continue;
+      if (openNow.has(num)) { reused += 1; continue; }
+      need.push({ n: num, meta });
+    }
+    if (!need.length) return { opened: 0, reused, downloaded: 0, late: 0 };
+    const reserve = need.reduce((a, x) => a + (Number(x.meta.bytes) || 0), 0);
+    try { await makeRoom(reserve, budget); } catch { /* مش قاتل */ }
+    const got = new Map();
+    const queue = need.slice();
+    const workers = Array.from({ length: Math.max(1, Math.min(PIECE_POOL, queue.length)) }, async () => {
+      while (queue.length) {
+        const it = queue.shift();
+        got.set(it.n, await grabPiece(it.n, it.meta, deadline));
+      }
+    });
+    await Promise.all(workers);
+    let opened = 0;
+    let downloaded = 0;
+    let late = 0;
+    for (const it of need) {
+      const r = got.get(it.n);
+      if (!r) continue;
+      if (r.late) { late += 1; continue; }
+      if (!r.ok) {
+        log(`⚠️ قطعة ${it.n} محتاجة للبحث بس تنزيلها فشل: ${String(r.err?.message || r.err).slice(0, 100)}`);
+        continue;
+      }
+      try {
+        const path = pathOf(it.n);
+        writeFileSync(path, gunzipSync(r.buf));
+        const db = openSegment(path, { cacheKb: 256 });
+        segments.push({ n: it.n, db, path, items: Number(it.meta.items) || 0, bytes: Number(it.meta.bytes) || 0 });
+        openedOrder.push(it.n);
+        opened += 1;
+        downloaded += Number(it.meta.bytes) || 0;
+      } catch (err) {
+        log(`⚠️ قطعة ${it.n} مش اتفتحت: ${String(err?.message || err).slice(0, 100)}`);
+      }
+    }
+    segments.sort((a, b) => a.n - b.n);
+    return { opened, reused, downloaded, late };
+  }
+
+  async function ensurePiecesFor(tokens = [], { budget = SEL_BUDGET, maxPieces = MAX_PIECES, maxBytes = MAX_BYTES, deadlineMs = 0 } = {}) {
+    const deadline = Number(deadlineMs) > 0 ? Date.now() + Number(deadlineMs) : 0;
     if (!SELECTIVE || (!fpStore && !wiStore) || !download) return { opened: 0, candidates: 0, bytes: 0 };
     // كلمات البحث اللي البصمة تعرف تجاوب عليها. اللي مش موجود في البصمة
     // (هاش أو معرّف طويل) مش بنستخدمه في الاختيار، لكنه مش بيمنع البحث.
@@ -763,30 +856,10 @@ export function createCorpus({
         let cand = [...lists[0]];
         for (const l of lists.slice(1)) { const set = l; cand = cand.filter((n) => set.has(n)); }
         const byN2 = new Map((manifest || []).map((m) => [Number(m.n), m]));
-        let opened = 0;
-        let reused = 0;
         const total = cand.length;
         const pick2 = pickPiecesByBytes({ candidates: cand, metaByN: byN2, maxBytes, maxPieces });
-        let downloaded = 0;
-        for (const n of pick2.picked) {
-          const meta = byN2.get(Number(n));
-          if (!meta) continue;
-          if (open.has(Number(n))) { reused += 1; continue; }
-          await makeRoom(Number(meta.bytes) || 0, budget);
-          try {
-            const enc = await download(meta.asset, SEG_ASSET(Number(n)));
-            writeFileSync(pathOf(Number(n)), gunzipSync(enc));
-            const db = openSegment(pathOf(Number(n)));
-            segments.push({ n: Number(n), db, path: pathOf(Number(n)), items: Number(meta.items) || 0, bytes: Number(meta.bytes) || 0 });
-            openedOrder.push(Number(n));
-            opened += 1;
-            downloaded += Number(meta.bytes) || 0;
-          } catch (err) {
-            log(`⚠️ قطعة ${n} محتاجة للبحث بس تنزيلها فشل: ${String(err?.message || err).slice(0, 100)}`);
-          }
-        }
-        segments.sort((a, b) => a.n - b.n);
-        return { opened, reused, candidates: total, exact: true, capped: total > pick2.picked.length, bytes: pick2.bytes, downloaded };
+        const gotA = await openPicked(pick2.picked, byN2, { deadline, budget });
+        return { opened: gotA.opened, reused: gotA.reused, candidates: total, exact: true, capped: total > pick2.picked.length, bytes: pick2.bytes, downloaded: gotA.downloaded, late: gotA.late };
       }
     }
     if (!fpStore) return { opened: 0, candidates: 0 };
@@ -811,36 +884,22 @@ export function createCorpus({
         || a[0] - b[0])
       .map(([n]) => n);
     if (!order.length) return { opened: 0, candidates: 0, bytes: 0 };
-    let opened = 0;
+    const pick = [];
     let reused = 0;
-    let downloaded = 0;
     let bytes = 0;
     for (const n of order) {
-      if (opened + reused >= maxPieces) break;
+      if (pick.length + reused >= maxPieces) break;
       const meta = byN.get(n) || {};
       const want = Number(meta.bytes) || 0;
       // السقف بالبايتات: بنوقف قبل ما نعدّيه (القطعة الأولى دايمًا بتاخد مكانها).
-      if ((opened + reused) && bytes + want > maxBytes) break;
+      if ((pick.length + reused) && bytes + want > maxBytes) break;
       // مفتوحة أصلًا: بتتحسب في السقف (البايتات محمّلة فعلًا) بس مش بتتنزّل.
       if (open.has(n)) { reused += 1; bytes += want; continue; }
-      await makeRoom(want, budget);
-      const path = pathOf(n);
-      try {
-        const enc = await download(meta.asset, SEG_ASSET(n));
-        writeFileSync(path, gunzipSync(enc));
-        const db = openSegment(path);
-        segments.push({ n, db, path, items: Number(meta.items) || 0, bytes: want });
-        openedOrder.push(n);
-        opened += 1;
-        bytes += want;
-        downloaded += want;
-      } catch (err) {
-        // فشل تنزيل مش بيشيل القطعة من المانيڤست — هنجربها في بحث تاني.
-        log(`⚠️ قطعة ${n} محتاجة للبحث بس تنزيلها فشل: ${String(err?.message || err).slice(0, 100)}`);
-      }
+      pick.push(n);
+      bytes += want;
     }
-    segments.sort((a, b) => a.n - b.n);
-    return { opened, reused, candidates: order.length, capped: order.length > opened + reused, bytes, downloaded };
+    const gotB = await openPicked(pick, byN, { deadline, budget });
+    return { opened: gotB.opened, reused, candidates: order.length, capped: order.length > gotB.opened + reused, bytes, downloaded: gotB.downloaded, late: gotB.late };
   }
 
   // بيفضّي مساحة على الديسك بشيل أقدم قطعة مفتوحة (النسخة الأصلية على الريلز).
