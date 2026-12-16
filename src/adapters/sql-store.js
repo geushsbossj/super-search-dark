@@ -9,6 +9,7 @@
 // ═══════════════════════════════════════════════════════════════════════
 
 import { normalizeForSearch } from '../core/normalize.js';
+import { splitChunks, chunkMaxCount } from '../core/entities.js';
 
 const ROW_FIELDS =
   'i.uid, i.clean_title, i.title, i.size, i.status, i.category, i.ext, i.tags, ' +
@@ -268,6 +269,29 @@ export function createSqlStore(db, options = {}) {
       try { await run("INSERT INTO chunks_fts(chunks_fts) VALUES('rebuild')"); out.rebuiltChunks = true; } catch { /* الفهرس مش موجود */ }
     }
     return out;
+  }
+
+  // \u062a\u0631\u0642\u064a\u0629 \u0627\u0644\u0645\u0642\u0627\u0637\u0639 \u0644\u0644\u0645\u0644\u0641\u0627\u062a \u0627\u0644\u0642\u062f\u064a\u0645\u0629: \u0627\u0644\u0646\u0635 \u0645\u0648\u062c\u0648\u062f \u0641\u064a \u0627\u0644\u062f\u0627\u062a\u0627\u0628\u064a\u0632 \u0623\u0635\u0644\u0627\u064b
+  // (text_excerpt \u0644\u062d\u062f ٢٠ \u0623\u0644\u0641 \u062d\u0631\u0641)\u060c \u0641\u0645\u0634 \u0645\u062d\u062a\u0627\u062c\u064a\u0646 \u0646\u0639\u064a\u062f \u0642\u0631\u0627\u064a\u0629 \u0623\u064a \u0645\u0644\u0641 \u2014
+  // \u0628\u0646\u0642\u0633\u0651\u0645\u0647 \u0645\u0642\u0627\u0637\u0639 \u0645\u0646 \u062c\u062f\u064a\u062f \u0628\u0627\u0644\u0633\u0642\u0641 \u0627\u0644\u062c\u062f\u064a\u062f (\u0643\u0627\u0646\u062a ١٢٠٠ \u062d\u0631\u0641\u060c \u0628\u0642\u062a ٨٠٠٠).
+  // \u0645\u0631\u0629 \u0648\u0627\u062d\u062f\u0629 \u0628\u0639\u0644\u0645 \u0641\u064a settings.
+  async function backfillChunks({ limit = 3000 } = {}) {
+    const want = String(chunkMaxCount());
+    const flag = await first("SELECT value FROM settings WHERE key = 'chunks_cover'");
+    if (String(flag?.value || '') === want) return { done: 0, skipped: true };
+    const rows = await all("SELECT id, uid, text_excerpt FROM items WHERE length(coalesce(text_excerpt,'')) > 1200 ORDER BY id LIMIT ?", Number(limit) || 3000);
+    let done = 0;
+    let chars = 0;
+    for (const r of rows) {
+      const chunks = splitChunks(String(r.text_excerpt || ''));
+      if (!chunks.length) continue;
+      await run('DELETE FROM chunks WHERE item_id = ?', r.id);
+      chunkCharsCache = null;
+      chars += await writeChunks(r.id, chunks);
+      done += 1;
+    }
+    await run("INSERT INTO settings (key, value, updated_at) VALUES ('chunks_cover', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at", want, now());
+    return { done, chars, skipped: false };
   }
 
   async function retryByUid(uid) {
@@ -668,6 +692,34 @@ export function createSqlStore(db, options = {}) {
 
   // بيكتب نتيجة الاستخراج. لو النص اتخزن، search_text بيتحدث
   // والـ trigger بيحدّث فهرس البحث لوحده.
+  // \u26a0\ufe0f \u0633\u0642\u0641 \u0627\u0644\u0646\u0635 \u0627\u0644\u0645\u0641\u0647\u0631\u0633 \u0643\u0644\u0647: \u0627\u0644\u0645\u0642\u0637\u0639 \u0628\u064a\u062a\u062e\u0632\u0646 \u0646\u0635 + \u0646\u0635 \u0628\u062d\u062b\u060c
+  // \u0641\u0645\u0644\u064a\u0648\u0646 \u062d\u0631\u0641 \u0628\u064a\u0627\u062e\u062f \u062d\u0648\u0627\u0644\u064a ٢ \u0645\u064a\u062c\u0627 \u0641\u064a \u0627\u0644\u062f\u0627\u062a\u0627\u0628\u064a\u0632. \u0627\u0644\u0633\u0642\u0641 \u0627\u0644\u0627\u0641\u062a\u0631\u0627\u0636\u064a
+  // ١٢ \u0645\u0644\u064a\u0648\u0646 \u062d\u0631\u0641 (\u2248٢٤ \u0645\u064a\u062c\u0627)\u060c \u0648\u0627\u0644\u0645\u0627\u0644\u0643 \u062d\u062f\u062f \u0625\u0646\u0646\u0627 \u0646\u0642\u0641 \u0644\u0648 \u0627\u0644\u062f\u0627\u062a\u0627\u0628\u064a\u0632 \u0639\u062f\u0651\u062a ٧٠ \u0645\u064a\u062c\u0627.
+  const CHUNK_TOTAL_CHARS = Math.max(0, Number(process.env.CHUNK_TOTAL_CHARS || 12000000) || 12000000);
+  let chunkCharsCache = null;
+  async function chunkChars() {
+    if (chunkCharsCache !== null) return chunkCharsCache;
+    try { const r = await first('SELECT COALESCE(SUM(length(text)), 0) AS n FROM chunks'); chunkCharsCache = Number(r?.n || 0); } catch { chunkCharsCache = 0; }
+    return chunkCharsCache;
+  }
+  // \u0628\u062a\u0643\u062a\u0628 \u0645\u0642\u0627\u0637\u0639 \u0645\u0644\u0641 \u0648\u0627\u062d\u062f \u0648\u0627\u0644\u0633\u0642\u0641 \u0627\u0644\u0643\u0644\u064a \u0628\u064a\u062a\u062d\u0633\u0628 \u0645\u0639\u0627\u0647.
+  async function writeChunks(itemId, list) {
+    chunkCharsCache = null;
+    let budget = CHUNK_TOTAL_CHARS ? Math.max(0, CHUNK_TOTAL_CHARS - (await chunkChars())) : Number.POSITIVE_INFINITY;
+    let n = 0;
+    for (const c of list || []) {
+      const txt = String(c.text || '');
+      if (!txt.trim() || budget <= 0) continue;
+      const cut = txt.length > budget ? txt.slice(0, budget) : txt;
+      await run('INSERT INTO chunks (item_id, ord, char_start, text, search_text) VALUES (?, ?, ?, ?, ?)',
+        itemId, Number(c.ord) || n, Number(c.char_start) || 0, cut, normalizeForSearch(cut));
+      budget -= cut.length;
+      n += 1;
+    }
+    chunkCharsCache = null;
+    return n;
+  }
+
   async function ingestText(uid, patch) {
     const sets = [];
     const binds = [];
@@ -722,12 +774,7 @@ export function createSqlStore(db, options = {}) {
       if (!row) return;
       await run('DELETE FROM chunks WHERE item_id = ?', row.id);
       await run('DELETE FROM entities WHERE item_id = ?', row.id);
-      for (const c of patch.chunks || []) {
-        await run(
-          'INSERT INTO chunks (item_id, ord, char_start, text, search_text) VALUES (?, ?, ?, ?, ?)',
-          row.id, c.ord, c.char_start, c.text, c.search_text,
-        );
-      }
+      await writeChunks(row.id, patch.chunks);
       for (const e of patch.entities || []) {
         await run(
           'INSERT INTO entities (item_id, kind, value, norm, char_start, context) VALUES (?, ?, ?, ?, ?, ?)',
@@ -1504,7 +1551,7 @@ export function createSqlStore(db, options = {}) {
   return {
     getSetting, setSetting, delSetting, claimOwner, getOwners, addOwner, delOwner,
     addItem, getItem, itemByUniqueId, requeueExtract, doneSince, applySliceDone, archiveLeftovers, markOcr, markOcrSweep, ocrPending, saveClassification, deleteByUid, retryByUid,
-    claimNext, finishItem, reviveForRebuild, reviveTickFailed, rebuildSearchIndex,
+    claimNext, finishItem, reviveForRebuild, reviveTickFailed, rebuildSearchIndex, backfillChunks,
     searchCandidates, recent, listRecent, listByCategory, listReview,
     takeJobs, takeListingJobs, takeListedJobs, archivePending, markListedNonArchives, unreadForIndex, nudgeForIndex, ingestText, deferItem, setFileId, requeueTruncated, requeueArchiveFormatErrors, requeueCapped, requeueThinText, corpusMarked, unmarkCorpus, textCharsByUid,
     searchChunks, searchEntities, countMatches, markCorpus, needCorpus, requeueCorpus, requeueStranded, smallCorpusItems, unqueueSmallForCorpus, itemsForDiagnostics, topByText,

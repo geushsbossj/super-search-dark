@@ -24,7 +24,11 @@ export const ENTITY_KINDS_AR = {
 };
 
 export const CHUNK_SIZE = 400;
+// ⚠️ كان ٣ مقاطع = ١٢٠٠ حرف لكل ملف بس، فأي كلمة بعد الحرف ١٢٠٠ ما كانتش
+// موجودة في فهرس الداتابيز خالص، والبحث ما كانش بيلاقيها. بقى ٢٠ مقطع = ٨٠٠٠
+// حرف (السقف الكلي للنص المفهرس بيتحكم فيه من التخزين: CHUNK_TOTAL_CHARS).
 export const MAX_CHUNKS = 3;
+export const chunkMaxCount = () => Math.max(1, Math.min(60, Number(process.env.CHUNK_MAX_COUNT || 20) || 20));
 export const MAX_ENTITIES = 12;
 
 const PATTERNS = [
@@ -60,7 +64,7 @@ const PATTERNS = [
  * تقسيم النص لمقاطع صغيرة. كل مقطع بيتفهرس لوحده، فالبحث بيرجّع
  * المكان اللي الكلمة فيه (char_start) مش الملف كله.
  */
-export function splitChunks(text, size = CHUNK_SIZE, maxChunks = MAX_CHUNKS) {
+export function splitChunks(text, size = CHUNK_SIZE, maxChunks = chunkMaxCount()) {
   const s = String(text || '');
   const out = [];
   for (let i = 0; i < s.length && out.length < maxChunks; i += size) {
