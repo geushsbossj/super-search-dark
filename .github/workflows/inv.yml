@@ -22,6 +22,9 @@ on:
       dump:
         description: '1 = أرقام الداتابيز بس بدون تنزيل قطع'
         default: '0'
+      merge:
+        description: '1 = قياس دمج البصمة والكلمات في مرور واحد'
+        default: '0'
 
 concurrency:
   group: reven-inv
@@ -46,4 +49,5 @@ jobs:
           INV_FILE_MAX: ${{ inputs.file_max }}
           INV_WORDS: ${{ inputs.words }}
           INV_DUMP: ${{ inputs.dump }}
+          INV_MERGE: ${{ inputs.merge }}
         run: node runner/invtest.mjs

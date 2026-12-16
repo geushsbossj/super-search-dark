@@ -111,6 +111,84 @@ try {
   log(`⚠️ الداتابيز ما اتحمّلتش: ${String(err?.message || err).slice(0, 120)}`);
 }
 
+// ── وضع قياس الدمج: بصمة + كلمات في مرور واحد بدل اتنين ──
+// بنقيس على قطعة حقيقية: مرور البصمة لوحده، مرور الكلمات لوحده، والمرور
+// المدمج. ولازم النواتج تتطابق بالحرف (بصمة وكلمات) وإلا الدمج مرفوض.
+if (String(process.env.INV_MERGE || '') === '1') {
+  const { createFilter, addText, toBase64, indexable } = await import('../src/core/fingerprint.mjs');
+  const WI_MIN = Number(process.env.CORPUS_WI_MIN_COUNT || 2);
+  const wordsOfPass = (db) => {
+    const counts = new Map();
+    for (const r of db.prepare('SELECT text FROM lines').iterate()) {
+      for (const tok of String(r.text || '').split(/[^\p{L}\p{N}_]+/u)) {
+        if (!tok || !indexable(tok)) continue;
+        counts.set(tok, (counts.get(tok) || 0) + 1);
+      }
+    }
+    const out = [];
+    for (const [w, c] of counts) if (c >= WI_MIN) out.push(w);
+    return out;
+  };
+  const fpOfPass = (db) => {
+    const f = createFilter();
+    for (const r of db.prepare('SELECT text FROM lines').iterate()) addText(f, r.text);
+    return f;
+  };
+  const merged = (db) => {
+    const f = createFilter();
+    const counts = new Map();
+    for (const r of db.prepare('SELECT text FROM lines').iterate()) {
+      addText(f, r.text);
+      for (const tok of String(r.text || '').split(/[^\p{L}\p{N}_]+/u)) {
+        if (!tok || !indexable(tok)) continue;
+        counts.set(tok, (counts.get(tok) || 0) + 1);
+      }
+    }
+    const out = [];
+    for (const [w, c] of counts) if (c >= WI_MIN) out.push(w);
+    return { f, words: out };
+  };
+  const segs2 = [];
+  for (let page = 1; page <= 3; page += 1) {
+    const batch = await (await api(`/repos/${REPO}/releases?per_page=100&page=${page}`)).json();
+    if (!Array.isArray(batch) || !batch.length) break;
+    for (const r of batch) {
+      if (!new RegExp(`^${TAG}(-\\d+)?$`).test(String(r.tag_name || ''))) continue;
+      for (const a of r.assets || []) {
+        const m = /^seg-(\d+)\.enc$/.exec(a.name);
+        if (m) segs2.push({ n: Number(m[1]), id: a.id });
+      }
+    }
+    if (segs2.length > 400) break;
+  }
+  segs2.sort((x, y) => x.n - y.n);
+  const pick = segs2.slice(0, 1);
+  for (const seg of pick) {
+    const enc = Buffer.from(await (await api(`/repos/${REPO}/releases/assets/${seg.id}`, 'application/octet-stream')).arrayBuffer());
+    let plain = enc;
+    if (enc[0] === 0x1f && enc[1] === 0x8b) plain = gunzipSync(enc);
+    const path = `/tmp/mg-${seg.n}.db`;
+    writeFileSync(path, plain);
+    const db = new DatabaseSync(path, { readOnly: true });
+    db.exec('PRAGMA cache_size=-200000;');
+    const rows = db.prepare('SELECT count(*) AS n FROM lines').get().n;
+    log(`🧪 قطعة ${seg.n}: ${n(rows)} سطر · ${(plain.length / 1048576).toFixed(1)} ميجا`);
+    const t1 = Date.now(); const f1 = fpOfPass(db); const fpMs = Date.now() - t1;
+    const t2 = Date.now(); const w1 = wordsOfPass(db); const wordsMs = Date.now() - t2;
+    const t3 = Date.now(); const both = merged(db); const mergedMs = Date.now() - t3;
+    const b1 = toBase64(f1);
+    const b2 = toBase64(both.f);
+    const sameFp = b1 === b2;
+    const sameWords = w1.length === both.words.length && w1.every((w, i) => w === both.words[i]);
+    log(`🧪 البصمة لوحدها ${secs(fpMs)} ث · الكلمات لوحدها ${secs(wordsMs)} ث · المدمج ${secs(mergedMs)} ث`);
+    log(`🧪 التوفير: ${(((fpMs + wordsMs - mergedMs) / Math.max(1, fpMs + wordsMs)) * 100).toFixed(1)}% · البصمة مطابقة: ${sameFp ? 'أيوه' : 'لأ'} · الكلمات مطابقة: ${sameWords ? 'أيوه' : 'لأ'} (${n(w1.length)} كلمة)`);
+    db.close();
+    rmSync(path, { force: true });
+  }
+  log('خلص (وضع الدمج)');
+  process.exit(0);
+}
+
 // وضع التشخيص: أرقام الداتابيز بس، من غير أي تنزيل قطع.
 if (String(process.env.INV_DUMP || '') === '1') { log('خلص (وضع التشخيص)'); process.exit(0); }
 
