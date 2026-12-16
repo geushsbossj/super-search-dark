@@ -997,6 +997,18 @@ async function main() {
     log(`كوربس: التحميل فشل — ${String(err?.message || err).slice(0, 120)}`);
     return { loaded: 0, failed: 0 };
   });
+  // ⚠️ صحة فهرس البحث النصي: لو items_fts فاضي والملفات موجودة، كل بحث بيرجّع
+  // «مفيش نتيجة» والفهرس سليم شكلاً. بنفحص مرة واحدة في التشغيل، وبنبنيه من
+  // الجدول لو لقيناه فاضي (أو نص البحث فاضي للكل).
+  try {
+    const ix = await store.rebuildSearchIndex();
+    if (ix.rebuiltItems || ix.rebuiltChunks || ix.fixedText) {
+      log(`🧱 فهرس البحث اتبنى من الجداول: ملفات ${ix.items} · نص بحث كان ${ix.withText} · اتصلح ${ix.fixedText} · مقاطع ${ix.chunks} · الملفات كانت بتتلاقي ${ix.itemsOk ? 'أيوه' : 'لأ'} · المقاطع كانت بتتلاقي ${ix.chunksOk ? 'أيوه' : 'لأ'}`);
+    } else {
+      log(`🧱 فهرس البحث سليم: ملفات ${ix.items} · مقاطع ${ix.chunks}`);
+    }
+  } catch (err) { log(`⚠️ فحص فهرس البحث فشل: ${String(err?.message || err).slice(0, 120)}`); }
+
   // ── فحص صلة البحث (وضع مستقل) ──
   // لكل كويري: بندوّر بنفس مسار الرد (الترتيب من الداتابيز + سطور الكوربس)،
   // وبنطبع لكل نتيجة: هل الكلمة موجودة في الاسم؟ في السطر؟ — من غير أي نص،
@@ -1022,7 +1034,13 @@ async function main() {
         const raw = store._db && store._db.raw;
         if (raw) {
           const one = (sql) => { try { const r = raw.prepare(sql).get(); return Number(Object.values(r || {})[0] || 0); } catch { return -1; } };
-          log(`فهرس الداتابيز: ملفات ${one('SELECT count(*) FROM items')} · صفوف FTS ${one('SELECT count(*) FROM items_fts')} · نص بحث مش فاضي ${one("SELECT count(*) FROM items WHERE length(coalesce(search_text,''))>0")} · مقاطع ${one('SELECT count(*) FROM chunks')} · مقاطع FTS ${one('SELECT count(*) FROM chunks_fts')}`);
+          const probe = raw.prepare("SELECT id, search_text AS t FROM items WHERE length(coalesce(search_text,''))>0 LIMIT 1").get();
+          let finds = 0;
+          if (probe && probe.t) {
+            const w = String(probe.t).split(' ').filter(Boolean)[0] || '';
+            if (w) { try { finds = raw.prepare('SELECT rowid FROM items_fts WHERE items_fts MATCH ? LIMIT 1').all(`"${w}"*`).length; } catch { finds = -1; } }
+          }
+          log(`فهرس الداتابيز: ملفات ${one('SELECT count(*) FROM items')} · نص بحث مش فاضي ${one("SELECT count(*) FROM items WHERE length(coalesce(search_text,''))>0")} · كلمة من صف موجود بتتلاقي في الفهرس: ${finds} · مقاطع ${one('SELECT count(*) FROM chunks')}`);
         } else {
           log('فهرس الداتابيز: مفيش وصول خام للداتابيز');
         }

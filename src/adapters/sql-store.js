@@ -224,6 +224,52 @@ export function createSqlStore(db, options = {}) {
     return Number(res?.meta?.changes ?? res?.changes ?? 0);
   }
 
+  // \u26a0\ufe0f \u0641\u0647\u0631\u0633 \u0627\u0644\u0628\u062d\u062b \u0627\u0644\u0646\u0635\u064a (FTS5) \u0645\u062a\u0632\u0627\u0645\u0646 \u0628\u0627\u0644\u0640triggers\u060c \u0644\u0643\u0646 \u0644\u0648 \u0627\u062a\u0639\u0645\u0644 \u0628\u0639\u062f \u0645\u0627
+  // \u0627\u0644\u0635\u0641\u0648\u0641 \u0643\u0627\u0646\u062a \u0645\u0648\u062c\u0648\u062f\u0629 (\u0623\u0648 \u0627\u0633\u062a\u0631\u062c\u0627\u0639 \u062f\u0627\u062a\u0627\u0628\u064a\u0632 \u0646\u0627\u0642\u0635) \u0628\u064a\u0641\u0636\u0644 \u0641\u0627\u0636\u064a\u060c \u0648\u0643\u0644 \u0628\u062d\u062b
+  // \u0628\u064a\u0631\u062c\u0651\u0639 \u0635\u0641\u0631 \u0648\u0627\u0644\u0645\u0644\u0641\u0627\u062a \u0645\u0648\u062c\u0648\u062f\u0629. \u062f\u0647 \u0627\u0644\u0644\u064a \u0634\u0641\u0646\u0627\u0647 \u0641\u064a \u0627\u0644\u0625\u0646\u062a\u0627\u062c: \u0635\u0641\u0631 \u0645\u0631\u0634\u062d
+  // \u0639\u0644\u0649 \u00ab\u0643\u0648\u0631\u0633\u00bb \u0648\u0627\u0644\u0643\u0648\u0631\u0628\u0633 \u0634\u0627\u064a\u0641 1216 \u0642\u0637\u0639\u0629 \u0641\u064a\u0647\u0627 \u0627\u0644\u0643\u0644\u0645\u0629. \u0627\u0644\u0628\u0646\u0627\u0621 \u0645\u0646 \u0627\u0644\u062c\u062f\u0648\u0644
+  // \u0646\u0641\u0633\u0647 \u0623\u0645\u0631 FTS5 \u0631\u0633\u0645\u064a ('rebuild')\u060c \u0648\u0628\u064a\u062a\u0646\u0641\u0630 \u0644\u0645\u0627 \u0646\u0644\u0627\u0642\u064a \u0627\u0644\u0641\u0647\u0631\u0633 \u0641\u0627\u0636\u064a \u0628\u0633.
+  async function ftsFinds(table, probeRow) {
+    if (!probeRow || !probeRow.text) return false;
+    const w = String(probeRow.text).split(' ').filter(Boolean)[0];
+    if (!w) return false;
+    try {
+      const hit = await first(`SELECT rowid FROM ${table} WHERE ${table} MATCH ? LIMIT 1`, `"${w}"*`);
+      return Boolean(hit) && Number(hit.rowid) === Number(probeRow.id);
+    } catch { return false; }
+  }
+
+  async function rebuildSearchIndex({ force = false } = {}) {
+    const one = async (sql) => { try { const r = await first(sql); return Number(r?.n || 0); } catch { return -1; } };
+    const items = await one('SELECT count(*) AS n FROM items');
+    const withText = await one("SELECT count(*) AS n FROM items WHERE length(coalesce(search_text,''))>0");
+    const chunks = await one('SELECT count(*) AS n FROM chunks');
+    const out = { items, withText, chunks, fixedText: 0, rebuiltItems: false, rebuiltChunks: false, itemsOk: true, chunksOk: true };
+    // نص البحث فاضي للكل: بنعيد بناءه من الاسم والتاجات والتصنيف (التطبيع في JS).
+    if (items > 0 && withText === 0) {
+      const rows = await all('SELECT id, title, clean_title, tags, category, ext FROM items');
+      for (const r of rows) {
+        const st = normalizeForSearch([r.clean_title || r.title || '', r.tags || '', r.category || '', r.ext || ''].join(' '));
+        if (!st) continue;
+        try { await run('UPDATE items SET search_text = ? WHERE id = ?', st, r.id); out.fixedText += 1; } catch { /* الصف اللي بيفشل ما يوقفش الباقي */ }
+      }
+    }
+    // القياس الحقيقي: صف نعرفه موجود، والفهرس بيلاقيه ولا لأ.
+    let probe = null;
+    try { probe = await first("SELECT id, search_text AS text FROM items WHERE length(coalesce(search_text,''))>0 LIMIT 1"); } catch { probe = null; }
+    out.itemsOk = !probe ? true : await ftsFinds('items_fts', probe);
+    if (force || !out.itemsOk) {
+      try { await run("INSERT INTO items_fts(items_fts) VALUES('rebuild')"); out.rebuiltItems = true; } catch { /* الفهرس مش موجود */ }
+    }
+    let cprobe = null;
+    try { cprobe = await first("SELECT id, search_text AS text FROM chunks WHERE length(coalesce(search_text,''))>0 LIMIT 1"); } catch { cprobe = null; }
+    out.chunksOk = !cprobe ? true : await ftsFinds('chunks_fts', cprobe);
+    if (force || !out.chunksOk) {
+      try { await run("INSERT INTO chunks_fts(chunks_fts) VALUES('rebuild')"); out.rebuiltChunks = true; } catch { /* الفهرس مش موجود */ }
+    }
+    return out;
+  }
+
   async function retryByUid(uid) {
     const res = await run(
       `UPDATE items SET status = 'pending', attempts = 0, cursor = NULL,
@@ -1458,7 +1504,7 @@ export function createSqlStore(db, options = {}) {
   return {
     getSetting, setSetting, delSetting, claimOwner, getOwners, addOwner, delOwner,
     addItem, getItem, itemByUniqueId, requeueExtract, doneSince, applySliceDone, archiveLeftovers, markOcr, markOcrSweep, ocrPending, saveClassification, deleteByUid, retryByUid,
-    claimNext, finishItem, reviveForRebuild, reviveTickFailed,
+    claimNext, finishItem, reviveForRebuild, reviveTickFailed, rebuildSearchIndex,
     searchCandidates, recent, listRecent, listByCategory, listReview,
     takeJobs, takeListingJobs, takeListedJobs, archivePending, markListedNonArchives, unreadForIndex, nudgeForIndex, ingestText, deferItem, setFileId, requeueTruncated, requeueArchiveFormatErrors, requeueCapped, requeueThinText, corpusMarked, unmarkCorpus, textCharsByUid,
     searchChunks, searchEntities, countMatches, markCorpus, needCorpus, requeueCorpus, requeueStranded, smallCorpusItems, unqueueSmallForCorpus, itemsForDiagnostics, topByText,
