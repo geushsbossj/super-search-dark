@@ -95,7 +95,7 @@ try {
         else if (db < corp * 0.5) gapPartial += 1;
       }
       for (const [uid, info] of dbChars) if (!uids[uid] && info.chars === 0) noText += 1;
-      log(`🕳️ النص الضايع فعلاً: ${n(gapZero)} ملف عنده نص في الكوربس والداتابيز صفر · ${n(gapPartial)} ملف عنده أقل من نصه في الكوربس · ${n(noText)} ملف مفيش له نص في الكوربس أصلاً (مش عطل) · ملفات الكوربس ${n(Object.keys(uids).length)}`);
+      log(`🕳️ مقارنة الكوربس (${n(Object.keys(uids).length)} ملف في الأرقام المحفوظة بس): ${n(gapZero)} عنده نص في الكوربس والداتابيز صفر · ${n(gapPartial)} أقل من نصه · ${n(noText)} مفيش له نص أصلاً`);
     } catch (err) { log(`⚠️ مقارنة الكوربس فشلت: ${String(err?.message || err).slice(0, 90)}`); }
   } catch (err) { log(`⚠️ تشخيص الحالات فشل: ${String(err?.message || err).slice(0, 90)}`); }
   sdb.close();
