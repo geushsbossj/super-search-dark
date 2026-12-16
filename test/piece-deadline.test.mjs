@@ -69,7 +69,20 @@ try {
   ok('فيه قطع اتأخرت (بتكمّل في الخلفية)', Number(part.late) > 0, JSON.stringify(part));
   ok('الرد مش بيستنى كل التنزيل', Number(part.opened) < 6, JSON.stringify(part));
 
-  // ٣) النداء اللي بعده (من غير مهلة) بيكمّل ويكمّل التنزيل من غير ما يبدأ من الأول
+  // ٣) الرد ما بينزّلش خالص (noWait): صفر تنزيل، وبيرجّع اللي مفتوح بس
+  const fpD = createFingerprintStore({ upload: fpUpload, download: fpDownload });
+  await fpD.loadAll();
+  const nowait = createCorpus({ dir: join(work, 'd'), upload, download: slow, fpStore: fpD, manifest: manifest.slice(), log: () => {} });
+  await nowait.load();
+  const t3 = Date.now();
+  const nw = await nowait.ensurePiecesFor(['بايثون'], { noWait: true });
+  const ms3 = Date.now() - t3;
+  ok('الرد ما بينزّلش ولا قطعة', ms3 < 80 && nw.opened === 0, `${ms3} مللي · ${JSON.stringify(nw)}`);
+  ok('وبيقول إن فيه قطع لسه (تتنزّل في الخلفية)', Number(nw.late) > 0, JSON.stringify(nw));
+  const after = await nowait.ensurePiecesFor(['بايثون']);
+  ok('الطلب اللي بعده بيفتحها', after.opened + after.reused >= 6, JSON.stringify(after));
+
+  // ٤) النداء اللي بعده (من غير مهلة) بيكمّل ويكمّل التنزيل من غير ما يبدأ من الأول
   const rest = await capped.ensurePiecesFor(['بايثون']);
   ok('الطلب اللي بعده بيكمّل لآخر قطعة', rest.opened + rest.reused >= 6, JSON.stringify(rest));
 } finally {

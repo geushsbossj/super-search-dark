@@ -784,11 +784,14 @@ export async function searchAndReply({ store, messenger, chatId, search = smartS
         // ثانية (مقاس في التشغيل 49653596347)، والمسح نفسه ٥٩ مللي. فبنستنى
         // لحد مهلة قصيرة، والباقي بيكمّل في الخلفية عشان البحث اللي بعده
         // يلاقيه على الديسك. الرد بيطلع باللي مفتوح دلوقتي.
-        const chatDeadline = Math.max(0, Number(process.env.CORPUS_CHAT_DEADLINE_MS || 8000) || 0);
+        // ⚠️ الرد ما بينزّلش قطع خالص. المقاس: كل استعلام بيحتاج ٣٠٠-٥٠٠ ميجا
+        // قطع، وبأسرع سرعة (١٢-١٤ ميجا/ث بعد التوازي) ده ١٠-٢٥ ثانية انتظار
+        // قبل أي كلمة تظهر. فبنستخدم القطع اللي مفتوحة دلوقتي بس، والتنزيل
+        // بيكمّل في الخلفية عشان البحث اللي بعده يلاقيها على الديسك.
+        const chatDeadline = Math.max(0, Number(process.env.CORPUS_CHAT_DEADLINE_MS || 0) || 0);
         let pieces = null;
-        try { pieces = await store.corpus.ensurePiecesFor(full.tokens, { maxPieces: chatPieces, maxBytes: chatBytes, deadlineMs: chatDeadline }); } catch { /* البحث بيكمل بالقطع اللي موجودة */ }
-        // الباقي في الخلفية (من غير مهلة): القطع اللي نزلت خلاص بتتستخدم زي ما
-        // هي، واللي لسه بتنزّل بتكمّل لحد ما تخلص.
+        try { pieces = await store.corpus.ensurePiecesFor(full.tokens, { maxPieces: chatPieces, maxBytes: chatBytes, deadlineMs: chatDeadline, noWait: chatDeadline === 0 }); } catch { /* البحث بيكمل بالقطع اللي موجودة */ }
+        // التنزيل في الخلفية: نفس الاختيار، من غير مهلة ومن غير ما الرد يستناه.
         if (pieces && pieces.late) {
           Promise.resolve()
             .then(() => store.corpus.ensurePiecesFor(full.tokens, { maxPieces: chatPieces, maxBytes: chatBytes }))

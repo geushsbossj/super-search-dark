@@ -587,7 +587,9 @@ async function main() {
   // لازمش يفتكر البوت ميّت في الفترة دي ويبعت تشغيل تاني.
   try {
     await store.setSetting('heartbeat', String(Math.floor(Date.now() / 1000)));
-    saveState(snapshotDb(store, DB_PATH));
+    // ⚠️ التشغيل اللي بيقيس بس (مسبار بحث/تشخيص) ما بيكتبش الداتابيز على فرع
+    // الحالة: كان بيكتب نسخته فوق اللي البوت الحقيقي حفظه، والفهرس يتجمّد.
+    if (!String(process.env.SEARCH_QUERY || '').trim()) saveState(snapshotDb(store, DB_PATH));
   } catch { /* الحفظ اللي تحت هيغطي */ }
 
   // ── قياس الفهرس الكبير (مرة واحدة بس، لما ملف العلم يكون في الريبو) ──
@@ -1023,8 +1025,9 @@ async function main() {
         let fileBody = '';
         let felt = 0;
         const steps = [];
+        const chat = [];
         const fake = {
-          sendText: async () => ({ ok: true }),
+          sendText: async (_c, t) => { chat.push(String(t || '')); return { ok: true }; },
           sendDocument: async (_c, d) => {
             try { fileBody = Buffer.from(d.buffer).toString('utf8'); } catch { fileBody = ''; }
             return { ok: true };
@@ -1060,6 +1063,10 @@ async function main() {
         // صفر مع نتيجة واحدة معناه إن الرد مش جاي من مطابقة الكلمة.
         const esc = norm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         for (const t of steps) log(`   ${t}`);
+        // ⚠️ نص الرد زي ما المستخدم بيشوفه بالظبط — الرسالة اللي في الشات فيها
+        // عدد النتايج أو «مفيش نتيجة»، ومفيش فيها أسماء ملفات. أول ٢٠٠ حرف.
+        const said = chat.join(' ⏐ ').replace(/\s+/g, ' ').trim().slice(0, 200);
+        log(`   الرد: «${said || 'مفيش رسالة'}»`);
         const inFile = fileBody ? (String(normalizeAr(fileBody)).match(new RegExp(esc, 'g')) || []).length : 0;
         log(`   ملف النتايج: الكلمة فيه ${inFile} مرة · قطع مفتوحة ${corpus.stats().segments}`);
       }

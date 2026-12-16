@@ -774,7 +774,7 @@ export function createCorpus({
   }
   // بتفتح قايمة قطع مختارة: تنزيل متوازي، وبعدين كتابة وفتح بالترتيب.
   // deadline: آخر لحظة مسموح نستنى فيها (الباقي بيكمّل في الخلفية للبحث اللي بعده).
-  async function openPicked(picked = [], metaByN = new Map(), { deadline = 0, budget = SEL_BUDGET } = {}) {
+  async function openPicked(picked = [], metaByN = new Map(), { deadline = 0, budget = SEL_BUDGET, noWait = false } = {}) {
     const openNow = new Set(segments.map((s) => s.n));
     const need = [];
     let reused = 0;
@@ -786,6 +786,10 @@ export function createCorpus({
       need.push({ n: num, meta });
     }
     if (!need.length) return { opened: 0, reused, downloaded: 0, late: 0 };
+    // ⚠️ noWait: الرد ما بينزّلش حاجة أصلاً — بيستخدم اللي مفتوح دلوقتي بس،
+    // والتنزيل بيكمّل في الخلفية للبحث اللي بعده. ده اللي بيخلّي البحث يرد
+    // في أقل من ثانية بدل ١٠-٢٥ ثانية تنزيل.
+    if (noWait) return { opened: 0, reused, downloaded: 0, late: need.length };
     const reserve = need.reduce((a, x) => a + (Number(x.meta.bytes) || 0), 0);
     try { await makeRoom(reserve, budget); } catch { /* مش قاتل */ }
     const got = new Map();
@@ -824,7 +828,7 @@ export function createCorpus({
     return { opened, reused, downloaded, late };
   }
 
-  async function ensurePiecesFor(tokens = [], { budget = SEL_BUDGET, maxPieces = MAX_PIECES, maxBytes = MAX_BYTES, deadlineMs = 0 } = {}) {
+  async function ensurePiecesFor(tokens = [], { budget = SEL_BUDGET, maxPieces = MAX_PIECES, maxBytes = MAX_BYTES, deadlineMs = 0, noWait = false } = {}) {
     const deadline = Number(deadlineMs) > 0 ? Date.now() + Number(deadlineMs) : 0;
     if (!SELECTIVE || (!fpStore && !wiStore) || !download) return { opened: 0, candidates: 0, bytes: 0 };
     // كلمات البحث اللي البصمة تعرف تجاوب عليها. اللي مش موجود في البصمة
@@ -858,7 +862,7 @@ export function createCorpus({
         const byN2 = new Map((manifest || []).map((m) => [Number(m.n), m]));
         const total = cand.length;
         const pick2 = pickPiecesByBytes({ candidates: cand, metaByN: byN2, maxBytes, maxPieces });
-        const gotA = await openPicked(pick2.picked, byN2, { deadline, budget });
+        const gotA = await openPicked(pick2.picked, byN2, { deadline, budget, noWait });
         return { opened: gotA.opened, reused: gotA.reused, candidates: total, exact: true, capped: total > pick2.picked.length, bytes: pick2.bytes, downloaded: gotA.downloaded, late: gotA.late };
       }
     }
@@ -898,7 +902,7 @@ export function createCorpus({
       pick.push(n);
       bytes += want;
     }
-    const gotB = await openPicked(pick, byN, { deadline, budget });
+    const gotB = await openPicked(pick, byN, { deadline, budget, noWait });
     return { opened: gotB.opened, reused, candidates: order.length, capped: order.length > gotB.opened + reused, bytes, downloaded: gotB.downloaded, late: gotB.late };
   }
 
