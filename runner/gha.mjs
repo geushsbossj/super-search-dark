@@ -1013,7 +1013,7 @@ async function main() {
       else {
         let after = 0;
         try { after = statSync(DB_PATH).size / 1048576; } catch { after = 0; }
-        log(`📑 تغطية المقاطع اتوسّعت: ${bf.done} ملف · ${Math.round((bf.chars || 0) / 1000)} ألف حرف · الداتابيز ${dbMb.toFixed(0)} → ${after.toFixed(0)} ميجا${bf.budgetHit ? ' · ⏸ السقف الكلي (١٢ مليون حرف) اتستهلك' : ''}`);
+        log(`📑 تغطية المقاطع اتوسّعت: ${bf.done} ملف · ${((bf.chars || 0) / 1e6).toFixed(1)} مليون حرف · الداتابيز ${dbMb.toFixed(0)} → ${after.toFixed(0)} ميجا${bf.ftsRebuilt ? ' · فهرس المقاطع اتبنى' : ' · ⚠️ فهرس المقاطع مش اتبنى'}${bf.budgetHit ? ' · ⏸ السقف الكلي (١٢ مليون حرف) اتستهلك' : ''}`);
       }
     }
   } catch (err) { log(`⚠️ توسيع تغطية المقاطع فشل: ${String(err?.message || err).slice(0, 120)}`); }
@@ -1145,6 +1145,16 @@ async function main() {
               const inSc = scope ? one2('SELECT count(*) AS n FROM items i WHERE i.chat_id = ?', scope) : -1;
               const ty = rawDb.prepare('SELECT typeof(chat_id) AS t, chat_id AS v FROM items LIMIT 1').get();
               log(`   SQL «${w}»: MATCH ${mNo} · MATCH+قناة ${mSc} · LIKE ${lk} · صفوف القناة ${inSc} · نوع ${ty.t} · قيمة ${ty.v} · القناة ${scope}`);
+              // ⚠️ الفرق بين «الكلمة في المقاطع» و«الكلمة في الفهرس» هو اللي بيفرّق
+              // بين عطل فهرس (مقاطع كتير وMATCH صفر) وعمق حقيقي (صفر في الاتنين).
+              // و«أقصى موضع» بيقول الكلمة جوه ملفها على أنهي حرف، فالرقم يوصف
+              // الملف مش تخميني.
+              const cHit = one2("SELECT count(*) AS n FROM chunks WHERE search_text LIKE ? ESCAPE '\\'", `%${w}%`);
+              const cMatch = one2('SELECT count(*) AS n FROM chunks_fts WHERE chunks_fts MATCH ?', `${w}*`);
+              const iHit = one2("SELECT count(*) AS n FROM items WHERE text_excerpt LIKE ? ESCAPE '\\'", `%${w}%`);
+              const depth = one2("SELECT COALESCE(MAX(instr(text_excerpt, ?)),0) AS n FROM items WHERE text_excerpt LIKE ? ESCAPE '\\'", w, `%${w}%`);
+              const trg = one2("SELECT count(*) AS n FROM sqlite_master WHERE type='trigger' AND name LIKE 'chunks_fts%'");
+              log(`   تغطية «${w}»: مقاطع فيها الكلمة ${cHit} · مقاطع الفهرس بتلاقيها ${cMatch} · ملفات نصها فيه الكلمة ${iHit} · أقصى موضع جوه الملف ${depth} · ترجيرات ${trg}`);
             } catch (err) { log(`   SQL: فشل — ${String(err?.message || err).slice(0, 120)}`); }
           }
         } catch (err) {

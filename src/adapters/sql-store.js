@@ -305,8 +305,12 @@ export function createSqlStore(db, options = {}) {
       }
       if (budgetHit) break;
     }
+    // إعادة بناء فهرس المقاطع بعد الحذف والإضافة: المقاطع الجديدة لازم تبقى
+    // في الفهرس فورًا، مش بعد ما حد يلاحظ إن MATCH بيرجع صفر.
+    let ftsRebuilt = false;
+    try { await run("INSERT INTO chunks_fts(chunks_fts) VALUES('rebuild')"); ftsRebuilt = true; } catch { ftsRebuilt = false; }
     await run("INSERT INTO settings (key, value, updated_at) VALUES ('chunks_cover', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at", want, now());
-    return { done, chars, budgetHit, skipped: false };
+    return { done, chars, budgetHit, ftsRebuilt, skipped: false };
   }
 
   async function retryByUid(uid) {
@@ -722,6 +726,7 @@ export function createSqlStore(db, options = {}) {
     chunkCharsCache = null;
     let budget = CHUNK_TOTAL_CHARS ? Math.max(0, CHUNK_TOTAL_CHARS - (await chunkChars())) : Number.POSITIVE_INFINITY;
     let n = 0;
+    let wrote = 0;
     for (const c of list || []) {
       const txt = String(c.text || '');
       if (!txt.trim() || budget <= 0) continue;
@@ -729,10 +734,13 @@ export function createSqlStore(db, options = {}) {
       await run('INSERT INTO chunks (item_id, ord, char_start, text, search_text) VALUES (?, ?, ?, ?, ?)',
         itemId, Number(c.ord) || n, Number(c.char_start) || 0, cut, normalizeForSearch(cut));
       budget -= cut.length;
+      wrote += cut.length;
       n += 1;
     }
     chunkCharsCache = null;
-    return n;
+    // بترجّع عدد الحروف اللي اتكتبت (مش عدد المقاطع) عشان السقف الكلي يتحسب
+    // صح في اللوج، ويعرف يفرّق بين «مفيش حاجة اتكتبت» و«اتكتبت مقاطع».
+    return wrote;
   }
 
   async function ingestText(uid, patch) {
