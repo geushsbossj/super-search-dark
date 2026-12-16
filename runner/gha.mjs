@@ -1015,6 +1015,20 @@ async function main() {
       if (!idx.ready) log('⚠️ مسبار البحث: الفهارس ما خلصتش تحميل — الأرقام دي مش نهائية');
       try { await corpusLoading; } catch { /* الفشل بيتقال في اللوج */ }
       log(`مسبار البحث: ${queries.length} كلمة · قطع مفتوحة قبل أي استعلام ${corpus.stats().segments}`);
+      // ⚠️ صحة فهرس الداتابيز نفسه: كل استعلام رجع صفر مرشح، ولازم نعرف إذا
+      // كان الفهرس فاضي (مفيش صفوف في items_fts) ولا فيه صفوف بس نصها فاضي.
+      // أعداد بس، مفيش أي نص من الملفات.
+      try {
+        const raw = store._db && store._db.raw;
+        if (raw) {
+          const one = (sql) => { try { const r = raw.prepare(sql).get(); return Number(Object.values(r || {})[0] || 0); } catch { return -1; } };
+          log(`فهرس الداتابيز: ملفات ${one('SELECT count(*) FROM items')} · صفوف FTS ${one('SELECT count(*) FROM items_fts')} · نص بحث مش فاضي ${one("SELECT count(*) FROM items WHERE length(coalesce(search_text,''))>0")} · مقاطع ${one('SELECT count(*) FROM chunks')} · مقاطع FTS ${one('SELECT count(*) FROM chunks_fts')}`);
+        } else {
+          log('فهرس الداتابيز: مفيش وصول خام للداتابيز');
+        }
+      } catch (err) {
+        log(`فهرس الداتابيز: القياس فشل — ${String(err?.message || err).slice(0, 100)}`);
+      }
       const { searchAndReply } = await import('../src/core/commands.js');
       const ownerId = Number(await store.getSetting('owner_id')) || 0;
       for (const q of queries) {
