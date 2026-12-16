@@ -68,6 +68,15 @@ try {
     for (const r of sdb.prepare("SELECT last_error AS e, count(*) AS n FROM items WHERE status='failed' GROUP BY e ORDER BY n DESC LIMIT 6").all()) {
       log(`   ❌ ${n(r.n)} ملف: ${String(r.e || '').slice(0, 90)}`);
     }
+    // إيه حالة النص للملفات اللي نصها صفر: مفيش نص اتقرا؟ ولا استخراج فشل؟
+    try {
+      for (const r of sdb.prepare("SELECT COALESCE(text_status,'') AS s, COALESCE(status,'') AS st, count(*) AS n FROM items WHERE COALESCE(text_chars,0)=0 GROUP BY s, st ORDER BY n DESC").all()) {
+        log(`   🔍 نص صفر: text_status=${r.s || '-'} · status=${r.st} · ${n(r.n)} ملف`);
+      }
+      for (const r of sdb.prepare("SELECT COALESCE(text_status,'') AS s, count(*) AS n FROM items GROUP BY s ORDER BY n DESC LIMIT 5").all()) {
+        log(`   📊 كل الملفات: text_status=${r.s || '-'} · ${n(r.n)}`);
+      }
+    } catch (err) { log(`⚠️ تشخيص حالة النص فشل: ${String(err?.message || err).slice(0, 80)}`); }
     // ⚠️ الرقم اللي بيهم: ملف عنده نص في الكوربس والداتابيز فاكرة إنه صفر.
     // اللي نصه صفر ومفيش له نص في الكوربس مش عطل — ده ملف مفيهوش نص فعلاً.
     try {
