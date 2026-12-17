@@ -40,6 +40,8 @@ export function createWordIndexStore({ download = null, upload = null, list = nu
   const dirty = new Set();
   const versionOf = new Map();
   let wordCount = 0;
+  // اتحمّل من الريلز في التشغيل ده؟ الحفظ بيتقفل لو لأ (شوف save).
+  let loadedFromRelease = false;
   // ⚠️ السقف: أقل من سقف V8 بكتير، ومحسوب من الذاكرة المتاحة فعلاً مش رقم
   // ثابت. كل مدخل كلمة ~١٨٠ بايت (مقاس في test/wordindex-mem)، وبناخد ٣٥٪
   // من اللي فاضي في الكومة — فالتشغيل ما يموتش وهو بيبني الفهرس.
@@ -132,6 +134,7 @@ export function createWordIndexStore({ download = null, upload = null, list = nu
       }
     });
     await Promise.all(workers);
+    loadedFromRelease = true;
     return { blocks: got, words: wordCount, pieces: pieces.size };
   }
 
@@ -177,6 +180,13 @@ export function createWordIndexStore({ download = null, upload = null, list = nu
 
   /** بيرفع البلوكات اللي اتغيّرت — ملف جديد كل مرة (ريلز ما بيسمحش بالكتابة فوق ملف). */
   async function save() {
+    // ⚠️ حاجز مستقل: ممنوع نكتب فهرس جزئي فوق فهرس كامل على الريلز. لو
+    // التحميل ما اتحصلش، اللي في الذاكرة هو قطع التشغيل الحالي بس، والحفظ
+    // بيستبدل ملفات البلوكات على الريلز — يعني الفهرس الكامل يتمسح.
+    if (!loadedFromRelease) {
+      log(`⚠️ فهرس الكلمات: الحفظ اتلغى — الفهرس ما اتحمّلش من الريلز، والكتابة فوقه بتمسحه`);
+      return 0;
+    }
     if (!upload || !dirty.size) return 0;
     let n = 0;
     for (const block of [...dirty].sort((a, b) => a - b)) {

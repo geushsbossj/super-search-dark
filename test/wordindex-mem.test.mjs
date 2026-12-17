@@ -89,8 +89,14 @@ delete process.env.WI_MAX_WORDS;
 const saved = [];
 const saver = createWordIndexStore({
   upload: async (name, buf) => { saved.push({ name, words: Object.keys(JSON.parse(gunzipSync(buf).toString('utf8'))).length }); return { asset: name }; },
+  // ⚠️ الحفظ بقى بيتقفل لو الفهرس ما اتحمّلش من الريلز في التشغيل ده: الحفظ
+  // على فهرس ناقص بيستبدل البلوكات الكاملة على الريلز. التحميل هنا فاضي
+  // (مفيش بلوكات قديمة) وبيسجّل إن المحاولة حصلت.
+  list: async () => [],
+  download: async () => Buffer.from(''),
   log: () => {},
 });
+await saver.loadAll();
 for (let k = 0; k < PIECES; k += 1) saver.addPiece(k * 20, wordsFor(k));
 const t0 = Date.now();
 const nBlocks = await saver.save();

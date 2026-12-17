@@ -23,6 +23,8 @@ export function createFingerprintStore({ download = null, upload = null, list = 
   const byPiece = new Map();
   const dirty = new Set();
   let maxBlock = -1;
+  // اتحمّل من الريلز في التشغيل ده؟ الحفظ بيتقفل لو لأ (شوف save).
+  let loadedFromRelease = false;
   const versionOf = new Map(); // block → أعلى رقم نسخة شفناه
 
   function absorb(buf, label) {
@@ -113,6 +115,7 @@ export function createFingerprintStore({ download = null, upload = null, list = 
         }
       }
     }
+    loadedFromRelease = true;
     return { blocks, pieces: byPiece.size };
   }
 
@@ -129,6 +132,13 @@ export function createFingerprintStore({ download = null, upload = null, list = 
 
   /** بيرفع البلوكات اللي اتغيّرت. بيرجّع عددها. */
   async function save() {
+    // ⚠️ حاجز مستقل: ممنوع نكتب فهرس جزئي فوق فهرس كامل على الريلز. لو
+    // التحميل ما اتحصلش، اللي في الذاكرة هو قطع التشغيل الحالي بس، والحفظ
+    // بيستبدل ملفات البلوكات على الريلز — يعني الفهرس الكامل يتمسح.
+    if (!loadedFromRelease) {
+      log(`⚠️ البصمات: الحفظ اتلغى — الفهرس ما اتحمّلش من الريلز، والكتابة فوقه بتمسحه`);
+      return 0;
+    }
     if (!upload || !dirty.size) return 0;
     let n = 0;
     for (const block of [...dirty].sort((a, b) => a - b)) {

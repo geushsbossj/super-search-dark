@@ -10,6 +10,8 @@ import { join } from 'node:path';
 import { createMemoryStore } from './memory-store.mjs';
 import { createCorpus } from '../runner/corpus.mjs';
 import { searchAndReply } from '../src/core/commands.js';
+import { createWordIndexStore } from '../runner/wordindex.mjs';
+import { createFingerprintStore } from '../runner/fingerprints.mjs';
 
 let pass = 0, fail = 0;
 const ok = (n, c, x = '') => { if (c) { pass++; console.log(`  PASS  ${n}`); } else { fail++; console.log(`  FAIL  ${n} -> ${x}`); } };
@@ -84,6 +86,31 @@ try {
     const messenger = { sendText: async (c, t) => { msgs.push(String(t)); return { ok: true }; }, sendDocument: async () => ({ ok: true }) };
     const r = await searchAndReply({ store, messenger, chatId: 5 }, 'كورس');
     ok('من غير كوربس الرد بيكمل', r && msgs.length >= 1, String(msgs.length));
+  }
+  // ── ٥) حاجز مستقل: ممنوع كتابة فهرس على فهرس ما اتحمّلش ──
+  // ده كان هيشرمط فهرس الريلز: مسار رفع القطع بيحفظ كل ٢٠ قطعة، ولو التحميل
+  // ما حصلش، اللي في الذاكرة قطع التشغيل الحالي بس.
+  {
+    const wiUp = [];
+    const wi = createWordIndexStore({
+      upload: async (n) => { wiUp.push(n); return { asset: n }; },
+      list: async () => [], download: async () => Buffer.from(''), log: () => {},
+    });
+    wi.addPiece(5, ['كورس']);
+    const n1 = await wi.save();
+    ok('فهرس الكلمات ما اتحفظش قبل التحميل', n1 === 0 && wiUp.length === 0, `${n1} · ${wiUp.length}`);
+
+    const fpUp = [];
+    const fp = createFingerprintStore({ upload: async (n) => { fpUp.push(n); return { asset: n }; }, log: () => {} });
+    fp.set(7, Buffer.from([1, 2, 3]));
+    const n2 = await fp.save();
+    ok('البصمات ما اتحفظتش قبل التحميل', n2 === 0 && fpUp.length === 0, `${n2} · ${fpUp.length}`);
+
+    // وبعد التحميل (حتى لو فاضي) الحفظ بيمشي عادي.
+    await wi.loadAll();
+    wi.addPiece(6, ['مونتاج']);
+    const n3 = await wi.save();
+    ok('بعد التحميل الحفظ بيمشي', n3 > 0 && wiUp.length > 0, `${n3} · ${wiUp.length}`);
   }
 } finally {
   rmSync(work, { recursive: true, force: true });
