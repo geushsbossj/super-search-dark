@@ -742,6 +742,9 @@ async function main() {
   const idxTell = async (text) => {
     const chat = idxChat;
     if (!chat) return;
+    // بنطبع إن الرسالة اتبعتت (مش نصها الكامل) عشان أي تشغيل يبان منه إن
+    // المستخدم شاف تقدّم فعلًا، مش بس إن الكود فيه سطر.
+    log(`📨 تقدّم للمستخدم: ${text.slice(0, 40)}`);
     try { await messenger.sendText(chat, text); } catch { /* التقدّم مش قاتل */ }
   };
   const idxTick = () => {
@@ -1194,6 +1197,9 @@ async function main() {
           log: (m) => { const t = String(m || '').trim(); if (t) steps.push(t); },
         };
         try {
+          // المسبار بيمشي على نفس مسار الرد بمسنجر وهمي، فما يصحش يبعت
+          // رسائل «بجهّز» حقيقية للمستخدم: بنطفي الإشعار هنا وبنرجّعه بعدين.
+          if (corpus.setBeforeIndex) corpus.setBeforeIndex(() => ensureIndexes({}));
           const r = await searchAndReply({ store, messenger: fake, chatId: ownerId, scope: null }, q, null);
           total = r && Number.isFinite(Number(r.total)) ? Number(r.total) : null;
           felt = Date.now() - t0;
@@ -1265,6 +1271,8 @@ async function main() {
         const inFile = fileBody ? (String(normalizeAr(fileBody)).match(new RegExp(esc, 'g')) || []).length : 0;
         log(`   ملف النتايج: الكلمة فيه ${inFile} مرة · قطع مفتوحة ${corpus.stats().segments}`);
       }
+      // رجّع إشعارات التقدّم للمستخدم بعد المسبار.
+      corpus.setBeforeIndex((chatId) => ensureIndexes({ chatId: Number(chatId) || 0 }));
     } catch (err) {
       log(`⚠️ فحص البحث فشل: ${String(err?.message || err).slice(0, 200)}`);
     }
