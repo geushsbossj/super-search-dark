@@ -87,7 +87,16 @@ export function createFingerprintStore({ download = null, upload = null, list = 
           const name = pick[cursor];
           cursor += 1;
           try {
-            absorb(await download(ids.get(name), name), name);
+            // ٣ محاولات: بلوك بصمة ناقص معناه قطع مش موجودة في الاختيار،
+            // والبحث بيسكت عنها في التشغيل كله.
+            let buf = null;
+            let lastErr = null;
+            for (let att = 0; att < 3; att += 1) {
+              try { buf = await download(ids.get(name), name); lastErr = null; break; }
+              catch (err) { lastErr = err; await new Promise((r) => setTimeout(r, 300 * (att + 1))); }
+            }
+            if (lastErr) throw lastErr;
+            absorb(buf, name);
             blocks += 1;
             try { if (onProgress) onProgress(blocks, pick.length); } catch { /* التقدّم مش قاتل */ }
           } catch (err) {
@@ -121,9 +130,11 @@ export function createFingerprintStore({ download = null, upload = null, list = 
       }
     }
     loadedFromRelease = listOk;
-    return { blocks, pieces: byPiece.size };
+    if (failedBlocks.size) log(`⚠️ بصمات: ${failedBlocks.size} بلوك ما اتحمّلش بعد ٣ محاولات — الاختيار ناقص في التشغيل ده، والتشغيل الجاي بيعيد المحاولة`);
+    return { blocks, pieces: byPiece.size, missing: failedBlocks.size };
   }
 
+  const missingBlocks = () => failedBlocks.size;
   const get = (n) => byPiece.get(Number(n)) || null;
   const has = (n) => byPiece.has(Number(n));
   const size = () => byPiece.size;
@@ -168,5 +179,5 @@ export function createFingerprintStore({ download = null, upload = null, list = 
     return n;
   }
 
-  return { loadAll, get, has, set, save, size, _byPiece: byPiece, _dirty: dirty };
+  return { loadAll, get, has, set, save, size, missingBlocks, _byPiece: byPiece, _dirty: dirty };
 }

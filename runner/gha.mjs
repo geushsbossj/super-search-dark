@@ -2000,7 +2000,11 @@ async function main() {
           // التشغيل، مش بعده.
           let partial = 0;
           try { partial = await store.partialCount(); } catch { partial = 0; }
-          setStatsLine(`${queueStatesLine(st)} · نص ناقص ${partial} · ذاكرة ${memPeakMb} ميجا · عوامل ${extractConcurrency}`);
+          // بلوكات فهرس فشل تحميلها: البحث ناقص في التشغيل ده، والرقم لازم
+          // يبان على سطر stats بدل ما يبقى فقدان صامت في اللوج.
+          let idxMissing = 0;
+          try { idxMissing = (wiStore.missingBlocks?.() || 0) + (fpStore.missingBlocks?.() || 0); } catch { idxMissing = 0; }
+          setStatsLine(`${queueStatesLine(st)} · نص ناقص ${partial} · ذاكرة ${memPeakMb} ميجا · عوامل ${extractConcurrency}${idxMissing ? ` · فهرس ناقص ${idxMissing}` : ''}`);
           log(queueStatesLine(st));
           // مرة واحدة في التشغيل: تقاطع (حالة الاستخراج × حالة النص) وأسباب
           // الفشل مجمّعة. السؤال اللي بيجاوبوا عليه: الـ«خلص» دي نص مقروء

@@ -129,7 +129,17 @@ export function createWordIndexStore({ download = null, upload = null, list = nu
         const name = pick[cursor];
         cursor += 1;
         try {
-          absorb(await download(ids.get(name) || name, name), name, metaOnly);
+          // ٣ محاولات للبلوك: فشل تحميل بلوك معناه إن كلماته مش في الفهرس
+          // في التشغيل ده كله، والبحث بيسكت عن نص موجود. المحاولة الواحدة
+          // كانت بتخلي خطأ شبكة عابر يكلّف تشغيل كامل.
+          let buf = null;
+          let lastErr = null;
+          for (let att = 0; att < 3; att += 1) {
+            try { buf = await download(ids.get(name) || name, name); lastErr = null; break; }
+            catch (err) { lastErr = err; await new Promise((r) => setTimeout(r, 300 * (att + 1))); }
+          }
+          if (lastErr) throw lastErr;
+          absorb(buf, name, metaOnly);
           got += 1;
           // تقدّم التحميل: أول استعلام بعد تشغيل جديد بيستنى التحميل ده،
           // فالبوت لازم يقول للمستخدم هو فين بدل ما يسكت.
@@ -143,9 +153,14 @@ export function createWordIndexStore({ download = null, upload = null, list = nu
     });
     await Promise.all(workers);
     loadedFromRelease = listOk;
-    return { blocks: got, words: wordCount, pieces: pieces.size };
+    if (failedBlocks.size) {
+      log(`⚠️ فهرس الكلمات: ${failedBlocks.size} بلوك ما اتحمّلش بعد ٣ محاولات — البحث ناقص في التشغيل ده، والحفظ عليهم مقفول، والتشغيل الجاي بيعيد المحاولة`);
+    }
+    return {
+    missingBlocks, blocks: got, words: wordCount, pieces: pieces.size, missing: failedBlocks.size };
   }
 
+  const missingBlocks = () => failedBlocks.size;
   const has = (n) => pieces.has(Number(n));
   // الكلمة ممكن تكون في أكتر من بلوك: بنجمع أرقام قطعها من كل البلوكات.
   // البحث ده Map lookup لكل بلوك (~٢٥٠ بلوك) — أسرع بكتير من تكلفة الذاكرة
@@ -221,7 +236,7 @@ export function createWordIndexStore({ download = null, upload = null, list = nu
   }
 
   return {
-    loadAll, has, piecesFor, addPiece, save,
+    loadAll, has, piecesFor, addPiece, save, missingBlocks,
     size: () => pieces.size,
     words: () => wordCount,
     truncated: () => truncated,

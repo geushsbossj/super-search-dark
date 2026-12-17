@@ -123,6 +123,17 @@ try {
     const n3b = await wi3.save();
     ok('البلوك اللي ما اتحمّلش ما بيتحفظش', n3b === 1 && up3.length === 1 && /0003/.test(up3[0]), `${n3b} · ${up3.join(',')}`);
 
+    // بلوك فشل مرة ونجح في المحاولة التانية: لازم يتحمّل (مش يفضل ناقص).
+    let tries = 0;
+    const wi4 = createWordIndexStore({
+      upload: async (n) => ({ asset: n }),
+      list: async () => [{ name: 'wiw1-0000-0.json.gz', asset: 'a1' }],
+      download: async () => { tries += 1; if (tries === 1) throw new Error('fetch failed'); return gzipSync(Buffer.from('{}')); },
+      log: () => {},
+    });
+    const r4 = await wi4.loadAll();
+    ok('بلوك فشل مرة بيتعاد تحميله وينجح', tries >= 2 && r4.missing === 0 && wi4.missingBlocks() === 0, `tries=${tries} missing=${r4.missing}`);
+
     // وبعد التحميل (حتى لو فاضي) الحفظ بيمشي عادي.
     await wi.loadAll();
     wi.addPiece(6, ['مونتاج']);
