@@ -594,6 +594,13 @@ async function main() {
         .split(',').map((x) => x.trim()).filter(Boolean);
       const ex = await store.excludeText({ patterns: LEAK_PATTERNS });
       if (ex.excluded) log(`🚫 ${ex.excluded} ملف مستبعد (قوايم مسروقة) — خرج من الطابور`);
+      // مسح فهرسة المستبعدين (مقاطع + نص + كيانات). الأرشيف نفسه ما بيتلمسش.
+      try {
+        const pg = await store.purgeText({ patterns: LEAK_PATTERNS });
+        if (pg.items || pg.chunks) {
+          log(`🧹 مسح فهرسة المستبعدين: ${pg.items} ملف · ${pg.chunks} مقطع · ${pg.entities} كيان · الداتابيز ${(pg.bytesBefore / 1048576).toFixed(1)} → ${(pg.bytesAfter / 1048576).toFixed(1)} ميجا`);
+        }
+      } catch (err) { log(`⚠️ مسح فهرسة المستبعدين فشل: ${String(err?.message || err).slice(0, 100)}`); }
       if (ex.alreadyRead) log(`🚫 منهم ${ex.alreadyRead} ملف كان اتقرا خلاص (مش هتمسح حاجة من غير أمر)`);
       // الفاشل في النص (تنزيل ناقص أو zip تالف) بيرجع للقراية مرتين بفاصل،
       // وبعدها «فشل نهائي» عشان ما يفضلش شغل جاري وهمي في الطابور.

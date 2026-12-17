@@ -439,6 +439,32 @@ export function createSqlStore(db, options = {}) {
     return { excluded: res?.meta?.changes ?? 0, alreadyRead: Number(left?.n || 0) };
   }
 
+  // مسح نص المستبعدين من الفهرس: المقاطع + النص المحفوظ + الكيانات + فهرس
+  // البحث. الملف نفسه في الأرشيف ما بيتلمسش — ده مسح لفهرسته بس.
+  // بعد المسح بيرجّع أعداد عشان الرقم يبان، وبيحسب حجم الداتابيز قبل/بعد.
+  async function purgeText({ patterns = [], vacuum = true } = {}) {
+    const pats = (patterns || []).map((p) => String(p || '').toLowerCase()).filter(Boolean);
+    if (!pats.length) return { items: 0, chunks: 0, entities: 0, bytesBefore: 0, bytesAfter: 0 };
+    const like = pats.map(() => "LOWER(COALESCE(title, '')) LIKE ?").join(' OR ');
+    const args = pats.map((p) => `%${p}%`);
+    const size = async () => { try { return Number((await first('PRAGMA page_count')).page_count) * Number((await first('PRAGMA page_size')).page_size); } catch { return 0; } };
+    const bytesBefore = await size();
+    const ch = await run(`DELETE FROM chunks WHERE item_id IN (SELECT id FROM items WHERE (${like}))`, ...args);
+    const en = await run(`DELETE FROM entities WHERE item_id IN (SELECT id FROM items WHERE (${like}))`, ...args);
+    const it = await run(
+      `UPDATE items
+          SET text_status = 'excluded', text_chars = 0, text_excerpt = '', lines = 0,
+              search_text = '', corpus_at = 0, extract_error = 'excluded: قايمة مسروقة', updated_at = ?
+        WHERE (${like}) AND (COALESCE(text_chars,0) <> 0 OR length(coalesce(text_excerpt,'')) <> 0
+              OR COALESCE(text_status,'') <> 'excluded')`,
+      now(),
+      ...args,
+    );
+    if (vacuum) { try { await run('VACUUM'); } catch { /* مش قاتل */ } }
+    const bytesAfter = await size();
+    return { items: it?.meta?.changes ?? 0, chunks: ch?.meta?.changes ?? 0, entities: en?.meta?.changes ?? 0, bytesBefore, bytesAfter };
+  }
+
   // قايمة المستبعدين بالأسماء والأحجام (للتقرير).
   async function excludedList(limit = 200) {
     return all(
@@ -1719,7 +1745,7 @@ export function createSqlStore(db, options = {}) {
 
   return {
     getSetting, setSetting, delSetting, claimOwner, getOwners, addOwner, delOwner,
-    addItem, getItem, itemByUniqueId, requeueExtract, doneSince, applySliceDone, archiveLeftovers, markOcr, markOcrSweep, ocrPending, saveClassification, deleteByUid, retryByUid, requeueEmptyText, reviveEmptyFailed, retryFailedText, finalTextFailed, excludeText, excludedList,
+    addItem, getItem, itemByUniqueId, requeueExtract, doneSince, applySliceDone, archiveLeftovers, markOcr, markOcrSweep, ocrPending, saveClassification, deleteByUid, retryByUid, requeueEmptyText, reviveEmptyFailed, retryFailedText, finalTextFailed, excludeText, excludedList, purgeText,
     claimNext, finishItem, reviveForRebuild, reviveTickFailed, rebuildSearchIndex, backfillChunks,
     searchCandidates, recent, listRecent, listByCategory, listReview,
     takeJobs, takeListingJobs, takeListedJobs, archivePending, markListedNonArchives, unreadForIndex, nudgeForIndex, ingestText, deferItem, setFileId, requeueTruncated, requeueArchiveFormatErrors, requeueCapped, requeueThinText, corpusMarked, unmarkCorpus, textCharsByUid,
