@@ -731,6 +731,7 @@ async function main() {
   // ⚠️ الاستعلام الدافي ما بيدفعش أي حاجة: الـpromise خلص خلاص، وانتظاره
   // ميكروثانية. أي بطء في الدافي بعد التغيير ده يعني إن فيه حاجة غلط.
   let idxReady = null;
+  let idxDone = false;
   let idxChat = 0;
   let idxStartedAt = 0;
   const idxState = { wiGot: 0, wiTotal: 0, fpGot: 0, fpTotal: 0, lastPct: -1, lastAt: 0 };
@@ -785,19 +786,19 @@ async function main() {
       log(`⚠️ بصمات: التحميل فشل — ${String(err?.message || err).slice(0, 100)}`);
       return { blocks: 0, pieces: 0 };
     });
-    idxReady = Promise.all([wiP, fpP]).then(([a, b]) => ({ wi: a, fp: b }));
+    idxReady = Promise.all([wiP, fpP]).then(([a, b]) => { idxDone = true; return { wi: a, fp: b }; });
     return idxReady;
   };
   // بينتظر التحميل. لو جاي من استعلام مستخدم (chatId)، بيقول الأول إنه بيجهّز
   // ويبعت تقدّم، عشان أول استعلام بعد تشغيل جديد ما يبانش معلّق.
   const ensureIndexes = async ({ chatId = 0 } = {}) => {
-    const fresh = !idxReady;
+    if (!idxReady) startIndexes();
     if (chatId) idxChat = Number(chatId) || 0;
-    if (fresh) {
-      if (chatId) {
-        await idxTell('⏳ أول استعلام بعد تشغيل جديد — بجهّز الفهرس (تحميل ~٤.٥ جيجا، بياخد ~٧ دقايق). هبعتلك تقدّم لحد ما يخلص.');
-      }
-      startIndexes();
+    // التحميل بيدأ مع بداية التشغيل، بس أول ~٧ دقايق منه الفهرس مش جاهز.
+    // أي استعلام ييجي في الفترة دي بيقول للمستخدم إنه بيجهّز ويبعت تقدّم،
+    // بدل ما يسكت. الاستعلام الدافي ما بيشوفش أي رسالة.
+    if (chatId && !idxDone) {
+      await idxTell('⏳ بجهّز فهرس البحث (تحميل ~٤.٥ جيجا) — هبعتلك تقدّم لحد ما يخلص.');
     }
     const t0 = Date.now();
     await idxReady;
@@ -810,6 +811,11 @@ async function main() {
     }
     return idxReady;
   };
+
+  // التحميل بيبدأ مع بداية التشغيل زي الأول: المستخدم بيسأل في أي وقت،
+  // وأول سؤال ما يستناش ٦ دقايق عشان الفهرس. الإشعارات فوق بتشتغل بس لو
+  // استعلام لاقى التحميل لسه شغال.
+  startIndexes();
 
   const corpus = createCorpus({
     dir: process.env.CORPUS_DIR || '/tmp/reven-corpus',
