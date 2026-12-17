@@ -1663,6 +1663,39 @@ export function createSqlStore(db, options = {}) {
     return n;
   }
 
+  // ⚠️ «النص ناقص في القطع»: القاعدة القديمة كانت بتشيل علامة التفهرس وتعيد
+  // قراية الملف من الأول كل لفة — من غير حد. الملفات العملاقة بتتقرا على أجزاء
+  // فنصها في القطع بيفضل أقل من نصّها في الداتابيز، فبتلف في حلقة مالهاش نهاية
+  // (قِسنا: العدّاد بيرجع لورا، صافي ١.٦٦ ملف/ساعة). القاعدة الجديدة: **مرة
+  // واحدة بس**، وبعدها الملف يتساب ولو نصه ناقص وبيتسجل في قايمة ظاهرة.
+  async function unmarkCorpusOnce(uids = []) {
+    const list = (uids || []).filter(Boolean).map(String);
+    if (!list.length) return { unmarked: 0, kept: 0, total: 0 };
+    let seen = [];
+    try { seen = JSON.parse((await getSetting('thin_partial')) || '[]') || []; } catch { seen = []; }
+    const known = new Set(seen);
+    const first = [];
+    let kept = 0;
+    for (const uid of list) {
+      if (known.has(uid)) kept += 1;
+      else { first.push(uid); known.add(uid); }
+    }
+    let unmarked = 0;
+    for (const uid of first) {
+      const res = await run('UPDATE items SET corpus_at = 0, updated_at = ? WHERE uid = ? AND COALESCE(corpus_at, 0) > 0', now(), uid);
+      unmarked += Number(res?.meta?.changes ?? 0);
+    }
+    if (first.length) {
+      try { await setSetting('thin_partial', JSON.stringify([...known])); } catch { /* مش قاتل */ }
+    }
+    return { unmarked, kept, total: known.size };
+  }
+
+  // كام ملف مسجل «نص ناقص» (بيظهر في stats عشان ما يبقاش عطل مخفي).
+  async function partialCount() {
+    try { return (JSON.parse((await getSetting('thin_partial')) || '[]') || []).length; } catch { return 0; }
+  }
+
   async function setFileId(uid, fileId) {
     if (!uid || !fileId) return false;
     await run('UPDATE items SET file_id = ?, updated_at = ? WHERE uid = ?', String(fileId), now(), String(uid));
@@ -1691,7 +1724,7 @@ export function createSqlStore(db, options = {}) {
     addItem, getItem, itemByUniqueId, requeueExtract, doneSince, applySliceDone, archiveLeftovers, markOcr, markOcrSweep, ocrPending, saveClassification, deleteByUid, retryByUid, requeueEmptyText, reviveEmptyFailed, retryFailedText, finalTextFailed, 
     claimNext, finishItem, reviveForRebuild, reviveTickFailed, rebuildSearchIndex, backfillChunks,
     searchCandidates, recent, listRecent, listByCategory, listReview,
-    takeJobs, takeListingJobs, takeListedJobs, archivePending, markListedNonArchives, unreadForIndex, nudgeForIndex, ingestText, deferItem, setFileId, requeueTruncated, requeueArchiveFormatErrors, requeueCapped, requeueThinText, corpusMarked, unmarkCorpus, textCharsByUid,
+    takeJobs, takeListingJobs, takeListedJobs, archivePending, markListedNonArchives, unreadForIndex, nudgeForIndex, ingestText, deferItem, setFileId, requeueTruncated, requeueArchiveFormatErrors, requeueCapped, requeueThinText, corpusMarked, unmarkCorpus, unmarkCorpusOnce, partialCount, textCharsByUid,
     searchChunks, searchEntities, countMatches, markCorpus, needCorpus, requeueCorpus, requeueStranded, smallCorpusItems, unqueueSmallForCorpus, itemsForDiagnostics, topByText,
     stats, extBreakdown, charStats, statusCrossTab, failedItems, realQueue, queueAge, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped, listUnsupportedSkipped, listPartSet, markPartsJoined, markJoinedPartsAll, countByFileId, scrubErrorTokens,
   };

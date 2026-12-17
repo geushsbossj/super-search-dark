@@ -1013,8 +1013,10 @@ async function main() {
             if (want > 100000 && c < want * 0.5) thin.push(uid);
           }
           if (thin.length) {
-            const n2 = await store.unmarkCorpus(thin);
-            log(`🔎 ${n2} كتاب في الفهرس بنص ناقص — رجع يتفهرس تاني`);
+            // مرة واحدة بس لكل ملف: بعد كده يتساب ولو نصه ناقص (كان بيلف للأبد).
+            const r2 = await store.unmarkCorpusOnce(thin);
+            if (r2.unmarked) log(`🔎 ${r2.unmarked} كتاب في الفهرس بنص ناقص — رجع يتفهرس مرة أخيرة`);
+            if (r2.kept) log(`⛔ ${r2.kept} كتاب نصه ناقص بعد المحاولة — اتساب زي ما هو (إجمالي المسجل ${r2.total})`);
           }
         } catch { /* مش قاتل */ }
       }
@@ -1917,7 +1919,9 @@ async function main() {
           // ⚠️ ذروة الذاكرة على سطر stats: اللوج مش بيتقرا غير بعد ما التشغيل
           // يخلص، والذاكرة هي اللي بتقتل التشغيلات — فالرقم لازم يبان في نص
           // التشغيل، مش بعده.
-          setStatsLine(`${queueStatesLine(st)} · ذاكرة ${memPeakMb} ميجا · عوامل ${extractConcurrency}`);
+          let partial = 0;
+          try { partial = await store.partialCount(); } catch { partial = 0; }
+          setStatsLine(`${queueStatesLine(st)} · نص ناقص ${partial} · ذاكرة ${memPeakMb} ميجا · عوامل ${extractConcurrency}`);
           log(queueStatesLine(st));
           // مرة واحدة في التشغيل: تقاطع (حالة الاستخراج × حالة النص) وأسباب
           // الفشل مجمّعة. السؤال اللي بيجاوبوا عليه: الـ«خلص» دي نص مقروء
