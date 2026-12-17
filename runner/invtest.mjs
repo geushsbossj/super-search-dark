@@ -86,6 +86,10 @@ try {
       log(`   📋 الفاشلون (${n(bad.length)} في القايمة):`);
       for (const r of bad) log(`      • ${String(r.title || '').slice(0, 45)} · ${(Number(r.size) / 1073741824).toFixed(2)} جيجا · ${r.ext || '-'} · ${String(r.e || '').slice(0, 50)}`);
       try {
+      const tp = sdb.prepare("SELECT value FROM settings WHERE key = 'thin_partial'").get();
+      let tpN = 0;
+      try { tpN = tp ? (JSON.parse(String(tp.value)) || []).length : 0; } catch { tpN = -1; }
+      log(`   📉 نص ناقص (مسجل): ${tpN} ملف`);
       const bm = sdb.prepare("SELECT value FROM settings WHERE key = 'build_mode'").get();
       const pz = sdb.prepare("SELECT value FROM settings WHERE key = 'pause_index'").get();
       log(`   ⚙️ build_mode=${bm ? bm.value : '-'} · pause_index=${pz ? pz.value : '-'}`);
