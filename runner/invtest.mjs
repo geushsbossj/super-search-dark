@@ -81,6 +81,18 @@ try {
       for (const r of sdb.prepare("SELECT COALESCE(extract_error,'') AS e, count(*) AS n, COALESCE(SUM(size),0) AS b FROM items WHERE text_status='failed' GROUP BY e ORDER BY n DESC LIMIT 6").all()) {
         log(`   ❌ نص فشل: ${n(r.n)} ملف (${(Number(r.b) / 1e9).toFixed(1)} جيجا): ${String(r.e || '-').slice(0, 80)}`);
       }
+      // اللي هيتستبعد (قوايم مسروقة) — قراءة أسماء وأحجام بس، مفيش فتح محتوى.
+      try {
+        const pats = String(process.env.EXCLUDE_PATTERNS || 'vidar,lumma,stealc,redline,ulp,instagram,whatsapp,fsbtool,telegram_1_billion,telegram-iran').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
+        const like = pats.map(() => "LOWER(COALESCE(title,'')) LIKE ?").join(' OR ');
+        const args = pats.map((p) => `%${p}%`);
+        const tot = sdb.prepare(`SELECT count(*) AS n, COALESCE(SUM(size),0) AS b FROM items WHERE (${like}) AND COALESCE(text_status,'') <> 'excluded'`).get(...args);
+        const read = sdb.prepare(`SELECT count(*) AS n FROM items WHERE (${like}) AND COALESCE(text_status,'') = 'done'`).get(...args);
+        log(`🚫 هيتستبعد: ${n(tot.n)} ملف · ${(Number(tot.b) / 1e9).toFixed(2)} جيجا · منهم متقرا خلاص ${n(read.n)} (هيتساب)`);
+        for (const r of sdb.prepare(`SELECT title, size, ext, COALESCE(text_status,'') AS st FROM items WHERE (${like}) AND COALESCE(text_status,'') <> 'excluded' ORDER BY COALESCE(size,0) DESC LIMIT 25`).all(...args)) {
+          log(`      🚫 ${String(r.title || '').slice(0, 45)} · ${(Number(r.size) / 1073741824).toFixed(2)} جيجا · ${r.ext || '-'} · ${r.st}`);
+        }
+      } catch (err) { log(`⚠️ حساب المستبعدين فشل: ${String(err?.message || err).slice(0, 80)}`); }
       // قايمة الفاشلين بأسمائهم وأحجامهم — للتقرير للأب، مش للقراية.
       const bad = sdb.prepare("SELECT title, size, ext, COALESCE(extract_error,'') AS e FROM items WHERE text_status='failed' ORDER BY COALESCE(size,0) DESC LIMIT 60").all();
       log(`   📋 الفاشلون (${n(bad.length)} في القايمة):`);
