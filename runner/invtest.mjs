@@ -85,7 +85,12 @@ try {
       const bad = sdb.prepare("SELECT title, size, ext, COALESCE(extract_error,'') AS e FROM items WHERE text_status='failed' ORDER BY COALESCE(size,0) DESC LIMIT 60").all();
       log(`   📋 الفاشلون (${n(bad.length)} في القايمة):`);
       for (const r of bad) log(`      • ${String(r.title || '').slice(0, 45)} · ${(Number(r.size) / 1073741824).toFixed(2)} جيجا · ${r.ext || '-'} · ${String(r.e || '').slice(0, 50)}`);
-      const w = sdb.prepare("SELECT count(*) AS n FROM items WHERE status='working'").get().n;
+      try {
+      const bm = sdb.prepare("SELECT value FROM settings WHERE key = 'build_mode'").get();
+      const pz = sdb.prepare("SELECT value FROM settings WHERE key = 'pause_index'").get();
+      log(`   ⚙️ build_mode=${bm ? bm.value : '-'} · pause_index=${pz ? pz.value : '-'}`);
+    } catch (err) { log(`⚠️ قراية الإعدادات فشلت: ${String(err?.message || err).slice(0, 60)}`); }
+    const w = sdb.prepare("SELECT count(*) AS n FROM items WHERE status='working'").get().n;
       const big = sdb.prepare("SELECT title, size, text_status FROM items WHERE COALESCE(text_status,'') IN ('listed','queued') ORDER BY size DESC LIMIT 3").all();
       log(`   🏗️ شغال دلوقتي: ${n(w)} ملف · أكبر ٣ مستنيين: ${big.map((x) => `${(Number(x.size) / 1e9).toFixed(1)}ج ${x.text_status}`).join(' · ')}`);
     } catch (err) { log(`⚠️ أسباب فشل النص فشلت: ${String(err?.message || err).slice(0, 80)}`); }
