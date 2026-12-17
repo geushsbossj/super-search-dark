@@ -588,6 +588,11 @@ async function main() {
       // تراجع مرة واحدة عن تعليم «فاشل» اللي حصل بالغلط من أول نسخة من الحارس.
       const rv = await store.reviveEmptyFailed();
       if (rv) log(`↩️ ${rv} ملف كان متعلّم فاشل بسبب عدّاد غلط — رجع للطابور بمحاولة نظيفة`);
+      // الفاشل في النص (تنزيل ناقص أو zip تالف) بيرجع للقراية مرتين بفاصل،
+      // وبعدها «فشل نهائي» عشان ما يفضلش شغل جاري وهمي في الطابور.
+      const rf = await store.retryFailedText({ limit: 100, maxTries: 2, gapSeconds: 600 });
+      if (rf.requeued) log(`🔁 ${rf.requeued} ملف نصه فشل — رجع للقراية (محاولة تانية بعد ١٠ دقايق)`);
+      if (rf.final) log(`⛔ ${rf.final} ملف فشل نهائي بعد محاولتين`);
       const rq = await store.requeueEmptyText({ limit: 200 });
       if (rq.requeued) log(`♻️ ${rq.requeued} ملف متعلّم «خلص» ونصه صفر — رجع للطابور (باقي ${rq.left})`);
       if (rq.dead) log(`⛔ ${rq.dead} ملف نصه فضل صفر بعد محاولتين — اتعلّم فاشل بدل ما يفضل «خلص»`);

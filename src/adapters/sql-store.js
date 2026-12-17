@@ -374,6 +374,60 @@ export function createSqlStore(db, options = {}) {
     return res?.meta?.changes ?? 0;
   }
 
+  // ⚠️ ملف النص بتاعه فشل (تنزيل ناقص EMPTY_PART، أو zip تالف) بيفضل فاشل
+  // للأبد من غير ما حد يعيد محاولته، وبيتحسب في الطابور كأنه شغل جاري.
+  // بنعيد المحاولة مرتين بفاصل، وبعد كده بنعلّمه «فشل نهائي» بعلامة في
+  // extract_error عشان يبان في القايمة وميتحسبش شغل جاري.
+  async function retryFailedText({ limit = 100, maxTries = 2, gapSeconds = 600 } = {}) {
+    const cap = Math.max(1, Number(maxTries) || 2);
+    const gap = Math.max(0, Number(gapSeconds) || 0);
+    let tries = {};
+    try { tries = JSON.parse((await getSetting('text_retry_tries')) || '{}') || {}; } catch { tries = {}; }
+    const rows = await all(
+      `SELECT id, uid, extract_error FROM items
+        WHERE text_status = 'failed' AND COALESCE(extract_error, '') NOT LIKE 'final:%'
+        ORDER BY COALESCE(size, 0) ASC, id ASC LIMIT ?`,
+      Math.max(1, Number(limit) || 100),
+    );
+    let requeued = 0;
+    let final = 0;
+    for (const r of rows) {
+      const uid = String(r.uid);
+      const t = Number(tries[uid] || 0);
+      if (t >= cap) {
+        await run(
+          "UPDATE items SET extract_error = ?, updated_at = ? WHERE id = ?",
+          `final: ${String(r.extract_error || 'فشل').slice(0, 160)}`,
+          now(),
+          r.id,
+        );
+        final += 1;
+        continue;
+      }
+      await run(
+        `UPDATE items SET text_status = 'queued', extract_error = NULL, retry_after = ?, updated_at = ?
+          WHERE id = ?`,
+        now() + gap,
+        now(),
+        r.id,
+      );
+      tries[uid] = t + 1;
+      requeued += 1;
+    }
+    try { await setSetting('text_retry_tries', JSON.stringify(tries)); } catch { /* مش قاتل */ }
+    return { requeued, final };
+  }
+
+  // قايمة الفاشلين نهائي بأسمائهم وأحجامهم (للتقرير، مش للقراية).
+  async function finalTextFailed(limit = 100) {
+    return all(
+      `SELECT uid, title, size, ext, extract_error FROM items
+        WHERE text_status = 'failed' AND COALESCE(extract_error, '') LIKE 'final:%'
+        ORDER BY COALESCE(size, 0) DESC LIMIT ?`,
+      Math.max(1, Number(limit) || 100),
+    );
+  }
+
   async function retryByUid(uid) {
     const res = await run(
       `UPDATE items SET status = 'pending', attempts = 0, cursor = NULL,
@@ -1634,7 +1688,7 @@ export function createSqlStore(db, options = {}) {
 
   return {
     getSetting, setSetting, delSetting, claimOwner, getOwners, addOwner, delOwner,
-    addItem, getItem, itemByUniqueId, requeueExtract, doneSince, applySliceDone, archiveLeftovers, markOcr, markOcrSweep, ocrPending, saveClassification, deleteByUid, retryByUid, requeueEmptyText, reviveEmptyFailed,
+    addItem, getItem, itemByUniqueId, requeueExtract, doneSince, applySliceDone, archiveLeftovers, markOcr, markOcrSweep, ocrPending, saveClassification, deleteByUid, retryByUid, requeueEmptyText, reviveEmptyFailed, retryFailedText, finalTextFailed,
     claimNext, finishItem, reviveForRebuild, reviveTickFailed, rebuildSearchIndex, backfillChunks,
     searchCandidates, recent, listRecent, listByCategory, listReview,
     takeJobs, takeListingJobs, takeListedJobs, archivePending, markListedNonArchives, unreadForIndex, nudgeForIndex, ingestText, deferItem, setFileId, requeueTruncated, requeueArchiveFormatErrors, requeueCapped, requeueThinText, corpusMarked, unmarkCorpus, textCharsByUid,
