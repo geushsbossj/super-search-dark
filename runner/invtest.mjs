@@ -87,8 +87,11 @@ try {
         const like = pats.map(() => "LOWER(COALESCE(title,'')) LIKE ?").join(' OR ');
         const args = pats.map((p) => `%${p}%`);
         const tot = sdb.prepare(`SELECT count(*) AS n, COALESCE(SUM(size),0) AS b FROM items WHERE (${like}) AND COALESCE(text_status,'') <> 'excluded'`).get(...args);
-        const read = sdb.prepare(`SELECT count(*) AS n FROM items WHERE (${like}) AND COALESCE(text_status,'') = 'done'`).get(...args);
-        log(`🚫 هيتستبعد: ${n(tot.n)} ملف · ${(Number(tot.b) / 1e9).toFixed(2)} جيجا · منهم متقرا خلاص ${n(read.n)} (هيتساب)`);
+        const read = sdb.prepare(`SELECT count(*) AS n, COALESCE(SUM(size),0) AS b FROM items WHERE (${like}) AND COALESCE(text_status,'') = 'done'`).get(...args);
+        log(`🚫 هيتستبعد: ${n(tot.n)} ملف · ${(Number(tot.b) / 1e9).toFixed(2)} جيجا · منهم متقرا خلاص ${n(read.n)} (${(Number(read.b) / 1e9).toFixed(2)} جيجا، هيتساب)`);
+        // الطابور بعد الاستبعاد: ده الرقم اللي بيحدد الزمن الجديد.
+        const after = sdb.prepare(`SELECT count(*) AS n, COALESCE(SUM(size),0) AS b FROM items WHERE COALESCE(text_status,'') IN ('listed','queued') AND NOT (${like})`).get(...args);
+        log(`⏳ الطابور بعد الاستبعاد: ${n(after.n)} ملف · ${(Number(after.b) / 1e9).toFixed(2)} جيجا`);
         for (const r of sdb.prepare(`SELECT title, size, ext, COALESCE(text_status,'') AS st FROM items WHERE (${like}) AND COALESCE(text_status,'') <> 'excluded' ORDER BY COALESCE(size,0) DESC LIMIT 25`).all(...args)) {
           log(`      🚫 ${String(r.title || '').slice(0, 45)} · ${(Number(r.size) / 1073741824).toFixed(2)} جيجا · ${r.ext || '-'} · ${r.st}`);
         }
