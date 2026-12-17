@@ -757,6 +757,10 @@ export async function searchAndReply({ store, messenger, chatId, search = smartS
   }
   const quiet = Array.isArray(kinds) && kinds.includes('password');
   await messenger.sendText(chatId, quiet ? T.searchingQuiet() : T.searching(q));
+  // أول استعلام بعد تشغيل جديد: فهرس الكلمات/البصمات بيتحمّل هنا، مش عند
+  // بداية التشغيل. التحميل بياخد دقايق، فالبوت بيقول «بجهّز» ويبعت تقدّم
+  // بدل ما يسكت. الاستعلام الدافي بيعدّي من هنا في ميكروثانية.
+  try { await store.corpus?.beforeIndex?.(chatId); } catch { /* الفشل بيتقال في اللوج */ }
   const t0 = Date.now();
   // نطاق البحث = نطاق الفهرس. لو فيه قناة متثبتة، مفيش حاجة من براها بتظهر.
   const scope = await getScopeChat(store);

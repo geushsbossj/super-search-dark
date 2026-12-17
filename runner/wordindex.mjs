@@ -85,7 +85,7 @@ export function createWordIndexStore({ download = null, upload = null, list = nu
     if (m) versionOf.set(Number(m[1]), Math.max(versionOf.get(Number(m[1])) ?? -1, Number(m[2])));
   }
 
-  async function loadAll({ metaOnly = false } = {}) {
+  async function loadAll({ metaOnly = false, onProgress = null } = {}) {
     if (!download) return { blocks: 0, words: 0, pieces: 0 };
     const names = [];
     const ids = new Map();
@@ -123,6 +123,9 @@ export function createWordIndexStore({ download = null, upload = null, list = nu
         try {
           absorb(await download(ids.get(name) || name, name), name, metaOnly);
           got += 1;
+          // تقدّم التحميل: أول استعلام بعد تشغيل جديد بيستنى التحميل ده،
+          // فالبوت لازم يقول للمستخدم هو فين بدل ما يسكت.
+          try { if (onProgress) onProgress(got, pick.length); } catch { /* التقدّم مش قاتل */ }
         } catch (err) {
           log(`⚠️ فهرس الكلمات: ${name} مش مقروء — ${String(err?.message || err).slice(0, 100)}`);
         }

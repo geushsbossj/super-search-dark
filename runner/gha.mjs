@@ -724,25 +724,89 @@ async function main() {
     list: wiRelease.list,
     log: (m) => console.log(m),
   });
-  const wiReady = wiStore.loadAll({ metaOnly: String(process.env.CORPUS_SELECTIVE || '') !== '1' }).then((r) => {
-    log(`📚 فهرس كلمات: ${r.words} كلمة · ${r.pieces} قطعة من ${r.blocks} ملف`);
-    if (wiStore.truncated && wiStore.truncated()) {
-      // الخريطة وقفت عند السقف: الاختيار بيكمل بالبصمات، ولازم يبان في اللوج.
-      log(`⚠️ فهرس الكلمات: الخريطة وقفت عند ${wiStore.maxWords} كلمة — البصمات بتكمّل اختيار القطع`);
+  // ── تحميل الفهارس: عند أول استعلام، مش عند بداية التشغيل ──
+  // التحميل (فهرس كلمات + بصمات، ~٤.٥ جيجا) كان بياخد ~٧ دقايق في بداية كل
+  // تشغيل، وبيزاحم تنزيل الملفات على نفس خط الشبكة. بقى بيبدأ لما أول حاجة
+  // تحتاجه فعلًا (استعلام مستخدم، أو مسبار، أو تعبئة بصمات).
+  // ⚠️ الاستعلام الدافي ما بيدفعش أي حاجة: الـpromise خلص خلاص، وانتظاره
+  // ميكروثانية. أي بطء في الدافي بعد التغيير ده يعني إن فيه حاجة غلط.
+  let idxReady = null;
+  let idxChat = 0;
+  let idxStartedAt = 0;
+  const idxState = { wiGot: 0, wiTotal: 0, fpGot: 0, fpTotal: 0, lastPct: -1, lastAt: 0 };
+  const idxPct = () => {
+    const a = idxState.wiTotal ? idxState.wiGot / idxState.wiTotal : 0;
+    const b = idxState.fpTotal ? idxState.fpGot / idxState.fpTotal : 0;
+    return Math.max(0, Math.min(99, Math.round(((a + b) / 2) * 100)));
+  };
+  const idxTell = async (text) => {
+    const chat = idxChat;
+    if (!chat) return;
+    try { await messenger.sendText(chat, text); } catch { /* التقدّم مش قاتل */ }
+  };
+  const idxTick = () => {
+    const pct = idxPct();
+    const now = Date.now();
+    // تقدّم كل ٢٥٪ أو كل ٣٠ ثانية، أيهما أسبق. الرسالة بتتبعت مرة واحدة
+    // لكل خطوة، ومفيش رسالة لو التحميل خلص قبل ما يحتاج يقول حاجة.
+    if (pct - idxState.lastPct < 25 && now - idxState.lastAt < 30000) return;
+    idxState.lastPct = pct;
+    idxState.lastAt = now;
+    const sec = Math.round((now - idxStartedAt) / 1000);
+    idxTell(`⏳ بجهّز الفهرس… ${pct}٪ · ${sec} ثانية`);
+  };
+  const startIndexes = () => {
+    if (idxReady) return idxReady;
+    idxStartedAt = Date.now();
+    idxState.lastAt = idxStartedAt;
+    const wiP = wiStore.loadAll({
+      metaOnly: String(process.env.CORPUS_SELECTIVE || '') !== '1',
+      onProgress: (got, total) => { idxState.wiGot = got; idxState.wiTotal = total; idxTick(); },
+    }).then((r) => {
+      log(`📚 فهرس كلمات: ${r.words} كلمة · ${r.pieces} قطعة من ${r.blocks} ملف`);
+      if (wiStore.truncated && wiStore.truncated()) {
+        // الخريطة وقفت عند السقف: الاختيار بيكمل بالبصمات، ولازم يبان في اللوج.
+        log(`⚠️ فهرس الكلمات: الخريطة وقفت عند ${wiStore.maxWords} كلمة — البصمات بتكمّل اختيار القطع`);
+      }
+      return r;
+    }).catch((err) => {
+      log(`⚠️ فهرس الكلمات: التحميل فشل — ${String(err?.message || err).slice(0, 100)}`);
+      return { blocks: 0, words: 0, pieces: 0 };
+    });
+    const fpP = fpStore.loadAll({
+      onProgress: (got, total) => { idxState.fpGot = got; idxState.fpTotal = total; idxTick(); },
+    }).then((r) => {
+      log(`🧠 بصمات: ${r.pieces} قطعة من ${r.blocks} ملف`);
+      return r;
+    }).catch((err) => {
+      log(`⚠️ بصمات: التحميل فشل — ${String(err?.message || err).slice(0, 100)}`);
+      return { blocks: 0, pieces: 0 };
+    });
+    idxReady = Promise.all([wiP, fpP]).then(([a, b]) => ({ wi: a, fp: b }));
+    return idxReady;
+  };
+  // بينتظر التحميل. لو جاي من استعلام مستخدم (chatId)، بيقول الأول إنه بيجهّز
+  // ويبعت تقدّم، عشان أول استعلام بعد تشغيل جديد ما يبانش معلّق.
+  const ensureIndexes = async ({ chatId = 0 } = {}) => {
+    const fresh = !idxReady;
+    if (chatId) idxChat = Number(chatId) || 0;
+    if (fresh) {
+      if (chatId) {
+        await idxTell('⏳ أول استعلام بعد تشغيل جديد — بجهّز الفهرس (تحميل ~٤.٥ جيجا، بياخد ~٧ دقايق). هبعتلك تقدّم لحد ما يخلص.');
+      }
+      startIndexes();
     }
-    return r;
-  }).catch((err) => {
-    log(`⚠️ فهرس الكلمات: التحميل فشل — ${String(err?.message || err).slice(0, 100)}`);
-    return { blocks: 0, words: 0, pieces: 0 };
-  });
-
-  const fpReady = fpStore.loadAll().then((r) => {
-    log(`🧠 بصمات: ${r.pieces} قطعة من ${r.blocks} ملف`);
-    return r;
-  }).catch((err) => {
-    log(`⚠️ بصمات: التحميل فشل — ${String(err?.message || err).slice(0, 100)}`);
-    return { blocks: 0, pieces: 0 };
-  });
+    const t0 = Date.now();
+    await idxReady;
+    // رقم مقاس: كام من زمن أول استعلام كان تحميل فهارس. الدافي بيطلع صفر هنا.
+    const waited = Date.now() - t0;
+    if (waited > 1000) log(`⏱️ انتظار الفهارس: ${(waited / 1000).toFixed(1)} ث (التحميل بدأ ${Math.round((t0 - idxStartedAt) / 1000)} ث قبل كده)`);
+    if (idxChat && Date.now() - t0 > 3000) {
+      await idxTell(`✅ الفهرس جاهز (${Math.round((Date.now() - idxStartedAt) / 1000)} ثانية) — بكمّل البحث`);
+      idxChat = 0;
+    }
+    return idxReady;
+  };
 
   const corpus = createCorpus({
     dir: process.env.CORPUS_DIR || '/tmp/reven-corpus',
@@ -770,6 +834,8 @@ async function main() {
   // دقيقتين، وفي الدقيقتين دول البوت كان أصمّ ومحدش بياخد رد. التحميل بيكمل
   // في الخلفية، والسحب والرد بيبدأوا على طول.
   corpusRef.value = corpus;
+  // اختيار القطع (ensurePiecesFor) والتعبئة بيستنوا تحميل الفهارس من هنا.
+  corpus.setBeforeIndex((chatId) => ensureIndexes({ chatId: Number(chatId) || 0 }));
   // تعبئة بصمات القطع القديمة: في الخلفية ورا البوت، عدد محدود في التشغيل،
   // وبتكمل من حيث وقفت. القطعة بتتنزّل في ملف مؤقت (مش مسارها) عشان ما
   // نقراش نص نصّه مكتوب لو كانت بتتنزّل.
@@ -783,7 +849,7 @@ async function main() {
   if (missingMode) {
     try {
       const mp = await import('./missing-pieces.mjs');
-      await wiReady;
+      await ensureIndexes();
       const assets = (await relStore.list()) || [];
       const assetNames = assets.map((a) => String(a.name));
       const items = await store.itemsForDiagnostics(5000);
@@ -901,8 +967,7 @@ async function main() {
   // أي تنزيل زيادة، عشان البحث ياخد كل الخط.
   if (FP_BUILD && !SLICE) {
     (async () => {
-      await fpReady;
-      await wiReady;
+      await ensureIndexes();
       let done = 0;
       buildState.active = true;
       buildState.left = 1;
@@ -1073,7 +1138,7 @@ async function main() {
       // دقايق) وقبل ما الكوربس يفتح ولا قطعة، فطبع صفر على كلمة موجودة في
       // الفهرس — والرقم كان بيوصف المسبار مش البحث. القاعدة: استنى الفهارس،
       // واطبع لو ما خلصتش، واطبع كام قطعة مفتوحة قبل أي استعلام.
-      const idx = await awaitIndexes([wiReady, fpReady], { log });
+      const idx = await awaitIndexes([ensureIndexes()], { log });
       if (!idx.ready) log('⚠️ مسبار البحث: الفهارس ما خلصتش تحميل — الأرقام دي مش نهائية');
       try { await corpusLoading; } catch { /* الفشل بيتقال في اللوج */ }
       log(`مسبار البحث: ${queries.length} كلمة · قطع مفتوحة قبل أي استعلام ${corpus.stats().segments}`);
@@ -1768,7 +1833,7 @@ async function main() {
       if (!latencyTested && String(env.LATENCY_SELFTEST || '').trim()) {
         latencyTested = true;
         try {
-          await awaitIndexes([wiReady, fpReady], { log });
+          await awaitIndexes([ensureIndexes()], { log });
           // الكوربس نفسه لازم يكون اتحمّل: القياس على كوربس نصّه محمّل بيدي
           // رقم سريع وكدّاب — نفس الغلطة اللي مسبار البحث القديم عملها.
           try { await corpusLoading; } catch { /* الفشل بيتقال في اللوج */ }
@@ -1897,7 +1962,7 @@ async function main() {
           // ما يقيس. النسخة القديمة كانت بتقيس على القطع اللي اتحمّلت صدفة،
           // فطلعت صفر على كلمة موجودة في الفهرس، والرقم كان بيوصف المسبار.
           // القياس يستنى فهارس الكلمات والبصمات: من غير كده بيقيس فهرس فاضي.
-          await awaitIndexes([wiReady, fpReady], { log });
+          await awaitIndexes([ensureIndexes()], { log });
           await probeSearch(store.corpus, q, { log });
           }
         } catch (err) {

@@ -40,7 +40,7 @@ export function createFingerprintStore({ download = null, upload = null, list = 
   // التحميل: بنسأل الريل عن ملفات البصمات كلها. البلوكات مش متسلسلة (بلوك
   // جديد بيبدأ من رقم القطعة اللي اتقفلت)، فالسؤال بالترتيب كان بيقف عند أول
   // رقم ناقص ويرجع صفر.
-  async function loadAll() {
+  async function loadAll({ onProgress = null } = {}) {
     if (!download) return { blocks: 0, pieces: 0 };
     const names = [];
     const ids = new Map();
@@ -84,6 +84,7 @@ export function createFingerprintStore({ download = null, upload = null, list = 
           try {
             absorb(await download(ids.get(name), name), name);
             blocks += 1;
+            try { if (onProgress) onProgress(blocks, pick.length); } catch { /* التقدّم مش قاتل */ }
           } catch (err) {
             log(`⚠️ بصمات: ${name} مش مقروء — ${String(err?.message || err).slice(0, 100)}`);
           }

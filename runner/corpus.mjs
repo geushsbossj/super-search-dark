@@ -101,8 +101,17 @@ export function createCorpus({
   // بيخلّي أي فقد جاي معروف بدل ما يحتاج تحقيق: المانيڤست بيقول القطعة
   // وحجمها، والخريطة دي بتقول اللي كان جواها.
   onPiece = null,
+  // بيتنادى قبل أي حاجة بتقرا فهرس الكلمات/البصمات (اختيار القطع والتعبئة).
+  // الفهرس بقى بيتحمّل عند أول استعلام مش عند بداية التشغيل، فالمكان ده هو
+  // اللي بيوقّف الشغل لحد ما التحميل يخلص.
+  beforeIndex = null,
   log = () => {},
 } = {}) {
+  let beforeIndexHook = beforeIndex;
+  const needIndex = async (chatId = 0) => {
+    if (!beforeIndexHook) return;
+    try { await beforeIndexHook(chatId); } catch (err) { log(`⚠️ تحميل الفهارس: ${String(err?.message || err).slice(0, 100)}`); }
+  };
   mkdirSync(dir, { recursive: true });
 
   /** @type {{n:number, db:any, path:string, items:number, bytes:number}[]} */
@@ -517,6 +526,9 @@ export function createCorpus({
 
   async function fpBackfill({ limit = 40, parallel = 1, noDownload = false, openOnly = false } = {}) {
     if (!fpStore) return { done: 0, left: 0, total: 0 };
+    // ⚠️ قبل ما نحسب «القطع الناقصة»: على فهرس غير محمّل كل القطع بتبان
+    // ناقصة، والتعبئة بتحسب البصمات من الأول وتحفظ فوق الفهرس الحقيقي.
+    await needIndex();
     // ⚠️ القطعة بتتنزّل في ملف مؤقت باسم مختلف عن ملف القطعة الحقيقي. لو
     // بصمناها في مسارها وهي بتتنزّل (التحميل بيكتب نفس الملف)، بنقرا نص
     // ناقص، والبصمة الناقصة بتقول "الكلمة مش هنا" وهي موجودة.
@@ -829,6 +841,9 @@ export function createCorpus({
   }
 
   async function ensurePiecesFor(tokens = [], { budget = SEL_BUDGET, maxPieces = MAX_PIECES, maxBytes = MAX_BYTES, deadlineMs = 0, noWait = false } = {}) {
+    // الفهرس لازم يكون محمّل قبل الاختيار: على فهرس فاضي كل قطعة بتبان
+    // «مش فيها الكلمة»، والنتيجة صفر كدّاب.
+    await needIndex();
     const deadline = Number(deadlineMs) > 0 ? Date.now() + Number(deadlineMs) : 0;
     if (!SELECTIVE || (!fpStore && !wiStore) || !download) return { opened: 0, candidates: 0, bytes: 0 };
     // كلمات البحث اللي البصمة تعرف تجاوب عليها. اللي مش موجود في البصمة
@@ -1384,5 +1399,7 @@ export function createCorpus({
     return { added: true, lines: total, segments: made.length };
   }
 
-  return { load, add, addSharded, addShardedFromPath, close, flush, search, ensurePiecesFor, fpBackfill, loadState: () => ({ done: loadDone, segments: segments.length }), stats, totals, knownUids, uidChars, bumpUidChars, counts, hydrateCounts, files, has, _segments: segments, _dir: dir };
+  return { load, add, addSharded, addShardedFromPath, close, flush, search, ensurePiecesFor, fpBackfill,
+    beforeIndex: needIndex,
+    setBeforeIndex: (fn) => { beforeIndexHook = fn; }, loadState: () => ({ done: loadDone, segments: segments.length }), stats, totals, knownUids, uidChars, bumpUidChars, counts, hydrateCounts, files, has, _segments: segments, _dir: dir };
 }
