@@ -588,6 +588,13 @@ async function main() {
       // تراجع مرة واحدة عن تعليم «فاشل» اللي حصل بالغلط من أول نسخة من الحارس.
       const rv = await store.reviveEmptyFailed();
       if (rv) log(`↩️ ${rv} ملف كان متعلّم فاشل بسبب عدّاد غلط — رجع للطابور بمحاولة نظيفة`);
+      // قوايم اللوجين المسروقة: استبعاد بالاسم قبل أي إعادة محاولة.
+      const LEAK_PATTERNS = String(process.env.EXCLUDE_PATTERNS
+        || 'vidar,lumma,stealc,redline,ulp,instagram,whatsapp,fsbtool,telegram_1_billion,telegram-iran')
+        .split(',').map((x) => x.trim()).filter(Boolean);
+      const ex = await store.excludeText({ patterns: LEAK_PATTERNS });
+      if (ex.excluded) log(`🚫 ${ex.excluded} ملف مستبعد (قوايم مسروقة) — خرج من الطابور`);
+      if (ex.alreadyRead) log(`🚫 منهم ${ex.alreadyRead} ملف كان اتقرا خلاص (مش هتمسح حاجة من غير أمر)`);
       // الفاشل في النص (تنزيل ناقص أو zip تالف) بيرجع للقراية مرتين بفاصل،
       // وبعدها «فشل نهائي» عشان ما يفضلش شغل جاري وهمي في الطابور.
       const rf = await store.retryFailedText({ limit: 100, maxTries: 2, gapSeconds: 600 });

@@ -418,6 +418,37 @@ export function createSqlStore(db, options = {}) {
     return { requeued, final };
   }
 
+  // ⚠️ ملفات قوايم اللوجين المسروقة (vidar/lumma/stealc/redline/ULP/…) مش
+  // داخلين الفهرس خالص: بتتعلّم «مستبعد» وتخرج من الطابور، ومش بتتعاد محاولتها.
+  // الاستبعاد على الاسم بس — مفيش أي فتح أو تحليل للمحتوى.
+  async function excludeText({ patterns = [] } = {}) {
+    const pats = (patterns || []).map((p) => String(p || '').toLowerCase()).filter(Boolean);
+    if (!pats.length) return { excluded: 0, alreadyRead: 0 };
+    const like = pats.map(() => "LOWER(COALESCE(title, '')) LIKE ?").join(' OR ');
+    const args = pats.map((p) => `%${p}%`);
+    const res = await run(
+      `UPDATE items SET text_status = 'excluded', extract_error = 'excluded: قايمة مسروقة', updated_at = ?
+        WHERE (${like}) AND COALESCE(text_status, '') NOT IN ('done', 'excluded')`,
+      now(),
+      ...args,
+    );
+    const left = await first(
+      `SELECT count(*) AS n FROM items WHERE (${like}) AND COALESCE(text_status, '') = 'done'`,
+      ...args,
+    );
+    return { excluded: res?.meta?.changes ?? 0, alreadyRead: Number(left?.n || 0) };
+  }
+
+  // قايمة المستبعدين بالأسماء والأحجام (للتقرير).
+  async function excludedList(limit = 200) {
+    return all(
+      `SELECT uid, title, size, ext FROM items
+        WHERE COALESCE(text_status, '') = 'excluded'
+        ORDER BY COALESCE(size, 0) DESC LIMIT ?`,
+      Math.max(1, Number(limit) || 200),
+    );
+  }
+
   // قايمة الفاشلين نهائي بأسمائهم وأحجامهم (للتقرير، مش للقراية).
   async function finalTextFailed(limit = 100) {
     return all(
@@ -1688,7 +1719,7 @@ export function createSqlStore(db, options = {}) {
 
   return {
     getSetting, setSetting, delSetting, claimOwner, getOwners, addOwner, delOwner,
-    addItem, getItem, itemByUniqueId, requeueExtract, doneSince, applySliceDone, archiveLeftovers, markOcr, markOcrSweep, ocrPending, saveClassification, deleteByUid, retryByUid, requeueEmptyText, reviveEmptyFailed, retryFailedText, finalTextFailed,
+    addItem, getItem, itemByUniqueId, requeueExtract, doneSince, applySliceDone, archiveLeftovers, markOcr, markOcrSweep, ocrPending, saveClassification, deleteByUid, retryByUid, requeueEmptyText, reviveEmptyFailed, retryFailedText, finalTextFailed, excludeText, excludedList,
     claimNext, finishItem, reviveForRebuild, reviveTickFailed, rebuildSearchIndex, backfillChunks,
     searchCandidates, recent, listRecent, listByCategory, listReview,
     takeJobs, takeListingJobs, takeListedJobs, archivePending, markListedNonArchives, unreadForIndex, nudgeForIndex, ingestText, deferItem, setFileId, requeueTruncated, requeueArchiveFormatErrors, requeueCapped, requeueThinText, corpusMarked, unmarkCorpus, textCharsByUid,
