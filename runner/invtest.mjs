@@ -81,6 +81,10 @@ try {
       for (const r of sdb.prepare("SELECT COALESCE(extract_error,'') AS e, count(*) AS n, COALESCE(SUM(size),0) AS b FROM items WHERE text_status='failed' GROUP BY e ORDER BY n DESC LIMIT 6").all()) {
         log(`   ❌ نص فشل: ${n(r.n)} ملف (${(Number(r.b) / 1e9).toFixed(1)} جيجا): ${String(r.e || '-').slice(0, 80)}`);
       }
+      // قايمة الفاشلين بأسمائهم وأحجامهم — للتقرير للأب، مش للقراية.
+      const bad = sdb.prepare("SELECT title, size, ext, COALESCE(extract_error,'') AS e FROM items WHERE text_status='failed' ORDER BY COALESCE(size,0) DESC LIMIT 60").all();
+      log(`   📋 الفاشلون (${n(bad.length)} في القايمة):`);
+      for (const r of bad) log(`      • ${String(r.title || '').slice(0, 45)} · ${(Number(r.size) / 1073741824).toFixed(2)} جيجا · ${r.ext || '-'} · ${String(r.e || '').slice(0, 50)}`);
       const w = sdb.prepare("SELECT count(*) AS n FROM items WHERE status='working'").get().n;
       const big = sdb.prepare("SELECT title, size, text_status FROM items WHERE COALESCE(text_status,'') IN ('listed','queued') ORDER BY size DESC LIMIT 3").all();
       log(`   🏗️ شغال دلوقتي: ${n(w)} ملف · أكبر ٣ مستنيين: ${big.map((x) => `${(Number(x.size) / 1e9).toFixed(1)}ج ${x.text_status}`).join(' · ')}`);
