@@ -76,6 +76,15 @@ try {
       const tot = sdb.prepare("SELECT count(*) AS n, COALESCE(SUM(size),0) AS b FROM items WHERE COALESCE(text_status,'') IN ('listed','queued')").get();
       log(`   ⏳ الإجمالي: ${n(tot.n)} ملف · ${(Number(tot.b) / 1e9).toFixed(1)} جيجا`);
     } catch (err) { log(`⚠️ حساب الباقي فشل: ${String(err?.message || err).slice(0, 80)}`); }
+    // أسباب فشل النص: الرقم لوحده مش كفاية.
+    try {
+      for (const r of sdb.prepare("SELECT COALESCE(extract_error,'') AS e, count(*) AS n, COALESCE(SUM(size),0) AS b FROM items WHERE text_status='failed' GROUP BY e ORDER BY n DESC LIMIT 6").all()) {
+        log(`   ❌ نص فشل: ${n(r.n)} ملف (${(Number(r.b) / 1e9).toFixed(1)} جيجا): ${String(r.e || '-').slice(0, 80)}`);
+      }
+      const w = sdb.prepare("SELECT count(*) AS n FROM items WHERE status='working'").get().n;
+      const big = sdb.prepare("SELECT title, size, text_status FROM items WHERE COALESCE(text_status,'') IN ('listed','queued') ORDER BY size DESC LIMIT 3").all();
+      log(`   🏗️ شغال دلوقتي: ${n(w)} ملف · أكبر ٣ مستنيين: ${big.map((x) => `${(Number(x.size) / 1e9).toFixed(1)}ج ${x.text_status}`).join(' · ')}`);
+    } catch (err) { log(`⚠️ أسباب فشل النص فشلت: ${String(err?.message || err).slice(0, 80)}`); }
     // إيه حالة النص للملفات اللي نصها صفر: مفيش نص اتقرا؟ ولا استخراج فشل؟
     try {
       for (const r of sdb.prepare("SELECT COALESCE(text_status,'') AS s, COALESCE(status,'') AS st, count(*) AS n FROM items WHERE COALESCE(text_chars,0)=0 GROUP BY s, st ORDER BY n DESC").all()) {
