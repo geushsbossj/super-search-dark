@@ -25,6 +25,8 @@ export function createFingerprintStore({ download = null, upload = null, list = 
   let maxBlock = -1;
   // اتحمّل من الريلز في التشغيل ده؟ الحفظ بيتقفل لو لأ (شوف save).
   let loadedFromRelease = false;
+  const failedBlocks = new Set();
+  let listOk = true;
   const versionOf = new Map(); // block → أعلى رقم نسخة شفناه
 
   function absorb(buf, label) {
@@ -55,6 +57,7 @@ export function createFingerprintStore({ download = null, upload = null, list = 
           ids.set(a.name, a.asset);
         }
       } catch (err) {
+        listOk = false;
         log(`⚠️ بصمات: قايمة الملفات فشلت — ${String(err?.message || err).slice(0, 100)}`);
       }
     }
@@ -88,6 +91,8 @@ export function createFingerprintStore({ download = null, upload = null, list = 
             blocks += 1;
             try { if (onProgress) onProgress(blocks, pick.length); } catch { /* التقدّم مش قاتل */ }
           } catch (err) {
+            const mm = nameRe.exec(name);
+            if (mm) failedBlocks.add(Number(mm[1]));
             log(`⚠️ بصمات: ${name} مش مقروء — ${String(err?.message || err).slice(0, 100)}`);
           }
         }
@@ -115,7 +120,7 @@ export function createFingerprintStore({ download = null, upload = null, list = 
         }
       }
     }
-    loadedFromRelease = true;
+    loadedFromRelease = listOk;
     return { blocks, pieces: byPiece.size };
   }
 
@@ -142,6 +147,10 @@ export function createFingerprintStore({ download = null, upload = null, list = 
     if (!upload || !dirty.size) return 0;
     let n = 0;
     for (const block of [...dirty].sort((a, b) => a - b)) {
+      if (failedBlocks.has(block)) {
+        log(`⚠️ بصمات: بلوك ${block} ما اتحملش — مش هيتحفظ فوق نسخة الريلز`);
+        continue;
+      }
       const obj = {};
       for (const [piece, buf] of byPiece) if (Math.floor(piece / FP_BLOCK) === block) obj[piece] = buf.toString('base64');
       const gz = gzipSync(Buffer.from(JSON.stringify(obj), 'utf8'));

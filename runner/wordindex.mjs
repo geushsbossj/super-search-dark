@@ -42,6 +42,10 @@ export function createWordIndexStore({ download = null, upload = null, list = nu
   let wordCount = 0;
   // اتحمّل من الريلز في التشغيل ده؟ الحفظ بيتقفل لو لأ (شوف save).
   let loadedFromRelease = false;
+  // بلوكات فشل تحميلها: الحفظ عليها ممنوع، لأن نسخة الريلز فيها قطع مش في
+  // الذاكرة، والكتابة فوقها بتشيلهم.
+  const failedBlocks = new Set();
+  let listOk = true;
   // ⚠️ السقف: أقل من سقف V8 بكتير، ومحسوب من الذاكرة المتاحة فعلاً مش رقم
   // ثابت. كل مدخل كلمة ~١٨٠ بايت (مقاس في test/wordindex-mem)، وبناخد ٣٥٪
   // من اللي فاضي في الكومة — فالتشغيل ما يموتش وهو بيبني الفهرس.
@@ -99,6 +103,8 @@ export function createWordIndexStore({ download = null, upload = null, list = nu
           ids.set(a.name, a.asset);
         }
       } catch (err) {
+        // من غير القايمة إحنا مش عارفين إيه الموجود على الريلز، فالحفظ بيتقفل.
+        listOk = false;
         log(`⚠️ فهرس الكلمات: قايمة الملفات فشلت — ${String(err?.message || err).slice(0, 100)}`);
       }
     }
@@ -129,12 +135,14 @@ export function createWordIndexStore({ download = null, upload = null, list = nu
           // فالبوت لازم يقول للمستخدم هو فين بدل ما يسكت.
           try { if (onProgress) onProgress(got, pick.length); } catch { /* التقدّم مش قاتل */ }
         } catch (err) {
+          const mm = nameRe.exec(name);
+          if (mm) failedBlocks.add(Number(mm[1]));
           log(`⚠️ فهرس الكلمات: ${name} مش مقروء — ${String(err?.message || err).slice(0, 100)}`);
         }
       }
     });
     await Promise.all(workers);
-    loadedFromRelease = true;
+    loadedFromRelease = listOk;
     return { blocks: got, words: wordCount, pieces: pieces.size };
   }
 
@@ -190,6 +198,10 @@ export function createWordIndexStore({ download = null, upload = null, list = nu
     if (!upload || !dirty.size) return 0;
     let n = 0;
     for (const block of [...dirty].sort((a, b) => a - b)) {
+      if (failedBlocks.has(block)) {
+        log(`⚠️ فهرس الكلمات: بلوك ${block} ما اتحمّلش — مش هيتحفظ فوق نسخة الريلز`);
+        continue;
+      }
       const map = blocks.get(block);
       if (!map) { dirty.delete(block); continue; }
       const obj = {};

@@ -5,6 +5,7 @@
 // ٣) مسار الرد الحقيقي (searchAndReply) بينادي التحميل، وبيرتّب الرسائل:
 //    «بفتّش» الأول، وبعدين التجهيز، وبعدين النتيجة.
 import { mkdtempSync, rmSync } from 'node:fs';
+import { gzipSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createMemoryStore } from './memory-store.mjs';
@@ -105,6 +106,22 @@ try {
     fp.set(7, Buffer.from([1, 2, 3]));
     const n2 = await fp.save();
     ok('البصمات ما اتحفظتش قبل التحميل', n2 === 0 && fpUp.length === 0, `${n2} · ${fpUp.length}`);
+
+    // بلوك فشل تحميله: الحفظ عليه ممنوع حتى بعد التحميل.
+    const up3 = [];
+    const wi3 = createWordIndexStore({
+      upload: async (n) => { up3.push(n); return { asset: n }; },
+      // الأسماء بنفس شكل الريلز الحقيقي: wiw1-0000-0.json.gz
+      list: async () => [{ name: 'wiw1-0000-0.json.gz', asset: 'a1' }, { name: 'wiw1-0001-0.json.gz', asset: 'a2' }],
+      download: async (asset) => { if (asset === 'a2') throw new Error('blocked'); return gzipSync(Buffer.from('{}')); },
+      log: () => {},
+    });
+    await wi3.loadAll();
+    // القطعة ٢٠ بتحسب على بلوك ١ (اللي فشل تحميله)، والقطعة ٦٠ على بلوك ٣.
+    wi3.addPiece(20, ['كورس']);
+    wi3.addPiece(60, ['مونتاج']);
+    const n3b = await wi3.save();
+    ok('البلوك اللي ما اتحمّلش ما بيتحفظش', n3b === 1 && up3.length === 1 && /0003/.test(up3[0]), `${n3b} · ${up3.join(',')}`);
 
     // وبعد التحميل (حتى لو فاضي) الحفظ بيمشي عادي.
     await wi.loadAll();
