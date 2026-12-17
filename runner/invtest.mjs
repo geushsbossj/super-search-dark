@@ -119,6 +119,12 @@ try {
       log(`🕳️ مقارنة الكوربس (${n(Object.keys(uids).length)} ملف في الأرقام المحفوظة بس): ${n(gapZero)} عنده نص في الكوربس والداتابيز صفر · ${n(gapPartial)} أقل من نصه · ${n(noText)} مفيش له نص أصلاً`);
     } catch (err) { log(`⚠️ مقارنة الكوربس فشلت: ${String(err?.message || err).slice(0, 90)}`); }
   } catch (err) { log(`⚠️ تشخيص الحالات فشل: ${String(err?.message || err).slice(0, 90)}`); }
+  // أرقام الإثبات: كل حالات النص (بما فيها excluded والفاضي) + حجم ملف الداتابيز بالبايت.
+  try {
+    const rows = sdb.prepare("SELECT COALESCE(NULLIF(text_status,''),'(فاضي)') AS s, count(*) AS n FROM items GROUP BY s ORDER BY n DESC").all();
+    log(`📋 حالات النص: ${rows.map((r) => `${r.s}=${r.n}`).join(' · ')}`);
+    log(`💾 حجم الداتابيز: ${n(statSync('/tmp/state.db').size)} بايت (${(statSync('/tmp/state.db').size / 1048576).toFixed(2)} ميجا)`);
+  } catch (err) { log(`⚠️ أرقام الإثبات فشلت: ${String(err?.message || err).slice(0, 80)}`); }
   sdb.close();
 } catch (err) {
   log(`⚠️ الداتابيز ما اتحمّلتش: ${String(err?.message || err).slice(0, 120)}`);
