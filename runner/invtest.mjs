@@ -92,8 +92,14 @@ try {
         // الطابور بعد الاستبعاد: ده الرقم اللي بيحدد الزمن الجديد.
         const after = sdb.prepare(`SELECT count(*) AS n, COALESCE(SUM(size),0) AS b FROM items WHERE COALESCE(text_status,'') IN ('listed','queued') AND NOT (${like})`).get(...args);
         log(`⏳ الطابور بعد الاستبعاد: ${n(after.n)} ملف · ${(Number(after.b) / 1e9).toFixed(2)} جيجا`);
-        for (const r of sdb.prepare(`SELECT title, size, ext, COALESCE(text_status,'') AS st FROM items WHERE (${like}) AND COALESCE(text_status,'') <> 'excluded' ORDER BY COALESCE(size,0) DESC LIMIT 25`).all(...args)) {
-          log(`      🚫 ${String(r.title || '').slice(0, 45)} · ${(Number(r.size) / 1073741824).toFixed(2)} جيجا · ${r.ext || '-'} · ${r.st}`);
+        // كل عائلة لوحدها: كام ملف، وكام لسه ما اتقراش.
+        for (const pat of pats) {
+          const one = sdb.prepare("SELECT count(*) AS n, COALESCE(SUM(CASE WHEN COALESCE(text_status,'')='done' THEN 1 ELSE 0 END),0) AS d, COALESCE(SUM(size),0) AS b FROM items WHERE LOWER(COALESCE(title,'')) LIKE ?").get(`%${pat}%`);
+          if (Number(one.n)) log(`      📁 ${pat}: ${n(one.n)} ملف · ${n(one.d)} متقرا · ${(Number(one.b) / 1e9).toFixed(2)} جيجا`);
+        }
+        log('      ——— كل ملف لسه ما اتقراش وهيتستبعد ———');
+        for (const r of sdb.prepare(`SELECT title, size, ext, COALESCE(text_status,'') AS st FROM items WHERE (${like}) AND COALESCE(text_status,'') NOT IN ('excluded','done') ORDER BY COALESCE(size,0) DESC LIMIT 200`).all(...args)) {
+          log(`      🚫 ${String(r.title || '').slice(0, 50)} · ${(Number(r.size) / 1073741824).toFixed(2)} جيجا · ${r.ext || '-'} · ${r.st}`);
         }
       } catch (err) { log(`⚠️ حساب المستبعدين فشل: ${String(err?.message || err).slice(0, 80)}`); }
       // قايمة الفاشلين بأسمائهم وأحجامهم — للتقرير للأب، مش للقراية.
