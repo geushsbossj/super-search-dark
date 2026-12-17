@@ -1367,9 +1367,23 @@ async function main() {
   // بياخد ثواني، والتزامن المنخفض كان بيخلي الطابور يمشي بملفين في المرة.
   // المالك طلب فهرسة أسرع: الفهرسة بتاخد ٣ عمّال. البناء بيمشي على القطع
   // اللي التحميل فتحها بس، فمش بينافسها على التنزيل.
-  const extractConcurrency = String(env.CORPUS_BUILD_OPEN_ONLY || '') === '1'
+  let extractConcurrency = String(env.CORPUS_BUILD_OPEN_ONLY || '') === '1'
     ? Math.max(1, Number(env.EXTRACT_CONCURRENCY || 3))
     : Math.max(1, Number(env.EXTRACT_CONCURRENCY || 2));
+  // ⚠️ حارس الذاكرة: التشغيلات كانت بتموت لما الرام تقرب تخلص (١٢.٧ من ١٥.٧
+  // جيجا). القاعدة من المالك: أول ما الذروة تعدّي ١١ جيجا ارجع لعامل واحد
+  // على طول من غير سؤال. بنقيس RSS قبل كل لفّة استخراج وننزّل العدد.
+  const MEM_LIMIT_MB = Math.max(1024, Number(env.MEM_LIMIT_MB || 11264));
+  let memPeakMb = 0;
+  function guardMemory() {
+    const rssMb = Math.round(process.memoryUsage().rss / 1048576);
+    if (rssMb > memPeakMb) memPeakMb = rssMb;
+    if (rssMb > MEM_LIMIT_MB && extractConcurrency > 1) {
+      extractConcurrency = 1;
+      log(`🧯 الذاكرة ${rssMb} ميجا عدّت السقف (${MEM_LIMIT_MB}) — نزّلت الاستخراج لعامل واحد · الذروة ${memPeakMb}`);
+    }
+    return rssMb;
+  }
   const cycleEvery = Number(env.WORK_CYCLE_SECONDS || 30) * 1000;
   let cycling = false;
   let slicesLogged = false;
@@ -1546,6 +1560,7 @@ async function main() {
         if (pauseIndex) break;
         // السقف هنا كمان: ما نبدأش ملف جديد بعد آخر اللحظات، عشان التشغيل
         // يقف في وقته ويبعت اللي بعده بدل ما يتقتل في نص الشغل.
+        guardMemory();
         const done = await extractionPass(extractLimit, extractConcurrency, { deadline: until });
         exTotal += done;
         if (!done) break;
