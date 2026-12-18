@@ -47,6 +47,9 @@ on:
       latency_selftest:
         description: '1 = قياس زمن الرد مرة واحدة في التشغيل (سيبها فاضية في التشغيل العادي)'
         required: false
+      pause_extract:
+        description: '1 = وقّف سحب ملفات الاستخراج (البوت بيفضل شغال) · 0 = رجّعه. القيمة بتتحفظ وتفضل للتشغيلات اللي بعدها.'
+        required: false
       cache_probe:
         description: '1 = قياس كاش ١ جيجا (مؤقت، سيبها فاضية بعد ما الرقم يتسجل)'
         required: false
@@ -256,6 +259,8 @@ jobs:
           # مؤقت: قياس زمن الرد مرة واحدة في التشغيل. بيتشال من هنا بعد ما الرقم
           # يتسجل، زي ما اتعمل مع SEARCH_SELFTEST فوق.
           LATENCY_SELFTEST: ${{ inputs.latency_selftest || '1' }}
+          # إيقاف/تشغيل سحب ملفات الاستخراج. فاضي = سيب المحفوظ زي ما هو.
+          EXTRACT_PAUSE: ${{ inputs.pause_extract || '' }}
           # سقف القياس بس (الشات ليه سقفه من الكود). فاضي = الافتراضي ٦٠.
           CORPUS_SEARCH_PIECES: ${{ inputs.search_pieces || '' }}
           # ── البحث لازم يشوف الفهرس كله، مش اللي اتحمّل صدفة ──

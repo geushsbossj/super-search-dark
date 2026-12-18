@@ -962,6 +962,19 @@ async function main() {
   // بحاجة صريحة (CORPUS_PAUSE_INDEX=1). قبل كده، أي تشغيل بيبدأ لوحده بعد
   // موت كان بيرجع لوضع وقف الفهرسة من غير ما حد يطلبه.
   let pauseIndex = String(process.env.CORPUS_PAUSE_INDEX || '') === '1';
+  // ── إيقاف سحب الملفات من غير ما نلمس معنى «مقروء» ──
+  // البوت بيفضل شغال (بحث، زر، ردود، نبضة)، بس الطابور بيتساب مكانه بالظبط
+  // زي ما هو: مفيش تعليم مستبعد ومفيش تغيير في معنى القراية.
+  // القيمة بتتحفظ في الداتابيز عشان تفضل لكل التشغيلات اللي بعدها، وبتتغيّر
+  // بمدخل pause_extract على الوركفلو (1 = وقّف، 0 = رجّع).
+  try {
+    const want = String(process.env.EXTRACT_PAUSE || '').trim();
+    if (want === '1' || want === '0') await store.setSetting('extract_pause', want);
+    if (String((await store.getSetting('extract_pause')) || '') === '1') {
+      pauseIndex = true;
+      log('⏸ الاستخراج موقوف (extract_pause=1) — الطابور زي ما هو، وباقي وظايف البوت شغالة');
+    }
+  } catch { /* مش قاتل */ }
   const PAUSE_INDEX = pauseIndex;
   // البناء بيمشي على القطع اللي التحميل فتحها بس، والفهرسة شغالة عادي في نفس
   // الوقت — من غير تنزيل زيادة للبناء يزنق على تنزيل الملفات.
