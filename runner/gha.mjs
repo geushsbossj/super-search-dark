@@ -860,6 +860,35 @@ async function main() {
   // ── تشخيص اللي ضاع من الفهرس (وضع مستقل: بيقرا ويطبع وبس) ──
   // بيشتغل بمدخل missing=report على الوركفلو، وبيرجع قبل أي سحب تيليجرام —
   // عشان يشتغل جنب البوت من غير ما ياخد مكانه ولا يزنق التنزيل.
+  // ── تتبّع النص: من الاستخراج لحد المقطع القابل للبحث ──
+  // قراية فقط: بيمسك ٣ ملفات متقراية ويطبع لكل واحد كام حرف في كل خطوة.
+  // الأرقام بس، مفيش أسماء ولا نص.
+  if (String(process.env.TRACE_TEXT || '').trim() === '1') {
+    try {
+      const raw = store._db && store._db.raw ? store._db.raw : null;
+      if (!raw) { log('🔬 مفيش وصول خام للداتابيز'); return; }
+      const rows = raw.prepare("SELECT id, uid, COALESCE(text_chars,0) c, COALESCE(lines,0) l, COALESCE(length(text_excerpt),0) ex, COALESCE(status,'') st, COALESCE(text_status,'') ts, COALESCE(size,0) sz FROM items WHERE COALESCE(text_chars,0) > 0 ORDER BY text_chars DESC LIMIT 3").all();
+      const cc = corpus.counts();
+      const uidChars = (cc && cc.uidChars) || {};
+      log(`🔬 إجماليات الكوربس: ${cc ? `${cc.totals.books} ملف · ${cc.totals.chars} حرف · ${cc.pieces} قطعة` : 'مش متاحة'}`);
+      for (const r of rows) {
+        let ch = { n: 0, s: 0 };
+        try { ch = raw.prepare('SELECT count(*) n, COALESCE(SUM(length(text)),0) s FROM chunks WHERE item_id = ?').get(r.id) || ch; } catch { /* مش قاتل */ }
+        let inCorpus = uidChars[r.uid];
+        if (inCorpus === undefined) { try { inCorpus = corpus.uidChars ? corpus.uidChars(r.uid) : null; } catch { inCorpus = null; } }
+        const pct = (a, b) => (b ? ((a / b) * 100).toFixed(1) : '0') + '%';
+        log(`🔬 ${String(r.uid).slice(0, 8)} · ${Math.round(Number(r.sz) / 1048576)}م · ${r.st}/${r.ts}`);
+        log(`    ١ استخراج: ${r.c} حرف · ${r.l} سطر`);
+        log(`    ٢ نص مخزّن (excerpt): ${r.ex} حرف (${pct(Number(r.ex), Number(r.c))})`);
+        log(`    ٣ مقاطع: ${ch.n} مقطع · ${ch.s} حرف (${pct(Number(ch.s), Number(r.c))})`);
+        log(`    ٤ كوربس: ${inCorpus === null || inCorpus === undefined ? 'مش موجود' : `${inCorpus} حرف (${pct(Number(inCorpus), Number(r.c))})`}`);
+      }
+    } catch (err) {
+      log(`🔬 التتبّع فشل: ${String(err?.message || err).slice(0, 140)}`);
+    }
+    return;
+  }
+
   const missingMode = String(process.env.MISSING_PIECES || '').trim();
   if (missingMode) {
     try {
