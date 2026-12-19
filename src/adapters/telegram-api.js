@@ -19,12 +19,12 @@ export function createTelegramMessenger(env) {
   const base = String(env.TELEGRAM_API_BASE || DEFAULT_BASE).replace(/\/+$/, '');
   const token = env.TELEGRAM_BOT_TOKEN;
 
-  async function call(method, params = {}) {
+  async function call(method, params = {}, timeoutMs = Number(process.env.TG_TIMEOUT_MS || 30000)) {
     if (!token) return { ok: false, description: 'TELEGRAM_BOT_TOKEN مش متظبط' };
     try {
       // مهلة صريحة: من غيرها أي تعليق في الشبكة بيسيب البوت واقف من غير نبضة
       const res = await fetch(`${base}/bot${token}/${method}`, {
-        signal: AbortSignal.timeout(Number(process.env.TG_TIMEOUT_MS || 30000)),
+        signal: AbortSignal.timeout(timeoutMs),
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(params),
@@ -110,11 +110,16 @@ export function createTelegramMessenger(env) {
 
     // للـ runner المحلي: سحب الرسائل بدل الويبهوك (بيشتغل ورا أي NAT أو موبايل)
     getUpdates(offset, timeoutSec = 25) {
+      // ⚠️ مهلة السحب لازم تكون أطول من long polling نفسه. كانت 30 ثانية
+      // ثابتة، وgetUpdates(25) بيرجع بعد 25 ثانية في أحسن الأحوال — وأي
+      // تأخير بسيط في الشبكة كان بيقطع الطلب ويطلع "The operation was aborted
+      // due to timeout"، والسحب يفضل يلف على الفاضي والتحديثات تتكدس.
+      const ms = Number(process.env.TG_POLL_TIMEOUT_MS || (Number(timeoutSec) + 20) * 1000);
       return call('getUpdates', {
         offset,
         timeout: timeoutSec,
         allowed_updates: ['message', 'channel_post', 'my_chat_member', 'callback_query'],
-      });
+      }, ms);
     },
 
     deleteWebhook() {

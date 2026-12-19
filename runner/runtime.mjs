@@ -7,6 +7,7 @@
 // ═══════════════════════════════════════════════════════════════════════
 
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, openSync, readSync, closeSync, statSync, readdirSync, unlinkSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -560,6 +561,23 @@ export function createRuntime(envIn) {
       // حد بيقرا الـ Actions بيشوفه. ممنوع اسم ملف أو نص رسالة هنا: الـ uid
       // والحجم كفاية للمتابعة، والاسم محفوظ في الداتابيز المشفّرة.
       const label = `${job.uid} · ${(Number(job.size || 0) / 1e6).toFixed(0)} ميجا`;
+      // ── سقف تيليجرام: ملف أكبر من 2 جيجا مستحيل يتنزّل ──
+      // الـ Bot API الرسمي سقفه 20 ميجا، والسيرفر المحلي 2 جيجا. الملفات
+      // الأكبر من كده كانت بتفشل في كل لفة وتقف قدام أول الطابور (25 ملف
+      // وقفوا الفهرسة أكتر من يوم). القرار: تتسجل بالاسم والكود والحجم
+      // والتاريخ والكورس، والبحث يلاقيها بالاسم — ومحتواها ما يتقراش.
+      // ⚠️ نص السبب متعمّد إنه ما يطابقش أي نمط في requeueFloodSkipped
+      // (مفيش "file is too big" ولا "أكبر من 20 ميجا")، وإلا الملف كان
+      // بيرجع الطابور كل تشغيل ويعيد نفس القصة.
+      const BOT_API_MAX = Number(process.env.BOT_API_MAX_BYTES || 2 * 1024 * 1024 * 1024);
+      const jobBytes = Number(job.size || 0);
+      if (jobBytes > BOT_API_MAX) {
+        const gb = (jobBytes / 1e9).toFixed(1);
+        const reason = `أكبر من سقف تيليجرام (${gb} جيجا) — مفهرس بالاسم والكود`;
+        log(`  📇 ${label} — ${reason} · البحث جواه مش متاح`);
+        await store.ingestText(job.uid, { status: 'skipped', error: reason, text_chars: 0, lines: 0, extracted_at: now() });
+        return;
+      }
       // قياس الشغلانة: تنزيل / قراءة / فهرسة. الأرقام دي هي اللي بتقول لنا
       // فين الوقت بيروح، بدل التخمين.
       const tStart = Date.now();
@@ -1001,8 +1019,12 @@ export function createRuntime(envIn) {
         // "file is too big" معناها إن السيرفر المحلي مش مستخدم، فده حد 20 ميجا بتاع الرسمي.
         // الملف مش عيب فيه: بيرجع الطابور، واللوج بيصرخ عشان السبب ما يعديش في صمت.
         if (/file is too big/i.test(reason)) {
-          log(`  🚨 ${label} — تيليجرام رفض التحميل (${reason}): السيرفر المحلي مش مستخدم، الحد 20 ميجا`);
-          await store.ingestText(job.uid, { status: 'queued', error: reason, extracted_at: now() });
+          // السيرفر المحلي مش مستخدم أو الملف فوق السقف: الملف ما ينفعش
+          // يتنزّل، فبنسجّله بالاسم بدل ما يفضل يلف في الطابور للأبد.
+          const gb = (Number(job.size || 0) / 1e9).toFixed(1);
+          const why = `أكبر من سقف تيليجرام (${gb} جيجا) — مفهرس بالاسم والكود`;
+          log(`  📇 ${label} — تيليجرام رفض التحميل — ${why}`);
+          await store.ingestText(job.uid, { status: 'skipped', error: why, text_chars: 0, lines: 0, extracted_at: now() });
           return;
         }
         const flood = /too many requests|retry after|\b429\b/i.test(reason);
@@ -1132,6 +1154,40 @@ export function createRuntime(envIn) {
     if (cleared.ok) log('الويبهوك اتلغى، هسحب الرسائل بنفسي (long polling).');
     log(`السحب بدأ من update_id ${offset}`);
 
+    // ── حارس السحب ──
+    // البوت ساعات بيبقى "حي" (النبضة جديدة، الرد شغال) وبرضه مابيسحبش: سيرفر
+    // تيليجرام المحلي بيتعلّق بعد شوية، getUpdates يفضل يرجّع فاضي، والتحديثات
+    // تتكدس على تيليجرام. الحارس الخارجي بيشوف التكديس وبيقول "حي بس مش بيسحب"
+    // وما بيعملش حاجة (عشان مايبقاش فيه ساحبان). فالحل جوه البوت نفسه:
+    // لو مفيش تحديثات واصلة فترة وتيليجرام بيقول فيه مستني → نعيد تشغيل
+    // السيرفر المحلي، والسحب يكمل من نفس الـ offset.
+    let lastBatchAt = Date.now();
+    let lastRestartAt = 0;
+    const STALL_MS = Number(process.env.POLL_STALL_MS || 3 * 60 * 1000);
+    const RESTART_GAP_MS = Number(process.env.POLL_RESTART_GAP_MS || 10 * 60 * 1000);
+    async function nudgeLocalApi() {
+      lastRestartAt = Date.now();
+      let pending = null;
+      try {
+        const res = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/getWebhookInfo`, {
+          method: 'POST', signal: AbortSignal.timeout(15000),
+        });
+        const j = await res.json();
+        if (j.ok) pending = Number(j.result?.pending_update_count || 0);
+      } catch { /* مش قاتل */ }
+      // مفيش حاجة مستنية على تيليجرام: يبقى السكوت طبيعي، مش تعليق.
+      if (!pending) return;
+      log(`⚠️ مفيش تحديثات واصلة من ${Math.round((Date.now() - lastBatchAt) / 1000)} ثانية وتيليجرام بيقول فيه ${pending} مستني — بعيد تشغيل السيرفر المحلي`);
+      try {
+        execFileSync('docker', ['restart', String(process.env.TBA_CONTAINER || 'tba')], { timeout: 90000, stdio: 'ignore' });
+        log('🔁 السيرفر المحلي اتعاد تشغيله — بستنى 15 ثانية وأكمل السحب');
+        await new Promise((res) => setTimeout(res, 15000));
+        lastBatchAt = Date.now();
+      } catch (err) {
+        log(`مش قادر أعيد تشغيل السيرفر المحلي: ${String(err?.message || err).slice(0, 120)}`);
+      }
+    }
+
     while (!state.stop && Date.now() < until) {
       try {
         const ask = confirm === null ? offset : confirm;
@@ -1191,6 +1247,13 @@ export function createRuntime(envIn) {
         }
         // دفعة كلها مكررة (مفيش جديد): نهدي شوية بدل ما نلف بسرعة على نفس الحاجة
         if (r.ok && progressed === 0) await new Promise((res) => setTimeout(res, 500));
+        if (r.ok && progressed > 0) lastBatchAt = Date.now();
+        // مفيش جديد فترة طويلة + سيرفر محلي: نتأكد من بره ونعيد تشغيله لو لازم
+        if (r.ok && progressed === 0 && localApi
+            && Date.now() - lastBatchAt > STALL_MS
+            && Date.now() - lastRestartAt > RESTART_GAP_MS) {
+          await nudgeLocalApi();
+        }
       } catch (err) {
         log(`خطأ في السحب: ${err.message}`);
         await new Promise((res) => setTimeout(res, 5000));
