@@ -889,6 +889,45 @@ async function main() {
     return;
   }
 
+  // ── قياس فهرس «كلمة ← ملف» على نص الكوربس الحقيقي ──
+  // قراية فقط: بيمسح قطع من الكوربس ويعدّ أزواج (كلمة، ملف) الفريدة،
+  // ويطلع المعدل لكل مليون حرف، والتقدير للكوربس كله، وتكلفة التخزين.
+  if (String(process.env.WI_FILES_MEASURE || '').trim() === '1') {
+    try {
+      try { await corpus.load(); } catch (err) { log(`📐 تحميل الكوربس فشل: ${String(err?.message || err).slice(0, 100)}`); }
+      const segs = (corpus._segments || []).filter((x) => x && x.db);
+      const take = segs.slice(0, 3);
+      log(`📐 قياس فهرس كلمة→ملف: ${take.length} قطعة من ${segs.length}`);
+      let totalPairs = 0; let totalChars = 0;
+      const { indexable } = await import('../src/core/fingerprint.mjs');
+      for (const seg of take) {
+        const pairs = new Set();
+        let chars = 0; let lines = 0;
+        for (const r of seg.db.prepare('SELECT uid, text FROM lines').iterate()) {
+          const t = String(r.text || '');
+          chars += t.length; lines += 1;
+          const uid = String(r.uid || '');
+          for (const tok of t.split(/[^\p{L}\p{N}_]+/u)) {
+            if (!tok || !indexable(tok)) continue;
+            pairs.add(tok + '\u0000' + uid);
+          }
+          if (lines % 50000 === 0) await new Promise((res) => setImmediate(res));
+        }
+        totalPairs += pairs.size; totalChars += chars;
+        log(`   • قطعة ${seg.n}: ${lines} سطر · ${(chars / 1e6).toFixed(1)}م حرف · ${pairs.size} زوج (كلمة،ملف)`);
+      }
+      const perM = totalChars ? totalPairs / (totalChars / 1e6) : 0;
+      const TOTAL = 227751.5e6;
+      const est = perM * (TOTAL / 1e6);
+      log(`📐 المعدل: ${Math.round(perM)} زوج لكل مليون حرف · مقاس ${totalPairs} على ${(totalChars / 1e6).toFixed(1)}م حرف`);
+      log(`📐 تقدير الكوربس كله (227.8 مليار حرف): ${(est / 1e6).toFixed(1)} مليون زوج`);
+      for (const b of [4, 6, 8]) log(`   · على ${b} بايت للزوج: ${(est * b / 1e9).toFixed(1)} جيجا`);
+    } catch (err) {
+      log(`📐 القياس فشل: ${String(err?.message || err).slice(0, 140)}`);
+    }
+    return;
+  }
+
   const missingMode = String(process.env.MISSING_PIECES || '').trim();
   if (missingMode) {
     try {
