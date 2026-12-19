@@ -47,6 +47,9 @@ on:
       latency_selftest:
         description: '1 = قياس زمن الرد مرة واحدة في التشغيل (سيبها فاضية في التشغيل العادي)'
         required: false
+      compose:
+        description: '1 = تكوين النص المخزّن (نثر/قوايم/تاني) والخروج'
+        required: false
       wi_files_measure:
         description: '1 = قياس فهرس كلمة→ملف على نص الكوربس والخروج'
         required: false
@@ -269,6 +272,7 @@ jobs:
           EXTRACT_PAUSE: ${{ inputs.pause_extract || '' }}
           TRACE_TEXT: ${{ inputs.trace_text || '' }}
           WI_FILES_MEASURE: ${{ inputs.wi_files_measure || '' }}
+          COMPOSE: ${{ inputs.compose || '' }}
           # صاحب البوت وافق (٢٠١٩-١٢-١٩) إن الاسترجاع يعمل نسخة من الرسالة
           # جوه قناته هو ويمسحها على طول. القناة بس، مفيش أي شات تاني،
           # والحذف فوري زي ما كان.

@@ -928,6 +928,48 @@ async function main() {
     return;
   }
 
+  // ── تكوين النص المخزّن: نثر / قوايم / تاني (قراية فقط، أرقام بس) ──
+  // السؤال اللي بيجاوب عليه: النص اللي اتخزن جوه الكوربس نثر حقيقي ولا
+  // أسماء ملفات وقوايم أرشيف؟ الأرقام بالحجم مش بالعدد، لأن سطر واحد طويل
+  // بيساوي ألف سطر اسم.
+  if (String(process.env.COMPOSE || '').trim() === '1') {
+    try {
+      try { await corpus.load(); } catch (err) { log(`COMPOSE تحميل الكوربس فشل: ${String(err?.message || err).slice(0, 100)}`); }
+      const segs = (corpus._segments || []).filter((x) => x && x.db);
+      const take = segs.slice(0, 3);
+      log(`COMPOSE تكوين النص: ${take.length} قطعة من ${segs.length}`);
+      const cls = { prose: 0, list: 0, junk: 0, blank: 0 };
+      const cnt = { prose: 0, list: 0, junk: 0, blank: 0 };
+      let chars = 0; let lines = 0; const files = new Set();
+      const extRe = /\.(pdf|zip|rar|7z|txt|docx?|xlsx?|pptx?|epub|mobi|mp4|mkv|mp3|wav|jpg|jpeg|png|gif|csv|json|html?|xml|djvu|azw3?)$/i;
+      for (const seg of take) {
+        for (const r of seg.db.prepare('SELECT uid, text FROM lines').iterate()) {
+          const t = String(r.text || '');
+          chars += t.length; lines += 1;
+          if (r.uid) files.add(String(r.uid));
+          const s2 = t.trim();
+          if (!s2) { cls.blank += t.length; cnt.blank += 1; continue; }
+          const words = s2.split(/\s+/).filter(Boolean).length;
+          const arabic = (s2.match(/[\u0600-\u06FF]/g) || []).length;
+          const ratio = arabic / Math.max(1, s2.length);
+          let k;
+          if (extRe.test(s2) || (words <= 8 && /[\/\\]/.test(s2)) || (ratio < 0.2 && words <= 8)) k = 'list';
+          else if (ratio >= 0.35 && words >= 5) k = 'prose';
+          else k = 'junk';
+          cls[k] += t.length; cnt[k] += 1;
+          if (lines % 50000 === 0) await new Promise((res) => setImmediate(res));
+        }
+      }
+      const p = (n) => (chars ? ((n / chars) * 100).toFixed(1) : '0') + '%';
+      log(`COMPOSE الحجم: ${(chars / 1e6).toFixed(1)}م حرف · ${lines} سطر · ${files.size} ملف`);
+      log(`COMPOSE بالحجم: نثر ${p(cls.prose)} · قوايم ${p(cls.list)} · تاني ${p(cls.junk)} · فاضي ${p(cls.blank)}`);
+      log(`COMPOSE بالسطور: نثر ${cnt.prose} · قوايم ${cnt.list} · تاني ${cnt.junk} · فاضي ${cnt.blank}`);
+    } catch (err) {
+      log(`COMPOSE فشل: ${String(err?.message || err).slice(0, 140)}`);
+    }
+    return;
+  }
+
   const missingMode = String(process.env.MISSING_PIECES || '').trim();
   if (missingMode) {
     try {
