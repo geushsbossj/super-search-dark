@@ -152,7 +152,10 @@ function tryExtract(file, outDir, password) {
  * @returns {{name:string, size:number, folder:boolean}[]}
  */
 function listEntries(file, password = '') {
-  const args = ['l', '-slt', '-y', password ? `-p${password}` : '-p', file];
+  // ⚠️ -sccUTF-8 إجباري: من غيره 7z بيطبع أي اسم عربي كـ"؟" (اتقاس ٢٠
+  // ديسمبر: «الفصل الأول - مقدمة.txt» طلع "????? ????? - ?????.txt")، فكل
+  // أسماء الملفات العربية كانت بتتفهرس كعلامات استفهام والبحث ما بيلاقيهاش.
+  const args = ['l', '-slt', '-sccUTF-8', '-y', password ? `-p${password}` : '-p', file];
   const out = execFileSync(sevenZipBin() || '7z', args, {
     timeout: TIMEOUT_MS,
     stdio: ['ignore', 'pipe', 'pipe'],

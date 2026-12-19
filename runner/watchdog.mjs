@@ -10,6 +10,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { decryptBuffer } from './state-crypto.mjs';
 import { pickHeartbeat, isStale } from './heartbeat-signal.mjs';
+import { deafVerdict } from './watchdog-rules.mjs';
 
 // نبضة البوت كل دقيقتين، فالحد 4 دقايق = نبضتين ضايعين. الحارس بيفحص كل 7 دقايق.
 // 10 دقايق: ملف واحد كبير بياخد أكتر من 4 دقايق في البناء أو التنزيل،
@@ -57,8 +58,10 @@ async function readPollFile() {
     if (!r.ok) return null;
     const j = await r.json();
     const at = Date.parse(j?.at || '');
-    if (!Number.isFinite(at) || now() * 1000 - at > 300000) return null;
-    return j;
+    if (!Number.isFinite(at)) return null;
+    // ⚠️ بنرجّع الملف مهما كان عمره، وبنسجّل عمره: poll.json القديم نفسه دليل
+    // (اللوب وقف يكتب)، والقرار في watchdog-rules.mjs.
+    return { ...j, ageSec: Math.max(0, Math.round((now() * 1000 - at) / 1000)) };
   } catch { return null; }
 }
 
@@ -216,21 +219,24 @@ async function main() {
     // حيّ. بس بيسمع؟ النبضة جديدة ومفيش تحديث داخل من ٢٠ دقيقة وفيه
     // تحديثات مستنية على تيليجرام = السحب بايظ، والحالة دي كانت بتعدّي
     // من غير أي تصرّف (سجلناها وخرجنا ٤٥ ساعة يوم ١٨-١٩ ديسمبر).
-    const deaf = poll && poll.state === 'deaf' && Number(poll.pending) > 0
-      && now() - Number(poll.last_update || poll.started || 0) > 1200;
+    const runAge = await lastBotRunAge();
+    const v = deafVerdict({
+      pollPresent: Boolean(poll),
+      pollAgeSec: poll ? Number(poll.ageSec) : Infinity,
+      pollState: poll ? String(poll.state || '') : '',
+      pollSilentSec: now() - Number(poll?.last_update || poll?.started || 0),
+      pending: q.pending,
+      runAgeSec: runAge,
+    });
+    const deaf = v.deaf;
     if (!deaf) {
-      say('البوت حي (النبضة جديدة)');
+      say(`البوت حي (النبضة جديدة) · ${v.why}`);
       if (q.pending !== null && q.pending > 0) {
-        say(`⚠️ البوت حي بس مش بيسحب — ${q.pending} تحديث مستني (مش ٢٠ دقيقة لسه، مش هبعت تشغيل).`);
+        say(`⚠️ البوت حي بس مش بيسحب — ${q.pending} تحديث مستني (${v.why}).`);
       }
       return;
     }
-    const age = await lastBotRunAge();
-    if (age < 1200) {
-      say(`🔇 حيّ بس مش بيسحب (${poll.why}) — بس آخر تشغيل عمره ${Math.round(age / 60)} دقيقة، مش هبعت تاني عشان مايبقاش خناقة تشغيلات`);
-      return;
-    }
-    say(`🔇 حيّ بس مش بيسحب (${poll.why}) — بقفله وببعت تشغيل جديد`);
+    say(`🔇 ${v.why} — بقفله وببعت تشغيل جديد`);
     for (const r of runs) {
       if (!botRunId || String(r.id) !== botRunId) { say(`مش هقفل ${r.id} — مش التشغيل اللي البوت سجّله`); continue; }
       try {
