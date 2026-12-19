@@ -99,7 +99,10 @@ try {
     });
     wi.addPiece(5, ['كورس']);
     const n1 = await wi.save();
-    ok('فهرس الكلمات ما اتحفظش قبل التحميل', n1 === 0 && wiUp.length === 0, `${n1} · ${wiUp.length}`);
+    // ⚠️ القاعدة اتغيّرت مع شكل التخزين: الفهرس بقى بيتحفظ في ملفات دلتا
+    // (wip-*) بتضيف ولا تستبدل، فالحفظ قبل التحميل آمن. الحاجز اللي لسه
+    // مطلوب: ممنوع يتكتب ملف بلوك كامل (wi*) — ده اللي بيستبدل فهرس الريلز.
+    ok('فهرس الكلمات بيحفظ دلتا بس (مش بلوك كامل)', n1 === 1 && wiUp.length === 1 && wiUp.every((n) => String(n).startsWith('wip-')), `${n1} · ${wiUp.join(',')}`);
 
     const fpUp = [];
     const fp = createFingerprintStore({ upload: async (n) => { fpUp.push(n); return { asset: n }; }, log: () => {} });

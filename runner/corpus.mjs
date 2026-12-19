@@ -87,6 +87,15 @@ export function openSegment(path, opts = {}) {
  * upload(name, buffer) -> Promise<{ asset, bytes }>
  * download(asset)      -> Promise<Buffer>
  */
+
+// الملفات اللي جوه قطعة: من جدول files جوه القطعة نفسها. الفهرس بيستخدمها
+// عشان يجمّع الكلمات على مستوى الملف (دقة أعلى ١٠ مرات من الحزمة، وذاكرة
+// أقل ١٠ مرات من التجميع على مستوى القطعة).
+function uidsOfDb(db) {
+  try { return db.prepare('SELECT uid FROM files').all().map((r) => String(r.uid)).filter(Boolean); }
+  catch { return []; }
+}
+
 export function createCorpus({
   dir,
   segMaxBytes = DEFAULT_SEG_MAX,
@@ -491,7 +500,7 @@ export function createCorpus({
     // فهرس الكلمات: الكلمات اللي بتتكرر جوه القطعة بس.
     if (wiStore && !wiStore.has(seg.n)) {
       try {
-        wiStore.addPiece(seg.n, await wordsFromDb(seg.db));
+        wiStore.addPiece(seg.n, await wordsFromDb(seg.db), uidsOfDb(seg.db));
         wiPending += 1;
         if (wiPending >= 20) { wiPending = 0; await wiStore.save(); }
       } catch (err) {
@@ -568,7 +577,7 @@ export function createCorpus({
               // فشل الكلمات ما يوقعش البصمة: الاتنين كانوا في نفس المحاولة،
               // ولما الخريطة وصلت سقفها القطعة كانت بتتحسب فاشلة وبصمتها تضيع.
               try {
-                wiStore.addPiece(n, await wordsFromDb(openSeg.db));
+                wiStore.addPiece(n, await wordsFromDb(openSeg.db), uidsOfDb(openSeg.db));
                 wiPending += 1;
                 if (wiPending >= 20) { wiPending = 0; await save(); try { await wiStore.save(); } catch { /* الحفظ الجاي */ } }
               } catch (err) {
@@ -588,7 +597,7 @@ export function createCorpus({
             if (saturated(fp)) { fpSaturated.add(n); log(`⚠️ بصمة قطعة ${n} مليانة — مش هتتخزن`); }
             else fpStore.set(n, fp);
             if (wiStore && !wiStore.has(n)) {
-              try { wiStore.addPiece(n, await wordsFromDb(db)); wiPending += 1; } catch (err) {
+              try { wiStore.addPiece(n, await wordsFromDb(db), uidsOfDb(db)); wiPending += 1; } catch (err) {
                 log(`⚠️ فهرس كلمات القطعة ${n} مش اتقاس: ${String(err?.message || err).slice(0, 100)}`);
               }
             }
@@ -627,7 +636,7 @@ export function createCorpus({
                     if (msg.fp) fpStore.set(Number(msg.n), msg.fp);
                     else { fpSaturated.add(Number(msg.n)); log(`⚠️ بصمة قطعة ${msg.n} مليانة — مش هتتخزن`); }
                     if (wiStore && !wiStore.has(Number(msg.n))) {
-                      try { wiStore.addPiece(Number(msg.n), msg.words); wiPending += 1; } catch (err) {
+                      try { wiStore.addPiece(Number(msg.n), msg.words, msg.uids || null); wiPending += 1; } catch (err) {
                         log(`⚠️ فهرس كلمات القطعة ${msg.n} مش اتقاس: ${String(err?.message || err).slice(0, 100)}`);
                       }
                     }

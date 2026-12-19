@@ -1,16 +1,48 @@
-// فهرس كلمات: كلمة → أرقام القطع اللي فيها. دقيق ١٠٠٪ (مفيش "ممكن")، وبيتبني
-// بنفس مرور القطع. التخزين بلوكات زي بصمات القطع: كل بلوك ٢٠ قطعة، والملف
-// بيبقى مضغوط.
+// فهرس كلمات: كلمة → أرقام القطع اللي فيها.
+//
+// ⚠️ ليه اتعاد كتابته (١٩ ديسمبر): النسخة القديمة كانت Map<كلمة, number[]>
+// لكل بلوك. كل مدخل كلمة كان بياخد ~١٨٠ بايت، فالسقف وقف عند ٤ مليون مدخل
+// وغطّى ٣٣٢ ملف من ٧٧٢ — يعني ٤٤٠ ملف متخزّنين ومحتواهم موجود، ومفيش أي
+// استعلام يقدر يوصلهم. والزيادة فوق السقف كانت بتنفجر (التشغيل مات OOM بعد
+// ٩ ثواني من وصول الخريطة للسقف).
+//
+// الشكل الجديد: مصفوفة أرقام واحدة مرتّبة، كل مدخل ٨ بايت بالظبط:
+//     hash32(الكلمة) × 2^20 + رقم المجموعة
+// والمجموعة = الملف لو معروف، أو حزمة من ١٠ قطع متتالية لو مش معروف (شوف
+// groupOf تحت). التجميع على مستوى الملف بيقلّل المدخلات ~١٠ مرات وبيخلّي
+// التغطية كاملة: الفهرس الخام ~١ بليون مدخل، وعلى مستوى الملف ~١٠٠ مليون.
+// البحث binary search على الهاش (٢٥ مقارنة لـ٣٠ مليون مدخل)، ومفيش سقف عملي:
+// تغطية ٧٧٢ ملف كلها (≈٣٠ مليون مدخل) = ٢٤٠ ميجا، مش ٥.٤ جيجا.
+//
+// التخزين على الريلز زي ما هو للبلوكات القديمة (wi-XXXX-N.json.gz: كلمة →
+// قطع)، وبيتضاف عليه ملفات دلتا لكل بلوك (wip-XXXXX-<stamp>.json.gz:
+// قطعة → كلماتها). الدلتا معناها إن الحفظ بيكتب بس اللي اتضاف في التشغيل ده،
+// ومحتاجش يعيد كتابة البلوك كامل — وده اللي كان بيخلي الحفظ يلف على كل
+// الكلمات (مليار لفة) وينفجر.
 import { gzipSync, gunzipSync } from 'node:zlib';
-import { freemem } from 'node:os';
-import { getHeapStatistics } from 'node:v8';
 import { indexable } from '../src/core/fingerprint.mjs';
 
 export const WI_BLOCK = Number(process.env.CORPUS_WI_BLOCK || 20);
 export const WI_VERSION = process.env.CORPUS_WI_VERSION || 'w1';
+export const WI_MIN_COUNT = Number(process.env.CORPUS_WI_MIN_COUNT || 2);
 
-const assetName = (block, version = 0) => `wi${WI_VERSION}-${String(block).padStart(4, '0')}-${version}.json.gz`;
-const nameRe = new RegExp(`^wi${WI_VERSION}-(\\d+)-(\\d+)\\.json\\.gz$`);
+const blockName = (block, version = 0) => `wi${WI_VERSION}-${String(block).padStart(4, '0')}-${version}.json.gz`;
+const blockRe = new RegExp(`^wi${WI_VERSION}-(\\d+)-(\\d+)\\.json\\.gz$`);
+const deltaRe = /^wip-(\d+)-(\d+)\.json\.gz$/;
+const deltaName = (block, stamp) => `wip-${String(block).padStart(5, '0')}-${stamp}.json.gz`;
+
+// أقصى رقم مجموعة ممكن يتخزن. ٢^٢٠ = مليون مجموعة (الفهرس عنده ٧٧٢ ملف).
+const SPAN = 1 << 20;
+// حزمة القطع اللي بتتحسب "ملف" لما مفيش خريطة قطعة→ملف (بلوكات قديمة).
+export const WI_BUCKET = Number(process.env.WI_BUCKET || 10);
+const BYTES_PER_ENTRY = 8;
+// سقف الذاكرة الصلب للفهرس.
+// ⚠️ الرقم ده مقاس من الريلز نفسها (١٩ ديسمبر): ٥٢١ ألف مدخل لكل ميجا مضغوط،
+// والفهرس ٦٣٩ ميجا مضغوط = ~٣٣٣ مليون مدخل. على ٨ بايت = ٢.٦٦ جيجا.
+// وده مش على كومة V8: Float64Array بتتحجز خارج الكومة (ArrayBuffer خارجي)،
+// فـ--max-old-space-size مش بيحدها. الرانر عنده ١٦ جيجا، و٢.٦ جيجا منها
+// للفهرس أأمن بكتير من ٤ مليون مدخل كانوا ٤٪ من التغطية.
+export const WI_BUDGET_BYTES = Number(process.env.WI_MAX_BYTES || 3_500_000_000);
 
 /** كلمات نص واحد، من غير تكرار. */
 export function wordsOf(text) {
@@ -21,237 +53,313 @@ export function wordsOf(text) {
   return out;
 }
 
-// الفهرسة للكلمات اللي بتتكرر جوه القطعة بس. الكلمة اللي بتظهر مرة واحدة في
-// القطعة هي أغلب التوكنات (٧٠٪+) وبتكبّر الفهرس لـ٢.٢ جيجا. النادرة اللي
-// بتظهر مرة واحدة بيلقطها البصم.
-export const WI_MIN_COUNT = Number(process.env.CORPUS_WI_MIN_COUNT || 2);
+// هاش ٣٢ بت ثابت بين التشغيلات (نفس أسلوب fingerprint.mjs، بس هنا مش
+// محتاجين ٣ بذور: التصادم بيدي قطعة زيادة تتنزّل وتتفحص، مش نتيجة غلط).
+function hash32(str) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i += 1) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  h ^= h >>> 13;
+  h = Math.imul(h, 0x5bd1e995);
+  h ^= h >>> 15;
+  return h >>> 0;
+}
 
+// الفهرسة للكلمات اللي بتتكرر جوه القطعة بس. الكلمة اللي بتظهر مرة واحدة في
+// القطعة هي أغلب التوكنات وبتضاعف الحجم؛ النادرة اللي بتظهر مرة واحدة
+// بيلقطها البصم. (الرقم ده بيتحكم فيه من الكوربس نفسه.)
 export function createWordIndexStore({ download = null, upload = null, list = null, log = () => {} } = {}) {
-  // \u26a0\ufe0f بنية التخزين: خريطة لكل بلوك، مش خريطة واحدة للدنيا كلها.
-  //   قبل: Map<\u0643\u0644\u0645\u0629, Set<\u0631\u0642\u0645 \u0627\u0644\u0642\u0637\u0639\u0629>> — ٤ مليون كلمة، كل واحدة بـSet لوحده
-  //   (~٢٥٠ بايت على الأقل) = \u062c\u064a\u062c\u0627\u0628\u0627\u064a\u062a من الكومة. التشغيل مات بـ OOM بعد ٩ ثواني من
-  //   وصول الخريطة للسقف (٤ مليون).
-  //   بعد: Map<\u0628\u0644\u0648\u0643, Map<\u0643\u0644\u0645\u0629, number[]>> — البلوك ٢٠ قطعة بس، والقيمة مصفوفة
-  //   أرقام صغيرة. نفس الشكل هو اللي بيتحفظ على الديسك، فالحفظ بقى O(البلوك)
-  //   بدل O(كل الكلمات × كل البلوكات) زي الأول.
-  const blocks = new Map();
-  /** @type {Set<number>} القطع اللي ليها فهرس */
   const pieces = new Set();
-  const dirty = new Set();
-  const versionOf = new Map();
-  let wordCount = 0;
-  // اتحمّل من الريلز في التشغيل ده؟ الحفظ بيتقفل لو لأ (شوف save).
-  let loadedFromRelease = false;
-  // بلوكات فشل تحميلها: الحفظ عليها ممنوع، لأن نسخة الريلز فيها قطع مش في
-  // الذاكرة، والكتابة فوقها بتشيلهم.
+  // مجموعة (ملف أو حزمة) → القطع بتاعتها. ٧٧٢ ملف × ١٠ قطع = أرقام بس.
+  const groups = new Map();          // groupKey → Set<piece>
+  const groupIndex = new Map();      // groupKey → رقم صغير
+  const pieceUids = new Map();       // piece → [uid]
+  let vals = new Float64Array(4096);
+  let n = 0;
+  let sortedUpTo = 0;
+  let truncated = false;
+  // القطع اللي اتضافت في التشغيل ده — دي بس اللي بتتحفظ (ملفات دلتا).
+  const dirty = new Map();
+  const blockAssets = new Map(); // block → { name, asset }
   const failedBlocks = new Set();
   let listOk = true;
-  // ⚠️ السقف: أقل من سقف V8 بكتير، ومحسوب من الذاكرة المتاحة فعلاً مش رقم
-  // ثابت. كل مدخل كلمة ~١٨٠ بايت (مقاس في test/wordindex-mem)، وبناخد ٣٥٪
-  // من اللي فاضي في الكومة — فالتشغيل ما يموتش وهو بيبني الفهرس.
-  const HARD_CAP = Math.max(1000, Number(process.env.WI_MAX_WORDS || 4000000) || 4000000);
-  const BYTES_PER_WORD = Math.max(60, Number(process.env.WI_BYTES_PER_WORD || 180) || 180);
-  let truncated = false;
-  function maxWords() {
-    if (process.env.WI_MAX_WORDS) return HARD_CAP;
-    let room = 0;
-    try {
-      const hs = getHeapStatistics();
-      room = Math.max(0, Number(hs.heap_size_limit) - Number(hs.used_heap_size));
-    } catch { room = 0; }
-    if (!room) { try { room = freemem(); } catch { room = 0; } }
-    const fromMem = Math.floor((room * 0.35) / BYTES_PER_WORD);
-    return Math.max(200_000, Math.min(HARD_CAP, fromMem));
+  let loadedFromRelease = false;
+
+  const budget = () => {
+    const wordsCap = Number(process.env.WI_MAX_WORDS || 0);
+    return wordsCap > 0 ? wordsCap * BYTES_PER_ENTRY : WI_BUDGET_BYTES;
+  };
+
+  function push(value) {
+    if ((n + 1) * BYTES_PER_ENTRY > budget()) { truncated = true; return false; }
+    if (n === vals.length) {
+      const want = Math.min(vals.length * 2, Math.max(4096, Math.floor(budget() / BYTES_PER_ENTRY) + 1));
+      const next = new Float64Array(want);
+      next.set(vals.subarray(0, n));
+      vals = next;
+    }
+    vals[n] = value;
+    n += 1;
+    return true;
   }
 
-  function absorb(buf, label, metaOnly = false) {
-    const obj = JSON.parse(gunzipSync(buf).toString('utf8'));
-    const m = nameRe.exec(String(label));
-    const block = m ? Number(m[1]) : -1;
-    let map = null;
-    if (!metaOnly && block >= 0) {
-      map = blocks.get(block);
-      if (!map) { map = new Map(); blocks.set(block, map); }
+  // مفتاح المجموعة: الملف لو عارفينه، وإلا حزمة من ١٠ قطع متتالية. القطع
+  // بتتكتب بالترتيب جوه الملف، فالحزمة ≈ ملف حتى لو الخريطة مش موجودة.
+  function groupOf(piece) {
+    const uids = pieceUids.get(piece);
+    if (uids && uids.length) return `u:${uids[0]}`;
+    return `b:${Math.floor(piece / WI_BUCKET)}`;
+  }
+
+  function groupSlot(key) {
+    let g = groupIndex.get(key);
+    if (g === undefined) {
+      g = groupIndex.size;
+      if (g >= SPAN) return -1;
+      groupIndex.set(key, g);
+      groups.set(g, new Set());
     }
+    return g;
+  }
+
+  function addToGroup(key, piece) {
+    const g = groupSlot(key);
+    if (g < 0) return -1;
+    groups.get(g).add(piece);
+    return g;
+  }
+
+  function absorbBlock(obj) {
     for (const [word, ids] of Object.entries(obj || {})) {
-      // ⚠️ الوضع الخفيف: بنسجّل بس أنهي قطع ليها فهرس، من غير خريطة الكلمات.
-      // الكلمات بتحتاجها بس لما الفتح الانتقائي يتشغّل.
-      if (map) {
-        const list = map.get(word);
-        if (!list) {
-          if (wordCount >= maxWords()) truncated = true;
-          else { map.set(word, ids.map(Number)); wordCount += 1; }
-        } else {
-          for (const n of ids) { const num = Number(n); if (!list.includes(num)) list.push(num); }
-        }
+      const base = hash32(String(word)) * SPAN;
+      for (const id of ids || []) {
+        const num = Number(id);
+        if (!Number.isFinite(num) || num < 0) continue;
+        pieces.add(num);
+        const g = addToGroup(groupOf(num), num);
+        if (g >= 0) push(base + g);
       }
-      // تتبّع القطع مش بيكبر مع الكلمات: بيفضل شغال حتى لو الخريطة وقفت.
-      for (const n of ids) pieces.add(Number(n));
     }
-    if (m) versionOf.set(Number(m[1]), Math.max(versionOf.get(Number(m[1])) ?? -1, Number(m[2])));
+  }
+
+  function absorbDelta(obj) {
+    for (const [piece, payload] of Object.entries(obj || {})) {
+      const num = Number(piece);
+      if (!Number.isFinite(num) || num < 0) continue;
+      // الصيغة القديمة: مصفوفة كلمات. الجديدة: { words, uids } عشان خريطة
+      // الملف تفضل معروفة بعد إعادة التحميل (من غيرها الدقة بتبقى حزمة).
+      const words = Array.isArray(payload) ? payload : (payload && payload.words) || [];
+      const uids = Array.isArray(payload) ? null : (payload && payload.uids) || null;
+      if (uids && uids.length) pieceUids.set(num, uids.map(String));
+      pieces.add(num);
+      const g = addToGroup(groupOf(num), num);
+      if (g < 0) continue;
+      for (const word of words || []) push(hash32(String(word)) * SPAN + g);
+    }
   }
 
   async function loadAll({ metaOnly = false, onProgress = null } = {}) {
     if (!download) return { blocks: 0, words: 0, pieces: 0 };
-    const names = [];
+    const blockNames = [];
+    const deltaNames = [];
     const ids = new Map();
     if (list) {
       try {
         for (const a of (await list()) || []) {
-          if (!nameRe.test(a.name)) continue;
-          names.push(a.name);
-          ids.set(a.name, a.asset);
+          const name = String(a.name || '');
+          if (blockRe.test(name)) blockNames.push(name);
+          else if (deltaRe.test(name)) deltaNames.push(name);
+          else continue;
+          ids.set(name, a.asset);
         }
       } catch (err) {
-        // من غير القايمة إحنا مش عارفين إيه الموجود على الريلز، فالحفظ بيتقفل.
         listOk = false;
         log(`⚠️ فهرس الكلمات: قايمة الملفات فشلت — ${String(err?.message || err).slice(0, 100)}`);
       }
     }
-    // ⚠️ كل ملف بلوك نسخة كاملة من البلوك (شوف save تحت)، فأحدث نسخة بس
-    // اللي ليها لازمة.
+    // البلوكات: كل ملف بلوك نسخة كاملة، فأحدث نسخة بس. الدلتا: كلها بتتحمّل
+    // (كل ملف بيغطي قطع جديدة، ومفيش نسخة بتلغي التانية).
     const newest = new Map();
-    for (const name of names) {
-      const m = nameRe.exec(name);
+    for (const name of blockNames) {
+      const m = blockRe.exec(name);
       const b = Number(m[1]);
       const v = Number(m[2]);
       const cur = newest.get(b);
       if (!cur || v > cur.v) newest.set(b, { name, v });
     }
-    const pick = [...newest.entries()].sort((a, b) => a[0] - b[0]).map(([, x]) => x.name);
-    // ⚠️ التحميل متوازي: كان ورا بعضه، والفهرس كان بيوصل بعد ٩-١٢ دقيقة من
-    // بداية كل تشغيل، وأي بحث في الفترة دي بيتاخد على خريطة فاضية.
+    for (const [b, x] of newest) blockAssets.set(b, { name: x.name, asset: ids.get(x.name) });
+    const pick = [...blockAssets.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([, x]) => ({ name: x.name, asset: x.asset, kind: 'block' }))
+      .concat(deltaNames.map((name) => ({ name, asset: ids.get(name), kind: 'delta' })));
+
     const POOL = Math.max(1, Math.min(16, Number(process.env.CORPUS_INDEX_POOL || 8) || 8));
     let got = 0;
     let cursor = 0;
     const workers = Array.from({ length: Math.max(1, Math.min(POOL, pick.length)) }, async () => {
       while (cursor < pick.length) {
-        const name = pick[cursor];
+        const it = pick[cursor];
         cursor += 1;
         try {
-          // ٣ محاولات للبلوك: فشل تحميل بلوك معناه إن كلماته مش في الفهرس
-          // في التشغيل ده كله، والبحث بيسكت عن نص موجود. المحاولة الواحدة
-          // كانت بتخلي خطأ شبكة عابر يكلّف تشغيل كامل.
           let buf = null;
           let lastErr = null;
           for (let att = 0; att < 3; att += 1) {
-            try { buf = await download(ids.get(name) || name, name); lastErr = null; break; }
+            try { buf = await download(it.asset || it.name, it.name); lastErr = null; break; }
             catch (err) { lastErr = err; await new Promise((r) => setTimeout(r, 300 * (att + 1))); }
           }
           if (lastErr) throw lastErr;
-          absorb(buf, name, metaOnly);
+          const obj = JSON.parse(gunzipSync(buf).toString('utf8'));
+          if (it.kind === 'block') {
+            if (!metaOnly) absorbBlock(obj);
+            else for (const id of Object.values(obj || {}).flat()) pieces.add(Number(id));
+          } else {
+            absorbDelta(obj);
+          }
           got += 1;
-          // تقدّم التحميل: أول استعلام بعد تشغيل جديد بيستنى التحميل ده،
-          // فالبوت لازم يقول للمستخدم هو فين بدل ما يسكت.
           try { if (onProgress) onProgress(got, pick.length); } catch { /* التقدّم مش قاتل */ }
         } catch (err) {
-          const mm = nameRe.exec(name);
-          if (mm) failedBlocks.add(Number(mm[1]));
-          log(`⚠️ فهرس الكلمات: ${name} مش مقروء — ${String(err?.message || err).slice(0, 100)}`);
+          const m = blockRe.exec(it.name);
+          if (m) failedBlocks.add(Number(m[1]));
+          log(`⚠️ فهرس الكلمات: ${it.name} مش مقروء — ${String(err?.message || err).slice(0, 100)}`);
         }
       }
     });
     await Promise.all(workers);
     loadedFromRelease = listOk;
+    ensureSorted();
     if (failedBlocks.size) {
       log(`⚠️ فهرس الكلمات: ${failedBlocks.size} بلوك ما اتحمّلش بعد ٣ محاولات — البحث ناقص في التشغيل ده، والحفظ عليهم مقفول، والتشغيل الجاي بيعيد المحاولة`);
     }
-    return {
-    missingBlocks, blocks: got, words: wordCount, pieces: pieces.size, missing: failedBlocks.size };
+    return { blocks: got, words: n, pieces: pieces.size, missing: failedBlocks.size };
+  }
+
+  // الذيل غير المرتّب بيتفحص خطيًا في كل استعلام، فما ينفعش يكبر بلا حد.
+  // مليون مدخل = ~٥ مللي للاستعلام، وترتيب كامل كل مليون إضافة.
+  const TAIL_SORT_AT = Number(process.env.WI_TAIL_SORT_AT || 1_000_000);
+
+  /** ترتيب المصفوفة، وتقليم السعة الزيادة بعد الترتيب. */
+  function ensureSorted() {
+    if (sortedUpTo === n) return;
+    if (n < 4096 || n - sortedUpTo > TAIL_SORT_AT) {
+      vals.subarray(0, n).sort();
+      sortedUpTo = n;
+      // مضاعفة السعة بتسيب لحد ضعف الذاكرة فاضية؛ بعد الترتيب بنقصّرها.
+      if (vals.length > n * 1.1) {
+        const exact = new Float64Array(Math.max(4096, n));
+        exact.set(vals.subarray(0, n));
+        vals = exact;
+      }
+    }
   }
 
   const missingBlocks = () => failedBlocks.size;
-  const has = (n) => pieces.has(Number(n));
-  // الكلمة ممكن تكون في أكتر من بلوك: بنجمع أرقام قطعها من كل البلوكات.
-  // البحث ده Map lookup لكل بلوك (~٢٥٠ بلوك) — أسرع بكتير من تكلفة الذاكرة
-  // اللي كنا بندفعها في الخريطة الواحدة.
-  function piecesFor(word) {
-    const w = String(word);
+  const has = (num) => pieces.has(Number(num));
+
+  function lowerBound(target) {
+    let lo = 0;
+    let hi = sortedUpTo;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (vals[mid] < target) lo = mid + 1; else hi = mid;
+    }
+    return lo;
+  }
+
+  // الكلمة → أرقام قطعها. binary search على الهاش، وبعدها لقطة خطية على
+  // المدخلات اللي لسه ما اترتبتش (اللي اتضافت من الفهرس الجديد في التشغيل ده).
+  function groupsFor(word) {
+    const base = hash32(String(word)) * SPAN;
     const out = new Set();
-    for (const map of blocks.values()) {
-      const ids = map.get(w);
-      if (ids) for (const n of ids) out.add(n);
+    ensureSorted();
+    let i = lowerBound(base);
+    while (i < sortedUpTo && vals[i] < base + SPAN) { out.add(vals[i] - base); i += 1; }
+    for (let j = sortedUpTo; j < n; j += 1) {
+      const v = vals[j];
+      if (v >= base && v < base + SPAN) out.add(v - base);
+    }
+    return out;
+  }
+
+  function piecesFor(word) {
+    const gs = groupsFor(word);
+    if (!gs.size) return null;
+    const out = new Set();
+    for (const g of gs) {
+      const set = groups.get(g);
+      if (set) for (const piece of set) out.add(piece);
     }
     return out.size ? out : null;
   }
 
-  /** بيضيف قطعة بكلماتها. */
-  function addPiece(n, words) {
-    const num = Number(n);
-    if (pieces.has(num)) return 0;
-    const block = Math.floor(num / WI_BLOCK);
-    let map = blocks.get(block);
-    if (!map) { map = new Map(); blocks.set(block, map); }
+  /** بيضيف قطعة بكلماتها. uids = الملفات اللي جوه القطعة (لو معروفة). */
+  function addPiece(num, words, uids = null) {
+    const p = Number(num);
+    if (!Number.isFinite(p) || p < 0) return 0;
+    if (uids && uids.length) pieceUids.set(p, uids.map(String));
+    if (pieces.has(p)) return 0;
+    pieces.add(p);
+    const g = addToGroup(groupOf(p), p);
     let added = 0;
-    for (const w of words) {
-      const list = map.get(w);
-      if (list) {
-        if (!list.includes(num)) { list.push(num); added += 1; }
-        continue;
-      }
-      // السقف: الكلمة الجديدة مش بتتضاف، بس القطعة بتتسجل كإن ليها فهرس
-      // والبصمة بتغطيها. من غير الحاجز ده الدالة بترمي، والقطعة بتتحسب فاشلة.
-      if (wordCount >= maxWords()) { truncated = true; continue; }
-      map.set(w, [num]);
-      wordCount += 1;
-      added += 1;
+    const saved = [];
+    for (const w of words || []) {
+      const word = String(w || '');
+      if (!word) continue;
+      if (g >= 0 && push(hash32(word) * SPAN + g)) added += 1;
+      saved.push(word);
     }
-    pieces.add(num);
-    dirty.add(block);
+    dirty.set(p, saved);
     return added;
   }
 
-  /** بيرفع البلوكات اللي اتغيّرت — ملف جديد كل مرة (ريلز ما بيسمحش بالكتابة فوق ملف). */
+  /** بيرفع القطع اللي اتضافت في التشغيل ده — ملف دلتا لكل بلوك. */
   async function save() {
-    // ⚠️ حاجز مستقل: ممنوع نكتب فهرس جزئي فوق فهرس كامل على الريلز. لو
-    // التحميل ما اتحصلش، اللي في الذاكرة هو قطع التشغيل الحالي بس، والحفظ
-    // بيستبدل ملفات البلوكات على الريلز — يعني الفهرس الكامل يتمسح.
-    if (!loadedFromRelease) {
-      log(`⚠️ فهرس الكلمات: الحفظ اتلغى — الفهرس ما اتحمّلش من الريلز، والكتابة فوقه بتمسحه`);
-      return 0;
-    }
+    // ⚠️ الفرق عن النسخة القديمة: ملفات الدلتا **بتضيف** ولا تستبدل، فالحفظ
+    // آمن حتى لو القايمة ما اتقريتش. الحاجز القديم (ممنوع تحفظ لو ما حمّلتش)
+    // كان بيحمي البلوكات الكاملة من الاستبدال، وده مش بيحصل هنا.
+    if (!loadedFromRelease) log('ℹ️ فهرس الكلمات: الحفظ بملفات دلتا (الفهرس ما اتحمّلش كامل في التشغيل ده)');
     if (!upload || !dirty.size) return 0;
-    let n = 0;
-    for (const block of [...dirty].sort((a, b) => a - b)) {
-      if (failedBlocks.has(block)) {
-        log(`⚠️ فهرس الكلمات: بلوك ${block} ما اتحمّلش — مش هيتحفظ فوق نسخة الريلز`);
-        continue;
-      }
-      const map = blocks.get(block);
-      if (!map) { dirty.delete(block); continue; }
-      const obj = {};
-      for (const [word, ids] of map) obj[word] = ids.slice().sort((a, b) => a - b);
+    const byBlock = new Map();
+    for (const [piece, words] of dirty) {
+      const b = Math.floor(piece / WI_BLOCK);
+      if (failedBlocks.has(b)) continue;
+      if (!byBlock.has(b)) byBlock.set(b, {});
+      byBlock.get(b)[piece] = { words, uids: pieceUids.get(piece) || [] };
+    }
+    let count = 0;
+    const stamp = Date.now();
+    const done = new Set();
+    for (const [block, obj] of [...byBlock.entries()].sort((a, b) => a[0] - b[0])) {
       const gz = gzipSync(Buffer.from(JSON.stringify(obj), 'utf8'));
-      const version = (versionOf.get(block) ?? -1) + 1;
+      const name = deltaName(block, `${stamp}${String(count).padStart(2, '0')}`);
       try {
-        await upload(assetName(block, version), gz);
-        versionOf.set(block, version);
-        dirty.delete(block);
-        n += 1;
+        await upload(name, gz);
+        count += 1;
+        done.add(block);
       } catch (err) {
-        log(`⚠️ فهرس الكلمات: رفع بلوك ${block} فشل — ${String(err?.message || err).slice(0, 100)}`);
+        log(`⚠️ فهرس الكلمات: رفع ${name} فشل — ${String(err?.message || err).slice(0, 100)}`);
       }
     }
-    return n;
+    // اللي اتحفظ بس هو اللي بيتشال من المتغيّر: اللي فشل بيعيد المحاولة
+    // في الحفظ اللي بعده بدل ما يضيع.
+    for (const piece of [...dirty.keys()]) {
+      if (done.has(Math.floor(piece / WI_BLOCK))) dirty.delete(piece);
+    }
+    return count;
   }
 
   return {
-    loadAll, has, piecesFor, addPiece, save, missingBlocks,
+    loadAll, has, piecesFor, groupsFor, addPiece, save, missingBlocks,
+    // للاختبارات والقياس: عدد المجموعات (ملفات/حزم) اللي الفهرس بيعرفها.
+    groups: () => groups.size,
     size: () => pieces.size,
-    words: () => wordCount,
+    words: () => n,
     truncated: () => truncated,
-    // رقم مش دالة: اللوج بيطبعه، ولازم يبان كرقم.
-    get maxWords() { return maxWords(); },
-    // للاختبارات بس: عرض مسطّح للقراية. مش بيتستعمل في مسار الشغل.
-    get _byWord() {
-      const flat = new Map();
-      for (const map of blocks.values()) {
-        for (const [w, ids] of map) {
-          const cur = flat.get(w);
-          if (cur) { for (const n of ids) cur.add(n); } else flat.set(w, new Set(ids));
-        }
-      }
-      return flat;
-    },
+    // للتوافق مع اللوج القديم: السقف بقى بالبايت، وبنعرضه بعدد مدخلات.
+    get maxWords() { return Math.floor(budget() / BYTES_PER_ENTRY); },
+    // للاختبارات: عدد المدخلات، والذاكرة المحجوزة للمصفوفة.
+    _entries: () => n,
+    _bytes: () => vals.length * BYTES_PER_ENTRY,
   };
 }
