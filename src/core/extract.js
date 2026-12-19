@@ -89,7 +89,7 @@ export function countLines(raw) {
  * بيحوّل النص اللي رجع من الـ extractor لحقول الداتابيز.
  * النص بيتقصّر (السقف مهم لمساحة D1 المجانية) وبيتحول لنص بحث مطبع.
  */
-export function applyExtractedText(item, rawText, maxChars = DEFAULT_MAX_CHARS) {
+export function applyExtractedText(item, rawText, maxChars = DEFAULT_MAX_CHARS, { namesOnly = false } = {}) {
   // سطور الملف بتتحفظ زي ما هي: بنوحّد \r\n وبنضغط المسافات بس، مش بنمسح الأسطر.
   // (المسح القديم كان بيحوّل الملف كله لسطر واحد، وضاع معاه عدّ السطور)
   const clean = String(rawText || '')
@@ -101,6 +101,24 @@ export function applyExtractedText(item, rawText, maxChars = DEFAULT_MAX_CHARS) 
 
   if (clean.length < 20) {
     return { status: 'skipped', error: 'مفيش نص مفهوم جوه الملف', text_excerpt: '', text_chars: 0, lines: countLines(rawText) };
+  }
+
+  // ⚠️ مرحلة الأسماء (قايمة اللي جوّه الأرشيف) مش محتوى. كانت بتتخزّن كنص
+  // وكمقاطع، فالكوربس اتبنى على قوايم أسماء: اتقاس ٢٠ ديسمبر إن العربي في
+  // الفهرس كله ٠.١٪ (الوسيط ٠.٠٣٪) — أسماء لاتينية وأرقام بدل المحاضرات.
+  // القايمة بتفضل في result (تشخيص)، والملف بيفضل معروف باسمه في السجل،
+  // بس النص والفهرس ما بيشوفوهاش.
+  if (namesOnly) {
+    return {
+      status: 'listed',
+      text_excerpt: '',
+      text_chars: clean.length,
+      lines: countLines(rawText),
+      search_text: normalizeForSearch([item.clean_title || item.title || '', item.ext || ''].join(' ')),
+      chunks: [],
+      entities: [],
+      names_only: true,
+    };
   }
 
   const excerpt = clean.slice(0, maxChars);

@@ -88,6 +88,21 @@ check('CRLF بيتحسب سطر واحد', countLines('a\r\nb\r\nc') === 3, Stri
 check('الاستخراج بيسجّل سطور النص الأصلي', applyExtractedText({ title: 'x.txt', ext: 'txt' }, 'سطر أول\nسطر تاني\nسطر تالت كمان').lines === 3, 'x');
 
 console.log(`\n${'─'.repeat(50)}`);
+
+// ── مرحلة الأسماء ما تبقاش نص ──
+// الكوربس اتبنى على قوايم أسماء الأرشيف (٠.١٪ عربي في الفهرس كله)، فالقايمة
+// بقيت تتسجل كـ listed من غير نص ولا مقاطع.
+{
+  const listing = 'دورة المونتاج\nzip · 0.0 ميجا · 3 مدخل\nS01E01.720p.mkv\nLesson_02_Notes.pdf';
+  const r = applyExtractedText({ title: 'دورة المونتاج', ext: 'zip' }, listing, 1200, { namesOnly: true });
+  console.log(r.status === 'listed' && r.text_excerpt === '' && (r.chunks || []).length === 0
+    ? '  PASS  قايمة الأسماء مش نص' : `  FAIL  قايمة الأسماء لسه نص: ${JSON.stringify({ s: r.status, e: r.text_excerpt.length, c: (r.chunks || []).length })}`);
+  console.log(r.names_only === true ? '  PASS  معلّمة names_only' : '  FAIL  مش معلّمة');
+  // ونفس النص لو محتوى حقيقي بيتخزن عادي
+  const real = applyExtractedText({ title: 'درس', ext: 'txt' }, 'هذا نص عربي حقيقي عن المونتاج والتصوير في المشاريع الصغيرة', 1200);
+  console.log(real.status === 'done' && real.text_excerpt.length > 20 ? '  PASS  المحتوى الحقيقي بيتخزن' : '  FAIL  المحتوى الحقيقي اتأثر');
+}
+
 console.log(`النتيجة: ${pass} نجح، ${failures.length} فشل`);
 if (failures.length) {
   for (const f of failures) console.log(`  - ${f}`);

@@ -870,13 +870,17 @@ export function createRuntime(envIn) {
           applied.text_chars = fileChars;
           applied.lines = countFileLines(textOnDisk);
         } else {
-          applied = applyExtractedText(job, text, config.extractMaxChars);
+          applied = applyExtractedText(job, text, config.extractMaxChars, { namesOnly: Boolean(job.__list) });
         }
         // مرحلة الأسماء: 'listed' مش 'done'. الملف اتسجل اسمه وقايمة اللي
         // جوّه، ومحتواه لسه ما اتقراش — وأي حاجة بتسأل "اتقرا؟" لازم تشوف
         // 'done' بس، عشان ما نبلّغش عن ملف مقروء نص قراية.
         if (job.__list) {
           applied.status = 'listed';
+          // القايمة ما تبقاش نص ولا مقاطع (شوف applyExtractedText: namesOnly).
+          applied.text_excerpt = '';
+          applied.chunks = [];
+          applied.entities = [];
           if (!Number(applied.text_chars || 0)) applied.text_chars = String(text || '').length;
           applied.lines = Number((files || []).find((f) => f.status === 'listed')?.count || applied.lines || 0);
         }
