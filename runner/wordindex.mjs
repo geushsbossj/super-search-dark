@@ -34,7 +34,12 @@ const deltaName = (block, stamp) => `wip-${String(block).padStart(5, '0')}-${sta
 // أقصى رقم مجموعة ممكن يتخزن. ٢^٢٠ = مليون مجموعة (الفهرس عنده ٧٧٢ ملف).
 const SPAN = 1 << 20;
 // حزمة القطع اللي بتتحسب "ملف" لما مفيش خريطة قطعة→ملف (بلوكات قديمة).
-export const WI_BUCKET = Number(process.env.WI_BUCKET || 10);
+// ⚠️ القياس (٢٠ ديسمبر، ٢٤ بلوك حقيقي، كلمة «الفصل»): تجميع القطع في حزم
+// (١٠ قطع) رفع المرشحين الكاذبين لـ٨٤٪ — الفهرس رجّع ١٣٥ قطعة الحقيقة فيهم
+// ٢١، وبعدها الاختيار بالأصغر نزّل ٤٨٣ ميجا ومسح قطع ملهاش علاقة.
+// الذاكرة مش المشكلة (٣٤٧ مليون مدخل بتتحمل)؛ الدقة هي المشكلة.
+// فالتجميع الافتراضي ١ = كل قطعة وحدها، والدقة 1.0 مقاسة.
+export const WI_BUCKET = Number(process.env.WI_BUCKET || 1);
 const BYTES_PER_ENTRY = 8;
 // سقف الذاكرة الصلب للفهرس.
 // ⚠️ الرقم ده مقاس من الريلز نفسها (١٩ ديسمبر): ٥٢١ ألف مدخل لكل ميجا مضغوط،
@@ -76,6 +81,7 @@ export function createWordIndexStore({ download = null, upload = null, list = nu
   const groups = new Map();          // groupKey → Set<piece>
   const groupIndex = new Map();      // groupKey → رقم صغير
   const pieceUids = new Map();       // piece → [uid]
+  let filePairs = 0;                 // أزواج (كلمة × ملف) اللي اتضافت
   let vals = new Float64Array(4096);
   let n = 0;
   let sortedUpTo = 0;
@@ -289,6 +295,20 @@ export function createWordIndexStore({ download = null, upload = null, list = nu
     return out;
   }
 
+  /**
+   * وحدات الكلمة: كل وحدة = مجموعة قطع (ملف لو الخريطة معروفة، أو حزمة).
+   * الاختيار بالوحدة بيمنع تفكيك مجموعة فيها الكلمة لقطع متفرقة.
+   */
+  function unitsFor(word) {
+    const gs = groupsFor(word);
+    const out = [];
+    for (const g of gs) {
+      const set = groups.get(g);
+      if (set && set.size) out.push({ g, pieces: [...set] });
+    }
+    return out;
+  }
+
   function piecesFor(word) {
     const gs = groupsFor(word);
     if (!gs.size) return null;
@@ -316,6 +336,7 @@ export function createWordIndexStore({ download = null, upload = null, list = nu
       if (g >= 0 && push(hash32(word) * SPAN + g)) added += 1;
       saved.push(word);
     }
+    if (uids && uids.length) filePairs += saved.length * uids.length;
     dirty.set(p, saved);
     return added;
   }
@@ -357,9 +378,12 @@ export function createWordIndexStore({ download = null, upload = null, list = nu
   }
 
   return {
-    loadAll, has, piecesFor, groupsFor, addPiece, save, missingBlocks,
+    loadAll, has, piecesFor, groupsFor, unitsFor, addPiece, save, missingBlocks,
     // للاختبارات والقياس: عدد المجموعات (ملفات/حزم) اللي الفهرس بيعرفها.
     groups: () => groups.size,
+    // عدّاد أزواج (كلمة × ملف) للبناء: الرقم اللي بيحدد حجم الشكل على مستوى
+    // الملف، من غير مسح منفصل.
+    filePairs: () => filePairs,
     size: () => pieces.size,
     words: () => n,
     truncated: () => truncated,

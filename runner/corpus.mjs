@@ -867,27 +867,66 @@ export function createCorpus({
     // ١) فهرس الكلمات: لو كل كلمة في البحث معروفة عنده، القطع معروفة بالظبط
     // ومفيش أي تنزيل زيادة.
     if (wiStore) {
-      const lists = [];
+      const unitLists = [];
       let exact = true;
       for (const t of clean) {
-        let hit = null;
-        for (const v of alt(t)) { hit = wiStore.piecesFor(v); if (hit) break; }
-        if (!hit) { exact = false; break; }
-        lists.push(hit);
+        let units = null;
+        for (const v of alt(t)) {
+          const u = wiStore.unitsFor ? wiStore.unitsFor(v) : null;
+          if (u && u.length) { units = u; break; }
+        }
+        if (!units) { exact = false; break; }
+        unitLists.push(units);
       }
-      if (exact && lists.length) {
+      if (exact && unitLists.length) {
         // ⚠️ بنختار من كل المرشحين، مش من «اللي مش مفتوح»: الترشيح قبل
         // الاختيار كان بيخلّي كل استعلام ياخد ٥٠٠ ميجا جديدة من القطع
         // (الاستعلام التاني على نفس الكلمة نزّل ٤٨٨ ميجا تانية ودفع ١٨٣
         // ثانية)، بدل ما يستخدم اللي مفتوح أصلًا. الاختيار دلوقتي ثابت
         // لنفس الكلمة، والتنزيل بس بيتخطى المفتوح.
-        let cand = [...lists[0]];
-        for (const l of lists.slice(1)) { const set = l; cand = cand.filter((n) => set.has(n)); }
+        // (أ) الاختيار بالوحدة مش بالقطعة: المجموعة اللي فيها الكلمة بتتفتح
+        // كلها، فالكلمة جوه المفتوح بحكم البناء مش بالحظ.
+        const byKey = new Map();
+        for (const units of unitLists) {
+          for (const u of units) {
+            let e = byKey.get(u.g);
+            if (!e) { e = { g: u.g, pieces: u.pieces.slice(), hits: 0 }; byKey.set(u.g, e); }
+            e.hits += 1;
+          }
+        }
         const byN2 = new Map((manifest || []).map((m) => [Number(m.n), m]));
-        const total = cand.length;
-        const pick2 = pickPiecesByBytes({ candidates: cand, metaByN: byN2, maxBytes, maxPieces });
-        const gotA = await openPicked(pick2.picked, byN2, { deadline, budget, noWait });
-        return { opened: gotA.opened, reused: gotA.reused, candidates: total, exact: true, capped: total > pick2.picked.length, bytes: pick2.bytes, downloaded: gotA.downloaded, late: gotA.late };
+        const bytesOf = (n) => Number(byN2.get(n)?.bytes) || 0;
+        // (ب) فلتر البصمة: أي قطعة البصمة بتقول إن الكلمة مش فيها بتتشال قبل
+        // الترتيب — معظم المرشحين الكاذبين بيروحوا هنا ببلاش.
+        let droppedByFp = 0;
+        const units = [...byKey.values()].map((e) => {
+          let pieces = e.pieces;
+          if (fpStore) {
+            const kept = pieces.filter((n) => {
+              const f = fpStore.get(n);
+              if (!f) return true;
+              return clean.some((t) => alt(t).some((v) => mayContain(f, v)));
+            });
+            droppedByFp += pieces.length - kept.length;
+            pieces = kept;
+          }
+          return { g: e.g, hits: e.hits, pieces, bytes: pieces.reduce((a, n) => a + bytesOf(n), 0) };
+        }).filter((e) => e.pieces.length);
+        // (ج) الترتيب بالدليل الأول (كام كلمة بتضرب نفس الوحدة)، وبعده الحجم.
+        units.sort((a, b) => b.hits - a.hits || a.bytes - b.bytes || a.g - b.g);
+        const picked = [];
+        let pickedBytes = 0;
+        let openedUnits = 0;
+        for (const u of units) {
+          if (picked.length >= maxPieces) break;
+          if (picked.length && pickedBytes + u.bytes > maxBytes) continue;
+          picked.push(...u.pieces.slice(0, maxPieces - picked.length));
+          pickedBytes += u.bytes;
+          openedUnits += 1;
+        }
+        const total = units.reduce((a, u) => a + u.pieces.length, 0);
+        const gotA = await openPicked(picked, byN2, { deadline, budget, noWait });
+        return { opened: gotA.opened, reused: gotA.reused, candidates: total, units: units.length, openedUnits, droppedByFp, exact: true, capped: total > picked.length, bytes: pickedBytes, downloaded: gotA.downloaded, late: gotA.late };
       }
     }
     if (!fpStore) return { opened: 0, candidates: 0 };
