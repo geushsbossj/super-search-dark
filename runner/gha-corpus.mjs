@@ -35,6 +35,48 @@ export function githubReleaseStore({
   const tagFor = (i) => (i === 1 ? baseTag : `${baseTag}-${i}`);
   let current = null; // { index, id, tag, assets }
 
+  // كاش الريلز: قايمة واحدة لكل ريلز في التشغيل كله. من غير الكاش كان كل
+  // قطعة بتسأل الـ API من الأول، وحدّ الطلبات بيخلص في دقايق لما يبقى فيه
+  // أكتر من تشغيل.
+  const releaseCache = new Map();
+  const assetsCache = new Map();
+  const urlByName = new Map();
+  const urlById = new Map();
+  let urlIndexPromise = null;
+
+  async function findReleaseCached(t) {
+    if (releaseCache.has(t)) return releaseCache.get(t);
+    const rel = await findRelease(t);
+    releaseCache.set(t, rel);
+    return rel;
+  }
+
+  async function assetsOfCached(id) {
+    if (assetsCache.has(id)) return assetsCache.get(id);
+    const out = await assetsOf(id);
+    assetsCache.set(id, out);
+    return out;
+  }
+
+  // فهرس (اسم ← رابط) و(رقم ← رابط) مرة واحدة في التشغيل. التنزيل من الرابط
+  // المباشر مش بيتحسب من حدّ طلبات الـ API.
+  async function ensureUrlIndex() {
+    if (urlIndexPromise) return urlIndexPromise;
+    urlIndexPromise = (async () => {
+      for (const rel of await ourReleases()) {
+        for (const a of await assetsOfCached(rel.id)) {
+          if (!a.url) continue;
+          urlByName.set(a.name, a.url);
+          urlById.set(a.asset, a.url);
+        }
+      }
+    })().catch((err) => {
+      urlIndexPromise = null;
+      throw err;
+    });
+    return urlIndexPromise;
+  }
+
   async function findRelease(t) {
     const res = await fetchImpl(`${api}/repos/${repo}/releases/tags/${encodeURIComponent(t)}`, { headers });
     if (res.status === 404) return null;
@@ -59,7 +101,7 @@ export function githubReleaseStore({
       if (!res.ok) throw new Error(`قايمة القطع فشلت: ${res.status}`);
       const body = await res.json();
       if (!Array.isArray(body) || !body.length) break;
-      for (const a of body) out.push({ name: String(a.name), asset: String(a.id), bytes: Number(a.size || 0), state: String(a.state || 'uploaded') });
+      for (const a of body) out.push({ name: String(a.name), asset: String(a.id), bytes: Number(a.size || 0), state: String(a.state || 'uploaded'), url: String(a.browser_download_url || '') });
       if (body.length < 100) break;
     }
     return out;
@@ -76,8 +118,9 @@ export function githubReleaseStore({
     const start = current ? current.index + 1 : 1;
     for (let i = start; i <= start + 50; i += 1) {
       const t = tagFor(i);
-      const rel = (await findRelease(t)) || (await createRelease(t));
-      const n = await countAssets(rel.id);
+      const rel = (await findReleaseCached(t)) || (await createRelease(t));
+      if (rel) releaseCache.set(t, rel);
+      const n = (await assetsOfCached(rel.id)).length;
       current = { index: i, id: rel.id, tag: t, assets: n };
       if (n < cap) {
         if (i > 1) log(`🧺 ريلز جديد للقطع: ${t} (${n} قطعة فيه)`);
@@ -107,7 +150,7 @@ export function githubReleaseStore({
     const out = [];
     const last = Math.max(1, current ? current.index : 1);
     for (let i = 1; i <= Math.min(200, last + 100); i += 1) {
-      const rel = await findRelease(tagFor(i));
+      const rel = await findReleaseCached(tagFor(i));
       if (!rel) {
         if (i === 1) { out.push({ index: 1, id: (await createRelease(tagFor(1))).id, tag: tagFor(1) }); continue; }
         break;
@@ -239,7 +282,7 @@ export function githubReleaseStore({
     const out = [];
     const seen = new Map();
     for (const rel of await ourReleases()) {
-      for (const a of await assetsOf(rel.id)) {
+      for (const a of await assetsOfCached(rel.id)) {
         // ⚠️ الأصل اللي حالته مش `uploaded` اسمه موجود وحجمه مسجّل بس
         // بايتاته مش متخزنة (رفعة اتقطعت). حسابه كأنه موجود كان بيخلّي
         // الرفع يقول «مرفوعة قبل كده» والقطعة تفضل ضايعة للأبد.
@@ -271,6 +314,16 @@ export function githubReleaseStore({
   const stubNames = new Set();
 
   async function download(assetId, name = null) {
+    // الطريق الرخيص الأول: الرابط المباشر من فهرس مرة واحدة. الـ API
+    // بيتسأل بس لو الرابط مش موجود أو فشل.
+    try {
+      await ensureUrlIndex();
+      const url = (name && urlByName.get(String(name))) || (assetId && urlById.get(String(assetId))) || '';
+      if (url) {
+        const r = await fetchImpl(url, { redirect: 'follow', headers: { 'User-Agent': 'reven-archive-bot' } });
+        if (r.ok) return Buffer.from(await r.arrayBuffer());
+      }
+    } catch { /* نكمل بالطريق القديم */ }
     if (assetId) {
       const res = await fetchImpl(`${api}/repos/${repo}/releases/assets/${assetId}`, {
         headers: { ...headers, Accept: 'application/octet-stream' },
