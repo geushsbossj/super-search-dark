@@ -97,6 +97,13 @@ export function loadEnv() {
   return env;
 }
 
+// نبضة من مسار الاستخراج نفسه: الشغل الثقيل بيسدّ حلقة الأحداث، فالمؤقت
+// بتاع النبضة بيوصل متأخر والحارس بيعتبر التشغيل ميت وهو شغال. الهوك ده
+// بيتنادى بعد كل ملف يخلص، فالتشغيل المشغول بيفضل «حي» فعلاً.
+let progressTick = null;
+export function setProgressTick(fn) { progressTick = typeof fn === 'function' ? fn : null; }
+function tickProgress() { try { if (progressTick) progressTick(); } catch { /* مش قاتل */ } }
+
 export function createRuntime(envIn) {
   const env = envIn || loadEnv();
   if (!env.TELEGRAM_BOT_TOKEN) {
@@ -954,6 +961,7 @@ export function createRuntime(envIn) {
           const sec = (ms) => (ms / 1000).toFixed(0);
           const mark = applied.status === 'listed' ? '📇' : '✅';
           log(`  ${mark} ${label} — ${applied.text_chars} حرف (${method}) · تنزيل ${sec(tDown - tStart)} ث · قراءة ${sec(tExt - tDown)} ث · فهرسة ${sec(tEnd - tExt)} ث`);
+          tickProgress();
           try {
             const pg = takeOcrPages();
             if (pg) log(`  🔎 OCR: ${pg} صفحة`);

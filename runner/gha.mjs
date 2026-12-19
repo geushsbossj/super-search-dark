@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { recoverChannelFiles } from './recover.mjs';
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { createRuntime, ROOT, errorTag } from './runtime.mjs';
+import { createRuntime, setProgressTick, ROOT, errorTag } from './runtime.mjs';
 import { replanUnsupported } from '../src/core/replan.js';
 import { ARCHIVE_EXT } from '../extractor/archive.mjs';
 import { smartSearch } from '../src/core/search.js';
@@ -578,6 +578,16 @@ async function main() {
   }
 
   const rt = createRuntime();
+  // كل ملف بيخلص بيكتب النبضة على فرع الحالة، فالحارس بره يشوف الشغل الحقيقي
+  // مش المؤقت اللي الشغل بيمنعه من إنه يشتغل.
+  try {
+    setProgressTick(() => {
+      try {
+        writeFileSync(join(STATE_DIR, 'heartbeat.txt'), String(Math.floor(Date.now() / 1000)));
+        git(['add', '-f', 'heartbeat.txt'], STATE_DIR);
+      } catch { /* مش قاتل */ }
+    });
+  } catch { /* مش قاتل */ }
   const { app, env, log, extractionPass, pollLoop, requestStop, DB_PATH, store, installCommands, messenger, corpusRef } = rt;
 
   // ── حارس «خلص ونصه صفر» ──

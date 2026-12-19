@@ -15,7 +15,9 @@ import { deafVerdict } from './watchdog-rules.mjs';
 // نبضة البوت كل دقيقتين، فالحد 4 دقايق = نبضتين ضايعين. الحارس بيفحص كل 7 دقايق.
 // 10 دقايق: ملف واحد كبير بياخد أكتر من 4 دقايق في البناء أو التنزيل،
 // والحارس كان بيقفل تشغيل سليم بسبب كده.
-const STALE_SECONDS = Number(process.env.STALE_SECONDS || 600);
+// ٣٠ دقيقة: استخراج ملف كبير واحد ممكن يقفل الحلقة دقايق. النبضة بقت
+// بتتكتب من مسار الاستخراج نفسه، فالرقم ده شبكة أمان مش الحارس الأساسي.
+const STALE_SECONDS = Number(process.env.STALE_SECONDS || 1800);
 const repo = process.env.GITHUB_REPOSITORY || '';
 const token = process.env.GITHUB_TOKEN || '';
 const stateKey = process.env.STATE_KEY || '';

@@ -17,7 +17,7 @@
 const API = 'https://api.github.com';
 const repo = process.env.GITHUB_REPOSITORY || 'geushsbossj/super-search-dark';
 const token = process.env.GITHUB_TOKEN || '';
-const STALE_SECONDS = Number(process.env.STALE_SECONDS || 25 * 60);
+const STALE_SECONDS = Number(process.env.STALE_SECONDS || 40 * 60);
 
 const now = () => Math.floor(Date.now() / 1000);
 const say = (...a) => console.log(new Date().toISOString(), ...a);
