@@ -22,6 +22,24 @@ const STALE_SECONDS = Number(process.env.STALE_SECONDS || 25 * 60);
 const now = () => Math.floor(Date.now() / 1000);
 const say = (...a) => console.log(new Date().toISOString(), ...a);
 
+// إنذار للمالك لما الحارس يتصرّف فعلًا (مش كل دورة).
+async function alarm(text) {
+  const token = String(process.env.TELEGRAM_BOT_TOKEN || '');
+  if (!token) return;
+  const ids = String(process.env.OWNER_IDS || '').split(/[,\s]+/).filter(Boolean);
+  for (const id of ids) {
+    try {
+      const r = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ chat_id: id, text: String(text).slice(0, 3500) }),
+      });
+      if (r.ok) { say(`إنذار اتبعت لـ ${id}`); return; }
+    } catch { /* جرّب اللي بعده */ }
+  }
+  say('الإنذار ما اتبعتش');
+}
+
 function headers() {
   return {
     authorization: `Bearer ${token}`,
@@ -119,7 +137,11 @@ async function main() {
   for (let i = 0; i < 6; i += 1) {
     await new Promise((res) => setTimeout(res, 5000));
     const after = await botRuns();
-    if (after && after.length) { say(`التشغيل اتخلق: ${after.map((r) => r.id).join(',')}`); return; }
+    if (after && after.length) {
+      say(`التشغيل اتخلق: ${after.map((r) => r.id).join(',')}`);
+      await alarm('البوت كان واقف ورجّعته لوحدي دلوقتي. لو لسه مش بيرد، قولّي.');
+      return;
+    }
   }
   say('الإرسال اتقبل بس مفيش تشغيل ظهر — محتاج عين بشر');
 }

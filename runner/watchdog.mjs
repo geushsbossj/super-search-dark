@@ -39,6 +39,36 @@ async function readHeartbeatFile() {
   } catch { return 0; }
 }
 
+// ملف صحة السحب اللي البوت بيكتبه كل دقيقة. بيقول «ساكت» ولا «أطرش» —
+// الفرق اللي النبضة لوحدها ما بتعرفوش. أقدم من ٥ دقايق = مش دليل، بنتجاهله.
+async function readPollFile() {
+  try {
+    const r = await fetch(`https://raw.githubusercontent.com/${repo}/state/poll.json?t=${now()}`);
+    if (!r.ok) return null;
+    const j = await r.json();
+    const at = Date.parse(j?.at || '');
+    if (!Number.isFinite(at) || now() * 1000 - at > 300000) return null;
+    return j;
+  } catch { return null; }
+}
+
+// إنذار للمالك. بيتنده بس لما الحارس يتصرّف فعلًا، مش كل دورة.
+async function alarm(text) {
+  if (!botToken) return;
+  const ids = String(process.env.OWNER_IDS || '').split(/[,\s]+/).filter(Boolean);
+  for (const id of ids) {
+    try {
+      const r = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ chat_id: id, text: String(text).slice(0, 3500) }),
+      });
+      if (r.ok) { say(`إنذار اتبعت لـ ${id}`); return; }
+    } catch { /* جرّب اللي بعده */ }
+  }
+  say('الإنذار ما اتبعتش — مفيش آيدي مالك أو تيليجرام رفض');
+}
+
 async function readSettings() {
   const fileHeartbeat = await readHeartbeatFile();
   if (!stateKey) {
@@ -92,6 +122,18 @@ async function api(path) {
   });
   if (!r.ok) throw new Error(`${path} -> ${r.status}`);
   return r.json();
+}
+
+// آخر تشغيل بوت اتعمل من قد إيه (ثواني)؟ عشان ما نعملش تشغيل كل ٥ دقايق
+// لو العطل مستمر: كل محاولة بتاخد runner وتدفع دقيقتين إقلاع.
+async function lastBotRunAge() {
+  try {
+    const j = await api('/actions/runs?per_page=20');
+    const bots = (j.workflow_runs || []).filter((r) => r.name === 'bot');
+    if (!bots.length) return Infinity;
+    const newest = bots.reduce((a, b) => (Date.parse(a.created_at) > Date.parse(b.created_at) ? a : b));
+    return Math.max(0, Math.round((Date.now() - Date.parse(newest.created_at)) / 1000));
+  } catch { return Infinity; }
 }
 
 // فيه تشغيل بوت شغال فعلاً؟ النبضة لوحدها مش كفاية: عملية ميتة بتسيب
@@ -157,13 +199,39 @@ async function main() {
   let runs = [];
   try { runs = await liveBotRuns(); } catch (err) { say(`مش قادر أسأل عن التشغيلات: ${err.message}`); }
 
+  const poll = await readPollFile();
+
   if (!isStale(now(), s.heartbeat, STALE_SECONDS)) {
-    say('البوت حي (النبضة جديدة)');
-    if (q.pending !== null && q.pending > 0) {
-      // حي بس مش بيسحب: ده مش موت، فمش بنبعت تشغيل تاني (الاتنين هيتخانقوا
-      // على نفس التحديثات). بنقوله في اللوج عشان السبب يبان.
-      say(`⚠️ البوت حي بس مش بيسحب — ${q.pending} تحديث مستني. مش هبعت تشغيل تاني عشان مايبقاش فيه ساحبين.`);
+    // حيّ. بس بيسمع؟ النبضة جديدة ومفيش تحديث داخل من ٢٠ دقيقة وفيه
+    // تحديثات مستنية على تيليجرام = السحب بايظ، والحالة دي كانت بتعدّي
+    // من غير أي تصرّف (سجلناها وخرجنا ٤٥ ساعة يوم ١٨-١٩ ديسمبر).
+    const deaf = poll && poll.state === 'deaf' && Number(poll.pending) > 0
+      && now() - Number(poll.last_update || poll.started || 0) > 1200;
+    if (!deaf) {
+      say('البوت حي (النبضة جديدة)');
+      if (q.pending !== null && q.pending > 0) {
+        say(`⚠️ البوت حي بس مش بيسحب — ${q.pending} تحديث مستني (مش ٢٠ دقيقة لسه، مش هبعت تشغيل).`);
+      }
+      return;
     }
+    const age = await lastBotRunAge();
+    if (age < 1200) {
+      say(`🔇 حيّ بس مش بيسحب (${poll.why}) — بس آخر تشغيل عمره ${Math.round(age / 60)} دقيقة، مش هبعت تاني عشان مايبقاش خناقة تشغيلات`);
+      return;
+    }
+    say(`🔇 حيّ بس مش بيسحب (${poll.why}) — بقفله وببعت تشغيل جديد`);
+    for (const r of runs) {
+      try {
+        const res = await fetch(`https://api.github.com/repos/${repo}/actions/runs/${r.id}/cancel`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'user-agent': 'reven-watchdog' },
+        });
+        say(`قفلت التشغيل ${r.id}: ${res.status}`);
+      } catch (err) { say(`مش قادر أقفل ${r.id}: ${err.message}`); }
+    }
+    if (runs.length) await new Promise((r) => setTimeout(r, 8000));
+    const sent = await dispatchBot('السحب واقف والبوت حي');
+    if (sent) await alarm('البوت كان شغّال بس مش بيستقبل رسايل من تيليجرام، فعملت تشغيل جديد بنفسي.');
     return;
   }
 
@@ -186,6 +254,7 @@ async function main() {
     await new Promise((r) => setTimeout(r, 8000));
   }
   await dispatchBot(me.ok ? `نبضة قديمة ${Math.round(age)} ثانية ومفيش تشغيل قايم` : 'التوكن مش شغال');
+  await alarm('البوت كان واقف ورجّعته لوحدي دلوقتي. لو لسه مش بيرد، قولّي.');
 }
 
 await main();

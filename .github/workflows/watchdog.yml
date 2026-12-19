@@ -30,6 +30,7 @@ jobs:
         env:
           STATE_KEY: ${{ secrets.STATE_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          OWNER_IDS: ${{ vars.OWNER_IDS }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           STALE_SECONDS: '600'
         run: node runner/watchdog.mjs

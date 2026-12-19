@@ -41,6 +41,7 @@ import { githubReleaseStore } from './gha-corpus.mjs';
 import { lockDecision } from './run-lock.mjs';
 import { gitCall } from './git-call.mjs';
 import { NO_PROGRESS, progressKey, lastProgressLineOf } from './stall-guard.mjs';
+import { pollVerdict } from './poll-watch.mjs';
 
 const STATE_DIR = process.env.STATE_DIR || '/tmp/reven-state';
 const STATE_FILE = 'reven.db';
@@ -371,6 +372,7 @@ export function startHeartbeat() {
     try {
       writeFileSync(join(STATE_DIR, 'heartbeat.txt'), String(Math.floor(Date.now() / 1000)));
       git(['add', '-f', 'heartbeat.txt'], STATE_DIR);
+      try { git(['add', '-f', 'poll.json'], STATE_DIR); } catch { /* مش موجود بعد */ }
       if (latestStats) {
         try {
           writeFileSync(join(STATE_DIR, 'stats.txt'), `${latestStats}\n`);
@@ -1016,10 +1018,28 @@ async function main() {
   // بمدخل pause_extract على الوركفلو (1 = وقّف، 0 = رجّع).
   try {
     const want = String(process.env.EXTRACT_PAUSE || '').trim();
-    if (want === '1' || want === '0') await store.setSetting('extract_pause', want);
+    if (want === '1' || want === '0') {
+      await store.setSetting('extract_pause', want);
+      await store.setSetting('extract_pause_at', String(Math.floor(Date.now() / 1000)));
+    }
     if (String((await store.getSetting('extract_pause')) || '') === '1') {
-      pauseIndex = true;
-      log('⏸ الاستخراج موقوف (extract_pause=1) — الطابور زي ما هو، وباقي وظايف البوت شغالة');
+      // ⚠️ الإيقاف اتساب ٤٠ ساعة يوم ١٨-١٩ ديسمبر ومحدش عرف: مفيش حاجة في
+      // البوت بتشتكي من إيقاف طال. الإيقاف غرضه صيانة قصيرة، فبيتنفّض لوحده
+      // بعد ٦ ساعات (أو EXTRACT_PAUSE_MAX_SEC) وبيكلم المالك في التليجرام.
+      const at = Number(await store.getSetting('extract_pause_at')) || 0;
+      const pausedFor = at ? Math.floor(Date.now() / 1000) - at : 0;
+      const cap = Number(process.env.EXTRACT_PAUSE_MAX_SEC || 6 * 3600);
+      if (at && pausedFor > cap) {
+        await store.setSetting('extract_pause', '0');
+        log(`▶️ الاستخراج كان موقوف ${Math.round(pausedFor / 3600)} ساعة — رجّعته لوحده (السقف ${Math.round(cap / 3600)} ساعة)`);
+        try {
+          const owner = await store.getSetting('owner_id');
+          if (owner) await messenger.sendText(owner, `الاستخراج كان موقوف ${Math.round(pausedFor / 3600)} ساعة، فرجّعته لوحده دلوقتي.`);
+        } catch { /* لو الرسالة فشلت، اللوج فيه السبب */ }
+      } else {
+        pauseIndex = true;
+        log('⏸ الاستخراج موقوف (extract_pause=1) — الطابور زي ما هو، وباقي وظايف البوت شغالة');
+      }
     }
   } catch { /* مش قاتل */ }
   const PAUSE_INDEX = pauseIndex;
@@ -2204,7 +2224,70 @@ async function main() {
   // السحب بيبدأ قبل أول دورة شغل، عشان الرد ما يستناش فهرسة ولا تحميل كوربس.
   // ⚠️ شريحة الشغل ما بتسحبش أبداً: كذا شغلانة بتسحب في نفس الوقت = تعارض
   // 409 وردود مكررة. الشريحة بتفهرس بس، والسحب للشغلانة الأساسية وحدها.
-  const polling = (SLICE && !POLL) ? null : pollLoop({ until, durable: true });
+  // ── حيّ بس مش بيسمع: الإشارة اللي النبضة لوحدها ما بتقولهاش ──
+  // حارس جوه runtime بيعيد تشغيل السيرفر المحلي لو السحب وقف. اللي ناقص:
+  // (١) إشارة برّه تقول «ساكت» ولا «أطرش»، (٢) خروج وتشغيل جديد لو إعادة
+  // السيرفر ما نفعتش. poll.json بيتكتب على فرع الحالة (أرقام بس).
+  const pollStats = {
+    startedAt: Math.floor(Date.now() / 1000),
+    lastCycle: 0,
+    lastUpdate: 0,
+    lastProbe: 0,
+    pending: null,
+  };
+
+  async function pendingUpdates() {
+    const token = String(process.env.TELEGRAM_BOT_TOKEN || '');
+    if (!token) return null;
+    try {
+      const r = await fetch(`https://api.telegram.org/bot${token}/getWebhookInfo`, { method: 'POST', signal: AbortSignal.timeout(15000) });
+      const j = await r.json();
+      return j && j.ok ? Number(j.result.pending_update_count) || 0 : null;
+    } catch { return null; }
+  }
+
+  async function pollTick(s = {}) {
+    const nowSec = Math.floor(Date.now() / 1000);
+    pollStats.lastCycle = nowSec;
+    if (Number(s.progressed) > 0) pollStats.lastUpdate = nowSec;
+    if (nowSec - pollStats.lastProbe < 60) return;
+    pollStats.lastProbe = nowSec;
+    pollStats.pending = await pendingUpdates();
+    const v = pollVerdict({
+      nowSec,
+      lastCycleSec: pollStats.lastCycle,
+      lastUpdateSec: pollStats.lastUpdate || pollStats.startedAt,
+      pending: pollStats.pending,
+    });
+    try {
+      writeFileSync(join(STATE_DIR, 'poll.json'), JSON.stringify({
+        at: new Date().toISOString(),
+        state: v.state,
+        why: v.why,
+        pending: pollStats.pending,
+        last_update: pollStats.lastUpdate,
+        started: pollStats.startedAt,
+      }));
+    } catch { /* مش قاتل */ }
+    if (v.state !== 'deaf') return;
+
+    const silent = nowSec - (pollStats.lastUpdate || pollStats.startedAt);
+    // إعادة السيرفر المحلي بتحصل جوه حلقة السحب كل ١٠ دقايق. لو لسه مفيش
+    // ولا تحديث بعد نص ساعة، المشكلة مش في السيرفر: تشغيل جديد هو الحل.
+    if (silent > 1800) {
+      log(`💀 السحب واقف ${Math.round(silent / 60)} دقيقة حتى بعد إعادة السيرفر — بخروج وتشغيل جديد`);
+      try { writeFileSync(join(STATE_DIR, 'die.json'), JSON.stringify({ at: new Date().toISOString(), why: `poller deaf: ${v.why}` })); } catch { /* مش قاتل */ }
+      try {
+        const owner = await store.getSetting('owner_id');
+        if (owner) await messenger.sendText(owner, 'كنت شغّال بس مش بستقبل رسايل من تيليجرام، فعملت تشغيل جديد بنفسي.');
+      } catch { /* مش قاتل */ }
+      try { await saveAll(); } catch { /* مش قاتل */ }
+      try { await chainNextRun(); } catch { /* الحارس برّه */ }
+      process.exit(0);
+    }
+  }
+
+  const polling = (SLICE && !POLL) ? null : pollLoop({ until, durable: true, onCycle: pollTick });
 
   await workCycle();
   if (polling) await polling;

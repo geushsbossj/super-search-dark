@@ -1189,10 +1189,10 @@ export function createRuntime(envIn) {
     }
 
     while (!state.stop && Date.now() < until) {
+      let progressed = 0;
       try {
         const ask = confirm === null ? offset : confirm;
         const r = await messenger.getUpdates(ask, 25);
-        let progressed = 0;
         if (r.ok && Array.isArray(r.result) && r.result.length) {
           for (const update of r.result) {
             // اتشغّل خلاص في نفس التشغيل؟ ما نكررهوش
@@ -1258,7 +1258,7 @@ export function createRuntime(envIn) {
         log(`خطأ في السحب: ${err.message}`);
         await new Promise((res) => setTimeout(res, 5000));
       }
-      if (onCycle) await onCycle();
+      if (onCycle) await onCycle({ progressed, offset });
       // بعد الحفظ: نسمح لتيليجرام يمسح اللي اتأكد
       if (confirm !== null && durableOffset !== null && durableOffset > confirm) {
         confirm = durableOffset;

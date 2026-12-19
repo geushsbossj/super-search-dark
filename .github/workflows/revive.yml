@@ -36,5 +36,7 @@ jobs:
       - name: قوّم البوت لو ميت
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          OWNER_IDS: ${{ vars.OWNER_IDS }}
           STALE_SECONDS: '1500'
         run: node runner/revive.mjs
