@@ -47,6 +47,9 @@ on:
       latency_selftest:
         description: '1 = قياس زمن الرد مرة واحدة في التشغيل (سيبها فاضية في التشغيل العادي)'
         required: false
+      list_diag:
+        description: '1 = طباعة تشخيص الليستة (آخر الملفات اللي دخلت الداتابيز) والخروج'
+        required: false
       pause_extract:
         description: '1 = وقّف سحب ملفات الاستخراج (البوت بيفضل شغال) · 0 = رجّعه. القيمة بتتحفظ وتفضل للتشغيلات اللي بعدها.'
         required: false
@@ -261,6 +264,7 @@ jobs:
           LATENCY_SELFTEST: ${{ inputs.latency_selftest || '1' }}
           # إيقاف/تشغيل سحب ملفات الاستخراج. فاضي = سيب المحفوظ زي ما هو.
           EXTRACT_PAUSE: ${{ inputs.pause_extract || '' }}
+          LIST_DIAG: ${{ inputs.list_diag || '' }}
           # سقف القياس بس (الشات ليه سقفه من الكود). فاضي = الافتراضي ٦٠.
           CORPUS_SEARCH_PIECES: ${{ inputs.search_pieces || '' }}
           # ── البحث لازم يشوف الفهرس كله، مش اللي اتحمّل صدفة ──

@@ -854,6 +854,29 @@ async function main() {
   // ── تشخيص اللي ضاع من الفهرس (وضع مستقل: بيقرا ويطبع وبس) ──
   // بيشتغل بمدخل missing=report على الوركفلو، وبيرجع قبل أي سحب تيليجرام —
   // عشان يشتغل جنب البوت من غير ما ياخد مكانه ولا يزنق التنزيل.
+  // ── تشخيص الليستة: آخر ملف دخل، وآخر اللي اتحفظ، وإيه اللي لسه بره ──
+  // بيرجع قبل أي سحب. أرقام وحالات بس، مفيش أسماء ملفات (اللوج عام).
+  if (String(process.env.LIST_DIAG || '').trim() === '1') {
+    try {
+      const raw = store._db && store._db.raw ? store._db.raw : null;
+      if (!raw) { log('🧾 تشخيص الليستة: مفيش وصول خام للداتابيز'); return; }
+      const one = (sql, ...a) => { try { return raw.prepare(sql).get(...a); } catch (e) { return null; } };
+      const all2 = (sql, ...a) => { try { return raw.prepare(sql).all(...a); } catch (e) { return []; } };
+      const tot = Number(one('SELECT count(*) c FROM items')?.c || 0);
+      const byStatus = all2("SELECT COALESCE(status,'?') s, COALESCE(text_status,'') t, count(*) c FROM items GROUP BY 1,2 ORDER BY c DESC LIMIT 12");
+      const last = all2("SELECT id, size, COALESCE(ext,'') ext, COALESCE(status,'') st, COALESCE(text_status,'') ts, added_at, COALESCE(chat_id,0) chat FROM items ORDER BY id DESC LIMIT 8");
+      const newest = Number(last[0]?.added_at || 0);
+      const oldest = Number(one('SELECT min(added_at) a FROM items')?.a || 0);
+      log(`🧾 تشخيص الليستة: ${tot} ملف · أقدم إضافة ${new Date(oldest * 1000).toISOString()} · آخر إضافة ${new Date(newest * 1000).toISOString()} · من ${Math.round((Date.now() / 1000 - newest) / 3600)} ساعة`);
+      for (const r of last) log(`   • id=${r.id} · ${Math.round(Number(r.size) / 1048576)}م · ${r.ext} · ${r.st}/${r.ts} · ${new Date(Number(r.added_at) * 1000).toISOString()} · chat ${r.chat}`);
+      for (const g of byStatus) log(`   · ${g.s}/${g.t}: ${g.c}`);
+      log(`🧾 tg_offset=${await store.getSetting('tg_offset')} · owner=${await store.getSetting('owner_id')} · extract_pause=${await store.getSetting('extract_pause')}`);
+    } catch (err) {
+      log(`🧾 تشخيص الليستة فشل: ${String(err?.message || err).slice(0, 140)}`);
+    }
+    return;
+  }
+
   const missingMode = String(process.env.MISSING_PIECES || '').trim();
   if (missingMode) {
     try {
