@@ -435,7 +435,7 @@ export function saveState(dbPath) {
     git(['config', 'user.name', 'reven archive bot'], STATE_DIR);
     // بنشيل أي نسخة قديمة من الفهرس، عشان ما يفضلش نص صريح في الشجرة
     try { git(['rm', '-q', '--cached', '--ignore-unmatch', STATE_FILE, 'log.txt'], STATE_DIR); } catch { /* مش موجودة */ }
-    if (key) git(['add', '-f', STATE_ENC, LOG_ENC, 'heartbeat.txt', 'log-diag.enc'], STATE_DIR);
+    if (key) git(['add', '-f', STATE_ENC, LOG_ENC, 'heartbeat.txt', 'botrun.txt', 'log-diag.enc'], STATE_DIR);
     else git(['add', '-f', 'heartbeat.txt'], STATE_DIR);
     // سبب آخر انهيار — لو موجود. الحارس بيقوله بدل ما يقول "مات" وخلاص.
     try { git(['add', '-f', 'die.json'], STATE_DIR); } catch { /* مفيش انهيار */ }
@@ -1469,6 +1469,15 @@ async function main() {
       log(`♻️ ${n} ملف نصه الكامل مش محفوظ — رجع للطابور عشان يتقرا تاني`);
     }
   } catch (err) { log(`⚠️ مراجعة الكوربس فشلت: ${String(err?.message || err).slice(0, 100)}`); }
+
+  // سجل التشغيل ده على فرع الحالة: الحارس برّه يقفل التشغيل اللي البوت
+  // نفسه سجّله بس — مش أي تشغيل تاني (تشخيص قراية-فقط مثلاً) يلاقيه قايم.
+  try {
+    if (process.env.GITHUB_RUN_ID) {
+      writeFileSync(join(STATE_DIR, 'botrun.txt'), `${process.env.GITHUB_RUN_ID}\n${new Date().toISOString()}\n`);
+      git(['add', '-f', 'botrun.txt'], STATE_DIR);
+    }
+  } catch { /* مش قاتل */ }
 
   // الحفظ: القطعة الحالية بتتقفل وتترفع الأول، وبعدين الداتابيز
   async function saveAll() {

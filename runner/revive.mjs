@@ -123,7 +123,16 @@ async function main() {
   // تشغيل "شغال" ونبضته قديمة = عملية ميتة والـjob عالق. بنقفله الأول،
   // وبعدها بنشوف الشرط تاني — مفيش إرسال وفيه تشغيل قايم.
   if (runs.length) {
-    for (const r of runs) await cancelRun(r.id);
+    // نقفل بس التشغيل اللي البوت سجّله بنفسه — مش أي تشغيل تاني (تشخيص).
+    let botRunId = null;
+    try {
+      const rr = await fetch(`https://raw.githubusercontent.com/${repo}/state/botrun.txt?t=${Date.now()}`);
+      if (rr.ok) { const id = String(await rr.text()).trim().split(/\s+/)[0]; if (/^\d+$/.test(id)) botRunId = id; }
+    } catch { /* مش قاتل */ }
+    for (const r of runs) {
+      if (!botRunId || String(r.id) !== botRunId) { say(`مش هقفل ${r.id} — مش التشغيل اللي البوت سجّله`); continue; }
+      await cancelRun(r.id);
+    }
     await new Promise((res) => setTimeout(res, 12000));
     runs = await botRuns();
     if (runs === null) { say('مش قادر أتأكد بعد القفل — مش هبعت'); return; }

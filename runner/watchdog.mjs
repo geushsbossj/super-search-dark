@@ -41,6 +41,16 @@ async function readHeartbeatFile() {
 
 // ملف صحة السحب اللي البوت بيكتبه كل دقيقة. بيقول «ساكت» ولا «أطرش» —
 // الفرق اللي النبضة لوحدها ما بتعرفوش. أقدم من ٥ دقايق = مش دليل، بنتجاهله.
+// التشغيل اللي البوت نفسه سجّله على فرع الحالة. الحارس ما يقفلش غيره.
+async function readBotRunId() {
+  try {
+    const r = await fetch(`https://raw.githubusercontent.com/${repo}/state/botrun.txt?t=${now()}`);
+    if (!r.ok) return null;
+    const id = String((await r.text())).trim().split(/\s+/)[0];
+    return /^\d+$/.test(id) ? id : null;
+  } catch { return null; }
+}
+
 async function readPollFile() {
   try {
     const r = await fetch(`https://raw.githubusercontent.com/${repo}/state/poll.json?t=${now()}`);
@@ -200,6 +210,7 @@ async function main() {
   try { runs = await liveBotRuns(); } catch (err) { say(`مش قادر أسأل عن التشغيلات: ${err.message}`); }
 
   const poll = await readPollFile();
+  const botRunId = await readBotRunId();
 
   if (!isStale(now(), s.heartbeat, STALE_SECONDS)) {
     // حيّ. بس بيسمع؟ النبضة جديدة ومفيش تحديث داخل من ٢٠ دقيقة وفيه
@@ -221,6 +232,7 @@ async function main() {
     }
     say(`🔇 حيّ بس مش بيسحب (${poll.why}) — بقفله وببعت تشغيل جديد`);
     for (const r of runs) {
+      if (!botRunId || String(r.id) !== botRunId) { say(`مش هقفل ${r.id} — مش التشغيل اللي البوت سجّله`); continue; }
       try {
         const res = await fetch(`https://api.github.com/repos/${repo}/actions/runs/${r.id}/cancel`, {
           method: 'POST',
@@ -243,6 +255,7 @@ async function main() {
     // النبضة بتتكتب من مؤقت مستقل جوه البوت، فنبضة قديمة معناها اللوب ميت.
     say(`النبضة قديمة وفيه ${runs.length} تشغيل لسه قايم (${runs.map((r) => r.id).join(',')}) — بقفله وببعت واحد جديد`);
     for (const r of runs) {
+      if (!botRunId || String(r.id) !== botRunId) { say(`مش هقفل ${r.id} — مش التشغيل اللي البوت سجّله`); continue; }
       try {
         const res = await fetch(`https://api.github.com/repos/${repo}/actions/runs/${r.id}/cancel`, {
           method: 'POST',
