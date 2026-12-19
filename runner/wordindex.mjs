@@ -95,7 +95,14 @@ export function createWordIndexStore({ download = null, upload = null, list = nu
   function push(value) {
     if ((n + 1) * BYTES_PER_ENTRY > budget()) { truncated = true; return false; }
     if (n === vals.length) {
-      const want = Math.min(vals.length * 2, Math.max(4096, Math.floor(budget() / BYTES_PER_ENTRY) + 1));
+      // النمو: مضاعفة صغيرة في الأول، وبعد مليون مدخل زيادة ٢٥٪ (أو ٣٢ مليون
+      // مدخل) — المضاعفة عند ٣٣٣ مليون معناها حجز ٢.١ جيجا زيادة في لحظة
+      // واحدة فوق ١.٠٧ جيجا قديمة، وده اللي ممكن يوقع التشغيل.
+      const capEntries = Math.max(4096, Math.floor(budget() / BYTES_PER_ENTRY) + 1);
+      const grow = vals.length < 1_000_000
+        ? vals.length * 2
+        : vals.length + Math.max(32_000_000, Math.floor(vals.length * 0.25));
+      const want = Math.min(Math.max(vals.length + 1, grow), capEntries);
       const next = new Float64Array(want);
       next.set(vals.subarray(0, n));
       vals = next;
