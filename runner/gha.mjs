@@ -659,6 +659,10 @@ async function main() {
     if (!scope) return 0;
     // الشريحة ما بتلمسش القناة: الاسترجاع شغل الشغلانة الأساسية وحدها
     if (SLICE) return 0;
+    // ⚠️ ممنوع نلمس قناة صاحب البوت: الاسترجاع بيعمل نسخة من الرسالة جوه
+    // القناة وبيمسحها عشان يجيب مرجع الملف. ده ما حدش وافق عليه، فمقفول
+    // افتراضيًا ومحتاج CHANNEL_REFORWARD=1 صريح عشان يشتغل.
+    if (String(env.CHANNEL_REFORWARD || '0') !== '1') return 0;
     lastRecover = Date.now();
     try {
       const n = await recoverChannelFiles({

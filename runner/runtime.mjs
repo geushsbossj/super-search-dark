@@ -199,6 +199,9 @@ export function createRuntime(envIn) {
   };
 
   const refreshFileId = async (chatId, messageId) => {
+    // ⚠️ ممنوع نلمس قناة صاحب البوت: الطريق ده بيعمل نسخة من الرسالة جوه
+    // القناة وبيمسحها عشان يجيب مرجع ملف جديد. مقفول افتراضيًا.
+    if (String(env.CHANNEL_REFORWARD || '0') !== '1') return null;
     if (!chatId || !messageId) return null;
     const base = `${apiBase}/bot${env.TELEGRAM_BOT_TOKEN}`;
     const post = async (method, body) => {
