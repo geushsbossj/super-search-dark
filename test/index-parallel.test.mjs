@@ -36,7 +36,9 @@ try {
   ok('كل البلوكات اتقرت', r.blocks === blocks, JSON.stringify(r));
   ok('أحدث نسخة بس اتطلبت', calls.length === blocks, `${calls.length} طلب · ${calls.join(',')}`);
   ok('التحميل متوازي (أسرع من ٦ × ١٢٠)', ms < 500, `${ms} مللي`);
-  ok('الكلمة من أحدث نسخة موجودة', Boolean(wi.piecesFor('كلمة0_1')), JSON.stringify([...wi._byWord.keys()]));
+  // ⚠️ _byWord كان accessor للاختبار بس، والفهرس الجديد مش بيوفره — استخدامه
+  // هنا كان بيرمي استثناء في الاختبار مش في الشغل. بنسأل الواجهة الحقيقية.
+  ok('الكلمة من أحدث نسخة موجودة', Boolean(wi.piecesFor('كلمة0_1')), String(wi.piecesFor('كلمة0_1')));
 
   // البصمات بنفس القاعدة
   const fpAssets = new Map();
