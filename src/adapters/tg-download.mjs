@@ -422,6 +422,11 @@ export async function withRetry(fn, { attempts = 10, delayMs = 3000, fixedDelay 
       // التنزيل اللي بيسكت مرتين ورا بعض مش هيقوم في المحاولة العاشرة:
       // بنسيب الملف يرجع الطابور بدل ما نحرق نص ساعة عليه.
       if (/IDLE/i.test(msg) && attempt >= 2) throw err;
+      // نسخة ناقصة على السيرفر المحلي (EMPTY_PART/SHORT) بترجع بنفس الحجم
+      // الصغير كل محاولة — مش عطل شبكة. أربع محاولات كفاية، وبعدها الملف
+      // بيتوقف بسببه بدل ما يحرق ١٢ دقيقة (٤٨ محاولة × ١٥ ثانية) على الفاضي.
+      // نفس السقف بيمشي على مسار الملف الكبير، لأن الرقم هنا مش هناك.
+      if (/EMPTY_PART|SHORT/i.test(msg) && attempt >= 4) throw err;
       const wait = fixedDelay ? delayMs : delayMs * attempt;
       await new Promise((r) => setTimeout(r, wait));
     }
