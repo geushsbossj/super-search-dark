@@ -24,7 +24,7 @@ import { sizeOfFile, sumDirBytes, watchBytes as watchBytesRaw } from './progress
 import { hostPathFor } from '../src/adapters/tg-download.mjs';
 import { extractText } from '../extractor/extract-text.mjs';
 import { partOf, setStatus, setReason } from '../src/core/partsets.js';
-import { joinParts, canJoin, planDiskJoin } from '../src/core/join.js';
+import { joinParts, canJoin, planDiskJoin, needsMemoryBuffer } from '../src/core/join.js';
 import { applyExtractedText } from '../src/core/extract.js';
 import { setFullArchiveMode, isArchive, ARCHIVE_EXT } from '../extractor/archive.mjs';
 import { setOcrMode, takeOcrPages } from '../extractor/ocr.mjs';
@@ -801,7 +801,9 @@ export function createRuntime(envIn) {
           } finally { spaceGuard.release(needB); }
         }
         let buffer = joinedPath ? null : joinedBuffer;
-        if (!buffer) {
+        // مجموعة اتضمت على الديسك: مفيش داعي ننزّل الجزء الأول في الذاكرة.
+        // كان بيفشل بـ ERR_FS_FILE_TOO_LARGE على أي جزء فوق 2 جيجا.
+        if (needsMemoryBuffer({ joinedPath, joinedBuffer })) {
           try {
             buffer = await downloadFile(job.file_id);
           } catch (err) {
