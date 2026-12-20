@@ -2286,13 +2286,31 @@ async function main() {
     // اتعملها skip في الكوربس، فمحتاجة تتعلّم تاني. بيتفعّل بمدخل requeue=1.
     const forceRequeue = String(env.REQUEUE_TEXT || '') === '1';
     if (!done || forceRequeue) {
-      const r = await store.requeueNamesOnlyText(5000);
+      const r = await store.requeueNamesOnlyText(5000, ARCHIVE_EXT);
       await store.setSetting('names_requeue_at', String(Math.floor(Date.now() / 1000)));
-      await store.setSetting('names_requeue_uids', (r.uids || []).slice(0, 5000).join(' '));
-      log(`📄 ${r.count} ملف نصه قايمة أسماء رجع الطابور عشان يتقرا محتواه (الـ uids محفوظة في names_requeue_uids)`);
+      // ⚠️ بس لو رجّع حاجة: التشغيل التاني بيرجّع صفر، وكان بيمسح الـ uids
+      // المحفوظة، والخطوة اللي بعدها (تحويل الأرشيف لـ'listed') بتحتاجهم.
+      if (r.count) await store.setSetting('names_requeue_uids', (r.uids || []).slice(0, 5000).join(' '));
+      log(`📄 ${r.count} ملف نصه قايمة أسماء رجع الطابور عشان يتقرا محتواه · ${r.listed || 0} أرشيف على طول القراية (من غير مرحلة أسماء) · ${r.queued || 0} محتاج أسماء الأول (الـ uids محفوظة في names_requeue_uids)`);
     }
   } catch (err) {
     log(`إرجاع قوايم الأسماء فشل: ${String(err?.message || err).slice(0, 120)}`);
+  }
+
+  // ── الأرشيف في دفعة الأسماء: على طول القراية ──
+  // الأرشيف اللي رجع الطابور 'queued' كان بيتنزّل مرتين (مرحلة الأسماء ثم
+  // القراية). بيتحوّل 'listed' مرة واحدة، والـ uids بتتسجل عشان الرجوع عنه
+  // يبقى UPDATE واحد على names_backlog_listed_uids.
+  try {
+    const listedAt = String((await store.getSetting('names_backlog_listed_at')) || '');
+    if (!listedAt && String(env.REQUEUE_TEXT || '') === '1') {
+      const r = await store.markArchivesListed(ARCHIVE_EXT, 5000);
+      await store.setSetting('names_backlog_listed_at', String(Math.floor(Date.now() / 1000)));
+      await store.setSetting('names_backlog_listed_uids', (r.uids || []).join(' '));
+      log(`📇 ${r.count} أرشيف من دفعة الأسماء اتحوّل لمرحلة القراية — مش هيتنزّل تاني لتسجيل أسماء (الـ uids في names_backlog_listed_uids)`);
+    }
+  } catch (err) {
+    log(`تحويل أرشيفات دفعة الأسماء فشل: ${String(err?.message || err).slice(0, 120)}`);
   }
 
   // مجموعات الأجزاء: النص بيتحسب مرة واحدة. لو مجموعة فيها جزء خلص، باقي

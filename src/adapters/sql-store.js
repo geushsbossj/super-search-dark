@@ -1109,7 +1109,7 @@ export function createSqlStore(db, options = {}) {
    * ما جابلوش نص أحسن، القديم لسه في text_excerpt ومش بنخسره. والـ uids
    * بتتسجل في الإعدادات عشان أي حد يقدر يرجعهم بحالة 'done' لو احتاج.
    */
-  async function requeueNamesOnlyText(limit = 2000) {
+  async function requeueNamesOnlyText(limit = 2000, archiveExts = []) {
     const rows = await all(
       `SELECT uid, text_excerpt FROM items
         WHERE COALESCE(text_status,'') = 'done'
@@ -1120,12 +1120,57 @@ export function createSqlStore(db, options = {}) {
     const uids = rows.filter((r) => shape.test(String(r.text_excerpt || ''))).map((r) => String(r.uid));
     if (!uids.length) return { count: 0, uids: [] };
     const marks = uids.map(() => '?').join(',');
+    // ⚠️ الأرشيف بيتعلّم 'listed' مش 'queued'. مرحلة الأسماء (takeListingJobs)
+    // بتاخد 'queued' من نوع الأرشيف، فالأرشيف اللي رجع 'queued' كان بيتنزّل
+    // مرتين: مرة تسجيل أسماء — وهي متسجلة أصلاً — ومرة قراية محتوى. 'listed'
+    // بيوديه على طول لمرحلة القراية (takeListedJobs)، ونص التنزيل بيتبقى.
+    const exts = (archiveExts || []).map((e) => String(e || '').toLowerCase()).filter(Boolean);
+    const status = exts.length
+      ? `CASE WHEN LOWER(COALESCE(ext, '')) IN (${exts.map(() => '?').join(',')}) THEN 'listed' ELSE 'queued' END`
+      : `'queued'`;
     await run(
       // ⚠️ corpus_at = 0 كمان: من غيره الملف بيتقرا تاني في الداتابيز، بس
       // الكوربس بيفتكره متعمول (قطعة قديمة بنص القايمة) فما بيعيدش بناء القطعة،
       // والفهرس ما بيتكتبش خالص. ده اللي وقف الكتابة من ٢١:٢٥ يوم ١٩ ديسمبر.
-      `UPDATE items SET text_status = 'queued', corpus_at = 0, extract_error = NULL, retry_after = 0, updated_at = ?
-        WHERE uid IN (${marks})`, Math.floor(Date.now() / 1000), ...uids,
+      `UPDATE items SET text_status = ${status}, corpus_at = 0, extract_error = NULL, retry_after = 0, updated_at = ?
+        WHERE uid IN (${marks})`, ...exts, Math.floor(Date.now() / 1000), ...uids,
+    );
+    const listed = exts.length
+      ? (await all(
+        `SELECT COUNT(*) AS n FROM items WHERE uid IN (${marks}) AND text_status = 'listed'`, ...uids,
+      ))[0]?.n || 0
+      : 0;
+    return { count: uids.length, uids, listed: Number(listed), queued: uids.length - Number(listed) };
+  }
+
+  /**
+   * دفعة الأسماء اللي رجعت الطابور قبل تعديل ٢٠ ديسمبر: أرشيفاتها بتتحوّل
+   * 'listed' بدل 'queued'. السبب: takeListingJobs بتاخد 'queued' من نوع
+   * الأرشيف، فكل أرشيف في الدفعة كان بيتنزّل مرتين — مرة يسجّل أسماءه وهي
+   * متسجلة أصلاً، ومرة يقرا محتواه. 'listed' معناه الاسم معروف والمحتوى لسه،
+   * وده بالظبط حالة الملف ده، وبيوديه على طول لمرحلة القراية (takeListedJobs).
+   *
+   * الشرط: أرشيف لسه 'queued' ونصه المخزّن بالشكل بتاع قايمة أسماء. الملف
+   * اللي ما اتسجلش أسمه لسه (مفيش نص) بيفضل 'queued' ومرحلة الأسماء بتاخده
+   * زي ما هي. وبترجّع اللي اتحرك عشان الرجوع عنه يبقى UPDATE واحد.
+   */
+  async function markArchivesListed(archiveExts = [], limit = 5000) {
+    const exts = (archiveExts || []).map((e) => String(e || '').toLowerCase()).filter(Boolean);
+    if (!exts.length) return { count: 0, uids: [] };
+    const inList = `LOWER(COALESCE(ext, '')) IN (${exts.map(() => '?').join(',')})`;
+    const rows = await all(
+      `SELECT uid, text_excerpt FROM items
+        WHERE text_status = 'queued' AND ${inList}
+          AND text_excerpt LIKE '%مدخل%' AND text_excerpt LIKE '%·%'
+        LIMIT ?`, ...exts, Number(limit) || 1,
+    );
+    const shape = /^[^\n]*\n[^\n]*·\s*[\d.]+\s*ميجا\s*·\s*\d+\s*مدخل/m;
+    const uids = rows.filter((r) => shape.test(String(r.text_excerpt || ''))).map((r) => String(r.uid));
+    if (!uids.length) return { count: 0, uids: [] };
+    const marks = uids.map(() => '?').join(',');
+    await run(
+      `UPDATE items SET text_status = 'listed', updated_at = ? WHERE uid IN (${marks})`,
+      Math.floor(Date.now() / 1000), ...uids,
     );
     return { count: uids.length, uids };
   }
@@ -1756,7 +1801,7 @@ export function createSqlStore(db, options = {}) {
     searchCandidates, recent, listRecent, listByCategory, listReview,
     takeJobs, takeListingJobs, takeListedJobs, archivePending, markListedNonArchives, unreadForIndex, nudgeForIndex, ingestText, deferItem, setFileId, requeueTruncated, requeueArchiveFormatErrors, requeueCapped, requeueThinText, corpusMarked, unmarkCorpus, unmarkCorpusOnce, partialCount, textCharsByUid,
     searchChunks, searchEntities, countMatches, markCorpus, needCorpus, requeueCorpus, requeueStranded, smallCorpusItems, unqueueSmallForCorpus, itemsForDiagnostics, topByText,
-    stats, extBreakdown, charStats, statusCrossTab, failedItems, realQueue, queueAge, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped, requeueNamesOnlyText, listUnsupportedSkipped, listPartSet, markPartsJoined, markJoinedPartsAll, countByFileId, scrubErrorTokens,
+    stats, extBreakdown, charStats, statusCrossTab, failedItems, realQueue, queueAge, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped, requeueNamesOnlyText, markArchivesListed, listUnsupportedSkipped, listPartSet, markPartsJoined, markJoinedPartsAll, countByFileId, scrubErrorTokens,
   };
 }
 
