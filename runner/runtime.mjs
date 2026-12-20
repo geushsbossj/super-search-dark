@@ -108,6 +108,13 @@ let progressTick = null;
 export function setProgressTick(fn) { progressTick = typeof fn === 'function' ? fn : null; }
 function tickProgress() { try { if (progressTick) progressTick(); } catch { /* مش قاتل */ } }
 
+// عدّاد مداخل الصوت/الفيديو عبر التشغيل كله. السطر في اللوج مش كفاية: اللوج
+// مقفول ومش بيتقرا غير بعد ما التشغيل يموت. الرقم ده بيتكتب على فرع الحالة
+// (state/av.txt) عشان يبقى مقروء في أي لحظة، وهو اللي بيحدد سقف التحويل.
+const avRunning = { archives: 0, members: 0, bytes: 0, transcribed: 0, minutes: 0 };
+
+export function avTotals() { return { ...avRunning }; }
+
 export function createRuntime(envIn) {
   const env = envIn || loadEnv();
   if (!env.TELEGRAM_BOT_TOKEN) {
@@ -841,6 +848,13 @@ export function createRuntime(envIn) {
         const { text, method, files, passwordUsed, av } = extracted;
         // مداخل الفيديو/الصوت اللي اتحولت لنص: سطر واحد لكل أرشيف، أرقام بس.
         // من غير السطر ده مفيش طريقة نعرف بيها كام دقيقة صوت دخلت الفهرس.
+        if (av) {
+          avRunning.archives += 1;
+          avRunning.members += Number(av.seen || 0);
+          avRunning.bytes += Number(av.seenBytes || 0);
+          avRunning.transcribed += Number(av.transcribed || 0);
+          avRunning.minutes += Number(av.minutes || 0);
+        }
         if (av && (av.seen || av.members || av.minutes)) {
           log(`  🎬 ${label} — صوت/فيديو في القايمة: ${av.seen || 0} مدخل · ${Math.round(Number(av.seenBytes || 0) / 1048576)} ميجا · اتحول ${av.transcribed || 0} · ${Number(av.minutes || 0).toFixed(1)} دقيقة`);
         }

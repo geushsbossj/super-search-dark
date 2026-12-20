@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { recoverChannelFiles } from './recover.mjs';
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { createRuntime, setProgressTick, ROOT, errorTag } from './runtime.mjs';
+import { createRuntime, setProgressTick, ROOT, errorTag, avTotals } from './runtime.mjs';
 import { replanUnsupported } from '../src/core/replan.js';
 import { ARCHIVE_EXT } from '../extractor/archive.mjs';
 import { smartSearch } from '../src/core/search.js';
@@ -366,6 +366,14 @@ let latestStats = '';
 // بيتقرا من اللوج (اللوج محتاج صلاحية، وبيتقرا بعد ما التشغيل يموت)، ومش من
 // الداتابيز (مشفّرة على فرع الحالة). أرقام بس: مفيش أسماء ولا عناوين.
 let latestExt = '';
+// عدّاد الصوت/الفيديو كمان على فرع الحالة: الرقم اللي بيحدد سقف التحويل لازم
+// يبقى مقروء من برّه، واللوج مقفول.
+let latestAv = '';
+
+export function setAvLine(line) {
+  const t = String(line || '').trim();
+  if (t) latestAv = `${new Date().toISOString()} ${t}`;
+}
 
 export function setExtLine(line) {
   const t = String(line || '').trim();
@@ -396,6 +404,12 @@ export function startHeartbeat() {
         try {
           writeFileSync(join(STATE_DIR, 'ext.txt'), `${latestExt}\n`);
           git(['add', '-f', 'ext.txt'], STATE_DIR);
+        } catch { /* المرة الجاية */ }
+      }
+      if (latestAv) {
+        try {
+          writeFileSync(join(STATE_DIR, 'av.txt'), `${latestAv}\n`);
+          git(['add', '-f', 'av.txt'], STATE_DIR);
         } catch { /* المرة الجاية */ }
       }
       // عدّاد دقايق تحويل الصوت: لازم يتدفع، وإلا السقف اليومي بيرجع لصفر
@@ -2290,6 +2304,8 @@ async function main() {
         const nAll = ex.reduce((a, r) => a + Number(r.n || 0), 0);
         const bAll = ex.reduce((a, r) => a + Number(r.bytes || 0), 0);
         setExtLine(`${rows.join(' · ')} · المجموع ${nAll} ملف · ${(bAll / 1073741824).toFixed(1)} جيجا`);
+        const a = avTotals();
+        setAvLine(`أرشيف ${a.archives} · مداخل صوت/فيديو ${a.members} · ${Math.round(a.bytes / 1048576)} ميجا · اتحول ${a.transcribed} · ${a.minutes.toFixed(1)} دقيقة`);
       } catch { /* المرة الجاية */ }
     }
   }, 120_000);
