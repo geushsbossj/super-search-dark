@@ -2282,7 +2282,10 @@ async function main() {
   // names_requeue_at)، وبيسجّل الـ uids عشان الرجوع عنها يبقى ممكن.
   try {
     const done = String((await store.getSetting('names_requeue_at')) || '');
-    if (!done) {
+    // الإرجاع التاني: الملفات اللي رجعت بالمفتاح القديم من غير corpus_at = 0
+    // اتعملها skip في الكوربس، فمحتاجة تتعلّم تاني. بيتفعّل بمدخل requeue=1.
+    const forceRequeue = String(env.REQUEUE_TEXT || '') === '1';
+    if (!done || forceRequeue) {
       const r = await store.requeueNamesOnlyText(5000);
       await store.setSetting('names_requeue_at', String(Math.floor(Date.now() / 1000)));
       await store.setSetting('names_requeue_uids', (r.uids || []).slice(0, 5000).join(' '));

@@ -1121,7 +1121,10 @@ export function createSqlStore(db, options = {}) {
     if (!uids.length) return { count: 0, uids: [] };
     const marks = uids.map(() => '?').join(',');
     await run(
-      `UPDATE items SET text_status = 'queued', extract_error = NULL, retry_after = 0, updated_at = ?
+      // ⚠️ corpus_at = 0 كمان: من غيره الملف بيتقرا تاني في الداتابيز، بس
+      // الكوربس بيفتكره متعمول (قطعة قديمة بنص القايمة) فما بيعيدش بناء القطعة،
+      // والفهرس ما بيتكتبش خالص. ده اللي وقف الكتابة من ٢١:٢٥ يوم ١٩ ديسمبر.
+      `UPDATE items SET text_status = 'queued', corpus_at = 0, extract_error = NULL, retry_after = 0, updated_at = ?
         WHERE uid IN (${marks})`, Math.floor(Date.now() / 1000), ...uids,
     );
     return { count: uids.length, uids };
