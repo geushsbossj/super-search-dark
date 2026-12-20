@@ -47,9 +47,6 @@ on:
       latency_selftest:
         description: '1 = قياس زمن الرد مرة واحدة في التشغيل (سيبها فاضية في التشغيل العادي)'
         required: false
-      db_dates:
-        description: '1 = طباعة تواريخ دخول الملفات للداتابيز والخروج'
-        required: false
       wi_files_measure:
         description: '1 = قياس فهرس كلمة→ملف على نص الكوربس والخروج'
         required: false
@@ -272,7 +269,6 @@ jobs:
           EXTRACT_PAUSE: ${{ inputs.pause_extract || '' }}
           TRACE_TEXT: ${{ inputs.trace_text || '' }}
           WI_FILES_MEASURE: ${{ inputs.wi_files_measure || '' }}
-          DB_DATES: ${{ inputs.db_dates || '' }}
           COMPOSE: ${{ inputs.trace_text == 'compose' && '1' || '' }}
           # صاحب البوت وافق (٢٠١٩-١٢-١٩) إن الاسترجاع يعمل نسخة من الرسالة
           # جوه قناته هو ويمسحها على طول. القناة بس، مفيش أي شات تاني،

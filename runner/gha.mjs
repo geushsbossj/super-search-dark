@@ -902,7 +902,7 @@ async function main() {
   // ── تواريخ الدخول: آخر ملف دخل الداتابيز وكام ملف دخل من ١٨ ديسمبر ──
   // ملاحظة: added_at هو وقت إضافة البوت للملف، مش تاريخ البوست الأصلي في
   // القناة (الكود بيحط now()). فالسؤال «هل الملفات دخلت؟» بيجاوبه الرقم ده.
-  if (String(process.env.DB_DATES || '').trim() === '1') {
+  if (String(process.env.TRACE_TEXT || '').trim() === 'dates') {
     try {
       const raw = store._db && store._db.raw ? store._db.raw : null;
       if (!raw) { log('🗓️ مفيش وصول خام'); return; }
