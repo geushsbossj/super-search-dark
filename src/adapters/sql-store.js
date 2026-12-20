@@ -1288,23 +1288,40 @@ export function createSqlStore(db, options = {}) {
    * التحميل على الفاضي. الأرشيف بس: txt/csv/json مقروءة خلاص، وإرجاعها
    * ما بيثبتش حاجة. 'listed' مش 'queued' عشان يروح على طول لمرحلة القراية
    * من غير تنزيل تاني لتسجيل الأسماء.
+   *
+   * ⚠️ الطابور 'listed' بيتقرا الأصغر الأول، فلو سيبنا علامة البروب اللي قبله
+   * كان هيفضل ياخد الصغيّر ويسب الكبير. عشان كده علامة البروب القديمة
+   * (av_probe_uids) بترجع 'done' قبل ما نعلّم الدفعة الجديدة.
    */
   async function requeueArchiveProbe(limit = 20, minBytes = 50 * 1024 * 1024, exts = []) {
     const list = (exts || []).map((e) => String(e || '').toLowerCase()).filter(Boolean);
-    if (!list.length) return 0;
+    if (!list.length) return { count: 0, uids: [] };
+    let prev = [];
+    try { prev = String((await getSetting('av_probe_uids')) || '').split(/\s+/).filter(Boolean); } catch { prev = []; }
+    if (prev.length) {
+      const pm = prev.map(() => '?').join(',');
+      try {
+        await run(`UPDATE items SET text_status = 'done' WHERE uid IN (${pm}) AND text_status = 'listed'`, ...prev);
+      } catch { /* مش قاتل */ }
+    }
     const marks = list.map(() => '?').join(',');
-    const res = await run(
-      `UPDATE items SET text_status = 'listed', corpus_at = 0, extract_error = NULL, retry_after = 0, updated_at = ?
-        WHERE id IN (
-          SELECT id FROM items
-           WHERE COALESCE(text_status, '') = 'done'
-             AND LOWER(COALESCE(ext, '')) IN (${marks})
-             AND size >= ?
-           ORDER BY size ASC
-           LIMIT ?
-        )`, Math.floor(Date.now() / 1000), ...list, Number(minBytes), Number(limit),
+    const rows = await all(
+      `SELECT uid FROM items
+        WHERE COALESCE(text_status, '') = 'done'
+          AND LOWER(COALESCE(ext, '')) IN (${marks})
+          AND size >= ?
+        ORDER BY size ASC
+        LIMIT ?`, ...list, Number(minBytes), Number(limit),
     );
-    return Number(res?.meta?.changes ?? res?.changes ?? 0);
+    const uids = (rows || []).map((r) => String(r.uid));
+    if (!uids.length) { try { await setSetting('av_probe_uids', ''); } catch { /* مش قاتل */ } return { count: 0, uids: [] }; }
+    const um = uids.map(() => '?').join(',');
+    await run(
+      `UPDATE items SET text_status = 'listed', corpus_at = 0, extract_error = NULL, retry_after = 0, updated_at = ?
+        WHERE uid IN (${um})`, Math.floor(Date.now() / 1000), ...uids,
+    );
+    try { await setSetting('av_probe_uids', uids.join(' ')); } catch { /* مش قاتل */ }
+    return { count: uids.length, uids };
   }
 
   async function queueAllDone() {

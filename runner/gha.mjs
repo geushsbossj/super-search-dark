@@ -2451,8 +2451,8 @@ async function main() {
   // المحلي بيطلّع عربي ولا لأ. الأرشيف بس — txt/csv/json مقروءة خلاص.
   if (String(env.ARCHIVE_AV_PROBE || '') === '1') {
     try {
-      const n = await store.requeueArchiveProbe?.(20, 50 * 1024 * 1024, ARCHIVE_EXT);
-      log(`🔉 بروب التحويل: ${n ?? 0} أرشيف رجعوا الطابور (الأصغر فوق ٥٠ ميجا)`);
+      const r = await store.requeueArchiveProbe?.(5, 500 * 1024 * 1024, ARCHIVE_EXT);
+      log(`🔉 بروب التحويل: ${r?.count ?? 0} أرشيف رجعوا الطابور (الأصغر فوق ٥٠٠ ميجا)`);
     } catch (err) {
       log(`بروب التحويل فشل: ${String(err?.message || err).slice(0, 120)}`);
     }
