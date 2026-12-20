@@ -899,6 +899,32 @@ async function main() {
     return;
   }
 
+  // ── تواريخ الدخول: آخر ملف دخل الداتابيز وكام ملف دخل من ١٨ ديسمبر ──
+  // ملاحظة: added_at هو وقت إضافة البوت للملف، مش تاريخ البوست الأصلي في
+  // القناة (الكود بيحط now()). فالسؤال «هل الملفات دخلت؟» بيجاوبه الرقم ده.
+  if (String(process.env.DB_DATES || '').trim() === '1') {
+    try {
+      const raw = store._db && store._db.raw ? store._db.raw : null;
+      if (!raw) { log('🗓️ مفيش وصول خام'); return; }
+      const one = (sql) => { try { return raw.prepare(sql).get() || {}; } catch { return {}; } };
+      const all2 = (sql) => { try { return raw.prepare(sql).all(); } catch { return []; } };
+      const iso = (t) => new Date(Number(t) * 1000).toISOString();
+      const tot = one('SELECT count(*) c, min(added_at) mn, max(added_at) mx FROM items');
+      log(`🗓️ إجمالي ${tot.c} ملف · أقدم ${iso(tot.mn)} · أحدث ${iso(tot.mx)}`);
+      for (const d of ['2026-12-17', '2026-12-18', '2026-12-19', '2026-12-20']) {
+        const t = Math.floor(Date.parse(d + 'T00:00:00+02:00') / 1000);
+        const r = one('SELECT count(*) c FROM items WHERE added_at >= ' + t);
+        log(`   · دخلوا في ${d} أو بعده: ${r.c}`);
+      }
+      for (const r of all2("SELECT id, message_id, size, added_at, COALESCE(text_status,'') ts FROM items ORDER BY added_at DESC LIMIT 6")) {
+        log(`   • ${iso(r.added_at)} · msg ${r.message_id} · ${Math.round(Number(r.size) / 1048576)}م · ${r.ts}`);
+      }
+    } catch (err) {
+      log(`🗓️ فشل: ${String(err?.message || err).slice(0, 120)}`);
+    }
+    return;
+  }
+
   // ── قياس فهرس «كلمة ← ملف» على نص الكوربس الحقيقي ──
   // قراية فقط: بيمسح قطع من الكوربس ويعدّ أزواج (كلمة، ملف) الفريدة،
   // ويطلع المعدل لكل مليون حرف، والتقدير للكوربس كله، وتكلفة التخزين.
