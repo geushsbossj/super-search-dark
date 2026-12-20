@@ -103,6 +103,29 @@ export function dropCachedCopy(filePath, { exec = execFileSync, env = process.en
 }
 
 /**
+ * حالة النسخة اللي على السيرفر المحلي: موجودة ولا لأ وبأي حجم.
+ * بعد أي تنزيل ناقص، السؤال الأول هو ده: لو الكاش موجود بحجم ناقص، المشكلة
+ * في الكاش (بنمسحه أو بنغيّر المرجع)، ولو مش موجود، السيرفر نفسه بيموت وهو
+ * بينزّل من تيليجرام. من غير الرقم ده الحالتين بيبانوا زي بعض في اللوج.
+ * @returns {{size:number}|null} الحجم بالبايت، أو null لو مش موجود
+ */
+export function probeCachedSize(filePath, { exec = execFileSync, env = process.env } = {}) {
+  const p = String(filePath || '');
+  if (!p.startsWith('/')) return null;
+  const host = hostPathFor(p, env);
+  if (host) {
+    try { return { size: statSync(host).size }; } catch { /* مش موجود على الجهاز */ }
+  }
+  try {
+    const box = String(env.TBA_CONTAINER || 'tba');
+    const out = exec('docker', ['exec', box, 'stat', '-c', '%s', p], { stdio: 'pipe', timeout: 60000 });
+    const n = Number(String(out || '').trim());
+    if (Number.isFinite(n) && n >= 0) return { size: n };
+  } catch { /* الكونتينر مش موجود أو المسار مش جواه */ }
+  return null;
+}
+
+/**
  * طلب JSON من غير أي سقف وقت.
  * ⚠️ fetch بتاعة Node (undici) بتقطع الطلب لو السيرفر ما بعتش الهيدرز في 5
  * دقايق — والسيرفر المحلي بينزّل ملف 4 جيجا من تيليجرام قبل ما يرد، وده
@@ -241,7 +264,7 @@ export async function copyFileWithProgress(src, dest, { onByte = null, everyMs =
  * مع السيرفر المحلي الملف على الديسك أصلاً، فبننسخه بدل ما نقراه كله.
  * @returns {Promise<number>} حجم الملف الناتج بالبايت
  */
-export async function downloadFileToPath({ api, token, fileId, dest, fetchImpl = fetch, exec = execFileSync, onPath = null, onByte = null, onWait = null }) {
+export async function downloadFileToPath({ api, token, fileId, dest, fetchImpl = fetch, exec = execFileSync, onPath = null, onByte = null, onWait = null, expectedSize = null }) {
   const base = String(api || 'https://api.telegram.org').replace(/\/+$/, '');
   const info = await withWaitLog(getFileInfo(base, token, fileId, fetchImpl), onWait);
   if (!info?.ok) throw new Error(info?.description || 'getFile فشل');
@@ -263,11 +286,20 @@ export async function downloadFileToPath({ api, token, fileId, dest, fetchImpl =
     // واتخزن). قبل كده كنا بنرجّع صفر بايت وبنضم الجزء الفاضي على باقي
     // المجموعة، فيطلع أرشيف ناقص يتفتح ساعات على الفاضي. دلوقتي بنشيل النسخة
     // الناقصة وبنكمّل للتنزيل من تيليجرام في نفس النداء.
-    const want = Number(info.result?.file_size || 0);
+    // الحجم اللي بنثق فيه هو اللي في الداتابيز مش اللي getFile بيقوله: السيرفر
+    // بيعتبر النسخة الناقصة اللي عنده هي الملف كله، فكان بيقول 15.5 ميجا
+    // وبنقبلها كنجاح لملف 4194 ميجا.
+    const want = Number(expectedSize || info.result?.file_size || 0);
     const gotHost = statSync(dest).size;
     if (!want || gotHost >= want) return gotHost;
     try { dropCachedCopy(path); } catch { /* مش قاتل */ }
     try { unlinkSync(dest); } catch { /* مش قاتل */ }
+    // اتأكد إن المسح اتم فعلاً: لو النسخة المكسورة فضلت، كل المحاولات
+    // الجاية هتقرا نفس الملف الناقص وتفشل بنفس الرقم للأبد.
+    const left = probeCachedSize(path, { exec });
+    if (left && want > 0 && left.size < want) {
+      throw new Error(`CACHE_STUCK النسخة المكسورة على السيرفر فضلت ${(left.size / 1e6).toFixed(1)} من ${(want / 1e6).toFixed(0)} ميجا`);
+    }
   }
   // سقف وقت على جسم التنزيل نفسه: الاتصال اللي بيسكت بيفضل ماسك الشغلانة
   // للأبد، والملف بيتحسب شغال وهو مش شغال. مع السقف ده القطع بيترمي والـ
@@ -296,7 +328,7 @@ export async function downloadFileToPath({ api, token, fileId, dest, fetchImpl =
   // تنزيل اتقطع في النص من غير ما يرمي خطأ: الملف بيوصل ناقص، و7z بعدها
   // بيقول "Is not archive" والملف كله بيتحسب فاشل بدل ما ينزّل تاني.
   // بنقارن بالحجم اللي تيليجرام قاله، والقارئ بيجرّب من جديد.
-  const expected = Number(info.result?.file_size || 0);
+  const expected = Number(expectedSize || info.result?.file_size || 0);
   const got = statSync(dest).size;
   if (expected && got < expected) throw new Error(`تنزيل ناقص SHORT ${got}/${expected}`);
   return got;

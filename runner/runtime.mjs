@@ -12,7 +12,7 @@ import { tmpdir, freemem } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/app.js';
-import { downloadFile as downloadFileCore, freeDiskBytes, downloadFileToPath, withRetry, redactToken, dropCachedCopy, probeFile } from '../src/adapters/tg-download.mjs';
+import { downloadFile as downloadFileCore, freeDiskBytes, downloadFileToPath, withRetry, redactToken, dropCachedCopy, probeFile, probeCachedSize } from '../src/adapters/tg-download.mjs';
 import { concatToFile } from '../src/adapters/disk-join.mjs';
 import { guessPasswords, variants, sourceOf } from '../src/core/password-guess.mjs';
 import { installCommands as coreInstallCommands } from '../src/core/commands.js';
@@ -688,13 +688,28 @@ export function createRuntime(envIn) {
               // بينزّله من تيليجرام قبل ما يخدمه، فلازم صبر طويل زي الملف الكبير.
               // لو الجزء فشل، الخطأ لازم يقول أنهي جزء — عشان نعرف نصلّح إيه.
               let got;
+              let sp = null;
               try {
                 got = await withRetry(async () => {
-                  let sp = null;
-                  const n = await downloadFileToPath({
-                    api: apiBase, token: env.TELEGRAM_BOT_TOKEN, fileId: p.file_id, dest: f,
-                    onPath: (x) => { sp = x; notePath(x); },
-                  });
+                  let n;
+                  try {
+                    n = await downloadFileToPath({
+                      api: apiBase, token: env.TELEGRAM_BOT_TOKEN, fileId: p.file_id, dest: f,
+                      expectedSize: Number(p.size || 0) || null,
+                      onPath: (x) => { sp = x; notePath(x); },
+                    });
+                  } catch (err) {
+                    // كاش مكسور على السيرفر ما اتمسحش: مرجع جديد بيغيّر مكان
+                    // الكاش، فالمحاولة الجاية بتقرا ملف سليم بدل نفس الناقص.
+                    if (/CACHE_STUCK/.test(String(err?.message || ''))) {
+                      const fresh = await refreshFileId(p.chat_id || job.chat_id, p.message_id);
+                      if (fresh && fresh !== p.file_id) {
+                        p.file_id = fresh;
+                        log(`  ♻️ ${label} — الجزء ${p.index}: مرجع جديد بعد كاش مكسور`);
+                      }
+                    }
+                    throw err;
+                  }
                   // جزء نزل صفر بايت: النسخة اللي على السيرفر المحلي فاضية.
                   // قبل كده كنا بنضم الجزء الفاضي وبنفتح أرشيف ناقص، والقراية
                   // تقعد تلف على الفاضي وتقفل الطابور. بنشيل النسخة الفاضية
@@ -711,6 +726,11 @@ export function createRuntime(envIn) {
                 }, { attempts: Number(env.PART_RETRY_ATTEMPTS || 48), delayMs: 15000, fixedDelay: true });
               } catch (err) {
                 const mb = (Number(p.size || 0) / 1e6).toFixed(0);
+                // سطر واحد بيقول كاش السيرفر موجود ولا لأ وبأي حجم: من غيره
+                // "نزل ١٥ ميجا" بيبان زي "السيرفر بيموت في النص" وهما حالتين
+                // مختلفتين تمامًا في التصليح.
+                const cached = sp ? probeCachedSize(sp) : null;
+                log(`  🧪 ${label} — الجزء ${p.index}: كاش السيرفر ${cached ? `${(cached.size / 1e6).toFixed(1)} ميجا` : 'مش موجود'}`);
                 throw new Error(`الجزء ${p.index} (${mb} ميجا) فشل تنزيله: ${String(err?.message || err).slice(0, 140)}`);
               }
               log(`  ⬇️ ${label} — الجزء ${p.index}: ${(got / 1e6).toFixed(1)} ميجا`);
@@ -758,6 +778,7 @@ export function createRuntime(envIn) {
           const onWait = () => log(`  ⏳ ${label} — بنستنى السيرفر يجيب الملف`);
           const bigTry = () => withRetry(() => downloadFileToPath({
             api: apiBase, token: env.TELEGRAM_BOT_TOKEN, fileId: job.file_id, dest, onPath: notePath, onWait,
+            expectedSize: Number(job.size || 0) || null,
           }), { attempts: Number(env.BIG_RETRY_ATTEMPTS || 24), delayMs: 15000, fixedDelay: true });
           // الملف الكبير: بنطبع البايتات اللي وصلت فعلًا على الديسك (الملف
           // بتاعنا + كاش السيرفر المحلي اللي بينزّل من تيليجرام في الأول).
