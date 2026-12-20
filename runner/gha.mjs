@@ -31,7 +31,7 @@ import { fullTextLine, queueStatesLine, crossTabLine, failuresLine, failureSampl
 import { dispatchAndVerify } from '../src/core/chain.js';
 import { freeDiskBytes, redactToken } from '../src/adapters/tg-download.mjs';
 import { memLine } from './mem-line.mjs';
-import { freemem, totalmem } from 'node:os';
+import { freemem, totalmem, tmpdir } from 'node:os';
 import { keyFromEnv, encryptBuffer, decryptBuffer } from './state-crypto.mjs';
 import { createHash } from 'node:crypto';
 import { createCorpus } from './corpus.mjs';
