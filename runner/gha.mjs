@@ -945,6 +945,14 @@ async function main() {
       for (const r of all2("SELECT id, message_id, size, added_at, COALESCE(text_status,'') ts FROM items ORDER BY added_at DESC LIMIT 6")) {
         log(`   • ${iso(r.added_at)} · msg ${r.message_id} · ${Math.round(Number(r.size) / 1048576)}م · ${r.ts}`);
       }
+      // ── نسبة العربي ──
+      // المقياس: من الملفات المتقراية اللي ليها نص، كام واحد فيه حرف عربي،
+      // وكام حرف فيهم عربي مقابل الإجمالي (على المقتطف المخزّن، وهو أول ٢٠ ألف حرف).
+      const AR = "'%[اأإآءؤئبتثجحخدذرزسشصضطظعغفقكلمنهويةى]%'";
+      const ar = one(`SELECT count(*) n FROM items WHERE text_status='done' AND length(text_excerpt)>0 AND text_excerpt LIKE ${AR}`);
+      const allRead = one("SELECT count(*) n FROM items WHERE text_status='done' AND length(text_excerpt)>0");
+      const chars = one("SELECT COALESCE(SUM(length(text_excerpt)),0) c FROM items WHERE text_status='done'");
+      log(`🅰️ العربي: ${ar.n} من ${allRead.n} ملف متقرأ فيه حرف عربي (${allRead.n ? ((ar.n / allRead.n) * 100).toFixed(1) : '0'}%) · إجمالي حروف المقتطفات ${chars.c}`);
     } catch (err) {
       log(`🗓️ فشل: ${String(err?.message || err).slice(0, 120)}`);
     }
