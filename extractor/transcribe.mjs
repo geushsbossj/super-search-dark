@@ -24,7 +24,7 @@
 // ═══════════════════════════════════════════════════════════════════════
 
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, readFileSync, readdirSync, rmSync, existsSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, readdirSync, rmSync, existsSync, mkdirSync, appendFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -33,10 +33,23 @@ export const CHUNK_SECONDS = Number(process.env.TRANSCRIBE_CHUNK_SECONDS || 300)
 export const DEFAULT_MINUTES_PER_DAY = 30;
 const AUDIO_KBPS = 32;
 
-/** مقفول افتراضيًا: لازم المفتاح والحساب مع بعض. */
+/**
+ * المحرّك: cloud (Cloudflare) أو local (على الجهاز، مفيش أي حاجة بتطلع).
+ * مقفول افتراضيًا: TRANSCRIBE=1 لازم، وبعدها المحرّك لازم يبقى جاهز.
+ * - cloud: محتاج CF_ACCOUNT_ID و CF_API_TOKEN.
+ * - local: محتاج python3 + faster-whisper مسطّب (أو WHISPER_CLI يشاور على أي
+ *   سكربت بيطبع النص). الموديل بيتنزّل مرة واحدة وبيتخزن في كاش HuggingFace.
+ */
+export function transcribeBackend(env = process.env) {
+  if (String(env.TRANSCRIBE || '') !== '1') return '';
+  const b = String(env.TRANSCRIBE_BACKEND || 'cloud').toLowerCase();
+  if (b === 'local') return 'local';
+  if (b === 'cloud') return (env.CF_ACCOUNT_ID && env.CF_API_TOKEN) ? 'cloud' : '';
+  return '';
+}
+
 export function transcribeEnabled(env = process.env) {
-  return String(env.TRANSCRIBE || '') === '1'
-    && Boolean(env.CF_ACCOUNT_ID) && Boolean(env.CF_API_TOKEN);
+  return Boolean(transcribeBackend(env));
 }
 
 /** سقف الدقايق في اليوم. افتراضي صغير عن قصد. */
@@ -87,19 +100,23 @@ export function chunkSeconds(path) {
 }
 
 /** يقسّم ملف صوت/فيديو لمقاطع mono 16 kHz mp3 صغيرة. */
-export function splitAudio(inputPath, { dir, chunkSeconds = CHUNK_SECONDS } = {}) {
+export function splitAudio(inputPath, { dir, chunkSeconds = CHUNK_SECONDS, format = 'mp3' } = {}) {
   const work = dir || mkdtempSync(join(tmpdir(), 'reven-stt-'));
   // ffmpeg مش بيعمل الفولدر، ولو مش موجود الـ segment muxer بيفشل برسالة
   // مش مفهومة. بنعمله هنا.
   try { mkdirSync(work, { recursive: true }); } catch { /* موجود */ }
-  const pattern = join(work, 'chunk-%03d.mp3');
+  // المحلي بياخد WAV 16 kHz (whisper بيقراه مباشرة)، والسحابي mp3 صغير عشان
+  // حد الجسم ~٢ ميجا على Cloudflare.
+  const ext = format === 'wav' ? 'wav' : 'mp3';
+  const pattern = join(work, `chunk-%03d.${ext}`);
+  const codec = ext === 'wav' ? ['-c:a', 'pcm_s16le'] : ['-b:a', `${AUDIO_KBPS}k`];
   execFileSync('ffmpeg', [
     '-v', 'error', '-y', '-i', inputPath,
-    '-vn', '-ac', '1', '-ar', '16000', '-b:a', `${AUDIO_KBPS}k`,
+    '-vn', '-ac', '1', '-ar', '16000', ...codec,
     '-f', 'segment', '-segment_time', String(Math.max(30, chunkSeconds)), '-reset_timestamps', '1',
     pattern,
   ], { timeout: 600_000, maxBuffer: 16 * 1024 * 1024 });
-  return readdirSync(work).filter((f) => f.startsWith('chunk-') && f.endsWith('.mp3')).sort().map((f) => join(work, f));
+  return readdirSync(work).filter((f) => f.startsWith('chunk-') && f.endsWith(`.${ext}`)).sort().map((f) => join(work, f));
 }
 
 /** رفع مقطع واحد على Cloudflare. البايتات خام، والتوكن في ملف إعداد مش في argv. */
@@ -131,6 +148,19 @@ export function uploadChunk(path, { env = process.env, timeout = 600 } = {}) {
   }
 }
 
+/** تحويل مقطع على الجهاز: مفيش شبكة، مفيش فلوس، أبطأ وأضعف في العربي. */
+export function localChunk(path, { env = process.env, run = null } = {}) {
+  const model = String(env.WHISPER_MODEL || 'small');
+  const lang = String(env.WHISPER_LANG || 'ar');
+  const threads = String(env.WHISPER_THREADS || '4');
+  const cli = String(env.WHISPER_CLI || '');
+  const exec = run || ((file, args) => execFileSync(file, args, { timeout: 3 * 60 * 60 * 1000, maxBuffer: 64 * 1024 * 1024 }).toString('utf8'));
+  if (cli) return { text: String(exec(cli, [path, model, lang]) || '').trim() };
+  const script = new URL('./faster-whisper-cli.py', import.meta.url).pathname;
+  const out = exec('python3', [script, '--wav', path, '--model', model, '--lang', lang, '--threads', threads]);
+  return { text: String(out || '').trim() };
+}
+
 /**
  * يحوّل مقاطع لمقاطع نص، ويقف عند السقف.
  * upload قابل للاستبدال عشان الاختبارات ما تكلّمش الشبكة.
@@ -153,7 +183,19 @@ export function transcribeChunks(paths, { cap, file, today, upload = uploadChunk
     spent += 1;
     minutes += mins;
     const t = String(r?.text || '').trim();
-    if (t) parts.push(t);
+    if (t) {
+      parts.push(t);
+      // عيّنة الجودة: بتتكتب على مسار محلي، والرانر هو اللي بيشفّرها ويرفعها.
+      // السقف هنا عشان العيّنة ما تكبرش لو حد سابها شغالة.
+      const samplePath = String(process.env.TRANSCRIBE_SAMPLE_FILE || '');
+      if (samplePath) {
+        try {
+          const cap = Number(process.env.TRANSCRIBE_SAMPLE_MAX_BYTES || 400_000);
+          const size = existsSync(samplePath) ? statSync(samplePath).size : 0;
+          if (size < cap) appendFileSync(samplePath, `${t}\n`);
+        } catch { /* العيّنة مش قاتلة */ }
+      }
+    }
   }
   return { text: parts.join('\n'), chunks: spent, minutes: Number(minutes.toFixed(2)), truncated };
 }
@@ -184,12 +226,15 @@ function runTranscribe(inputPath, { env = process.env, log = () => {}, upload, t
   const cap = minutesCap(env);
   const file = budgetPath(env);
   const work = dir || mkdtempSync(join(tmpdir(), 'reven-stt-'));
+  const backend = transcribeBackend(env) || 'cloud';
   try {
-    const chunks = splitAudio(inputPath, { dir: work });
+    const chunks = splitAudio(inputPath, { dir: work, format: backend === 'local' ? 'wav' : 'mp3' });
     if (!chunks.length) throw new Error('مفيش صوت في الملف');
-    const r = transcribeChunks(chunks, { cap, file, today, upload, log });
+    const send = upload || (backend === 'local' ? ((p) => localChunk(p, { env })) : undefined);
+    const r = transcribeChunks(chunks, { cap, file, today, upload: send, log });
     if (!r.text) throw new Error(r.truncated ? `السقف اليومي (${cap} دقيقة) خلص قبل أي مقطع` : 'مفيش كلام مفهوم في الصوت');
-    return { ...r, method: `whisper(${CF_MODEL.split('/').pop()})` };
+    const label = backend === 'local' ? `local(${String(env.WHISPER_MODEL || 'small')})` : `whisper(${CF_MODEL.split('/').pop()})`;
+    return { ...r, method: label, backend };
   } finally {
     if (!dir) { try { rmSync(work, { recursive: true, force: true }); } catch { /* مش قاتل */ } }
   }

@@ -83,7 +83,6 @@ on:
       search_query:
         description: 'كويريهات بحث مفصولة بـ| لفحص الصلة والزمن (بيقرا ويطبع وبس)'
         required: false
-
 # كل شريحة ليها مجموعة لوحدها، وإلا جيت هَب كان هيسطّر الشغلانات ورا بعض.
 concurrency:
   # من غير شريحة الاسم يفضل reven-bot بالظبط، عشان التشغيلات القديمة والجديدة
@@ -119,6 +118,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      # المحرّك المحلي بس: faster-whisper ويل جاهز، مفيش كومبايل. الموديل
+      # بيتنزّل من HuggingFace أول مرة (small ≈ 466 ميجا) وبيتكاش لو الكاش
+      # مفعّل؛ من غير الكاش بيتنزّل كل تشغيل.
+      - name: faster-whisper (المحلي)
+        if: ${{ inputs.trace_text == 'stt' }}
+        run: pip install --quiet --disable-pip-version-check faster-whisper
       # ── سبليتر: بيقسّم الشغل على N شغلانات مستقلة، كل واحدة على شريحة ملفات
       # مختلفة. بيشتغل بس لما workers > 1 ومن غير slice، وبعد ما يوزّع بيقف.
       - name: سبليتر
@@ -303,6 +308,15 @@ jobs:
           MISSING_PIECES: ${{ inputs.missing || '' }}
           REBUILD_UIDS: ${{ inputs.rebuild_uids || '' }}
           SEARCH_QUERY: ${{ inputs.search_query || '' }}
+          # سقف inputs في جيت هَب ٢٥، والملف واصل السقف. عشان كده إعدادات
+          # العيّنة بتركب على trace_text='stt' بدل ٦ مداخل جديدة — نفس اللي
+          # عملناه مع compose. مفيش تشغيل بيتحوّل إلا لو المدخل ده اتبعت.
+          TRANSCRIBE: ${{ inputs.trace_text == 'stt' && '1' || '' }}
+          TRANSCRIBE_BACKEND: ${{ inputs.trace_text == 'stt' && 'local' || '' }}
+          WHISPER_MODEL: ${{ inputs.trace_text == 'stt' && 'small' || '' }}
+          TRANSCRIBE_MINUTES_PER_DAY: ${{ inputs.trace_text == 'stt' && '10' || '' }}
+          TRANSCRIBE_SAMPLE: ${{ inputs.trace_text == 'stt' && '1' || '' }}
+          ARCHIVE_AV_MEMBERS: ${{ inputs.trace_text == 'stt' && '1' || '' }}
           WORK_KIND: ${{ inputs.kind }}
           # 300 ملف في اللفة و20 دقيقة استخراج متواصل: اللفة القصيرة (4 دقايق)
           # كانت بتقف كل شوية عشان تحفظ وترفع الكوربس، فالفهرسة بتخسر وقت في

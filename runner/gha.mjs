@@ -48,6 +48,12 @@ const STATE_DIR = process.env.STATE_DIR || '/tmp/reven-state';
 // فسقف في /tmp كان بيرجع لصفر مع كل تشغيل — يعني «٣٠ دقيقة في اليوم» تبقى
 // ٣٠ دقيقة في كل تشغيل. (التحويل نفسه مقفول لحد TRANSCRIBE=1.)
 if (!process.env.TRANSCRIBE_BUDGET) process.env.TRANSCRIBE_BUDGET = `${STATE_DIR}/transcribe-budget.json`;
+// عيّنة الجودة: النص بيتكتب في /tmp، والرانر بيشفّره بمفتاح الحالة ويرفعه
+// transcript-sample.enc على فرع الحالة. ⚠️ مش نص صريح: الريبو عام، وأي نص
+// صريح على الفرع معناه إن محتوى محاضراته بقى مقروء لأي حد.
+if (String(process.env.TRANSCRIBE_SAMPLE || '') === '1' && !process.env.TRANSCRIBE_SAMPLE_FILE) {
+  process.env.TRANSCRIBE_SAMPLE_FILE = join(tmpdir(), 'reven-transcript-sample.txt');
+}
 const STATE_FILE = 'reven.db';
 const LOG_PATH = '/tmp/reven-run.log';
 // كل قد إيه بنحفظ الداتابيز على فرع الحالة أثناء التشغيل.
@@ -410,6 +416,20 @@ export function startHeartbeat() {
         try {
           writeFileSync(join(STATE_DIR, 'av.txt'), `${latestAv}\n`);
           git(['add', '-f', 'av.txt'], STATE_DIR);
+        } catch { /* المرة الجاية */ }
+      }
+      // عيّنة النص: مشفّرة بنفس مفتاح الحالة. من غير المفتاح مفيش رفع.
+      const samplePath = String(process.env.TRANSCRIBE_SAMPLE_FILE || '');
+      if (samplePath && existsSync(samplePath)) {
+        try {
+          const key = keyFromEnv(process.env);
+          if (key) {
+            const buf = readFileSync(samplePath);
+            if (buf.length) {
+              writeFileSync(join(STATE_DIR, 'transcript-sample.enc'), encryptBuffer(buf, key));
+              git(['add', '-f', 'transcript-sample.enc'], STATE_DIR);
+            }
+          }
         } catch { /* المرة الجاية */ }
       }
       // عدّاد دقايق تحويل الصوت: لازم يتدفع، وإلا السقف اليومي بيرجع لصفر

@@ -1,10 +1,10 @@
 // تحويل الصوت لنص: مقفول افتراضيًا، وبيصرف فلوس، فالسقف هو اللي بيتختبر هنا.
 // مفيش شبكة في الاختبار: الرفع بيتستبدل بدالة.
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { transcribeEnabled, minutesCap, takeBudget, transcribeChunks, splitAudio, transcribeAudio } from '../extractor/transcribe.mjs';
+import { transcribeEnabled, transcribeBackend, minutesCap, takeBudget, transcribeChunks, splitAudio, transcribeAudio, localChunk } from '../extractor/transcribe.mjs';
 import { extractText } from '../extractor/extract-text.mjs';
 
 let pass = 0, fail = 0;
@@ -70,6 +70,50 @@ try {
   check('الدقايق محسوبة', full.minutes > 0 && full.minutes < 1, `${full.minutes}`);
 } catch (err) {
   check('التحويل الكامل اشتغل', false, String(err.message || err).slice(0, 120));
+}
+
+// ── المحرّك المحلي ──
+check('محرّك محلي من غير مفاتيح سحابية', transcribeBackend({ TRANSCRIBE: '1', TRANSCRIBE_BACKEND: 'local' }) === 'local', 'مش محلي');
+check('سحابي من غير مفاتيح = مقفول', transcribeBackend({ TRANSCRIBE: '1' }) === '', 'اتفتح من غير مفاتيح');
+check('سحابي بمفاتيح', transcribeBackend({ TRANSCRIBE: '1', CF_ACCOUNT_ID: 'a', CF_API_TOKEN: 't' }) === 'cloud', 'مش سحابي');
+check('المحلي بيفتح transcribeEnabled', transcribeEnabled({ TRANSCRIBE: '1', TRANSCRIBE_BACKEND: 'local' }) === true, 'فضل مقفول');
+
+const calls = [];
+const fake = (file, args) => { calls.push([file, ...args]); return 'نص تجريبي'; };
+const one = localChunk('/tmp/x.wav', { env: { WHISPER_MODEL: 'base', WHISPER_LANG: 'ar', WHISPER_THREADS: '2' }, run: fake });
+check('السكربت بيرجّع النص', one.text === 'نص تجريبي', one.text);
+check('الموديل واللغة بيوصلوا', calls[0].includes('--model') && calls[0].includes('base') && calls[0].includes('ar'), JSON.stringify(calls[0]));
+
+try {
+  const stub = join(dir, 'stub-cli.sh');
+  writeFileSync(stub, '#!/bin/sh\necho "محاضرة محلية"\n');
+  execFileSync('chmod', ['+x', stub]);
+  rmSync(budget, { force: true });
+  const buf = execFileSync('cat', [audio], { maxBuffer: 64 * 1024 * 1024 });
+  const r = transcribeAudio(buf, {
+    ext: 'wav',
+    env: { TRANSCRIBE: '1', TRANSCRIBE_BACKEND: 'local', WHISPER_CLI: stub, TRANSCRIBE_BUDGET: budget, TRANSCRIBE_CHUNK_SECONDS: '30' },
+    log: () => {},
+  });
+  check('المحلي رجّع نص', /محاضرة محلية/.test(r.text), r.text);
+  check('الطريقة مكتوبة local', /^local\(/.test(r.method) && r.backend === 'local', `${r.method} ${r.backend}`);
+} catch (err) {
+  check('التشغيل المحلي اشتغل', false, String(err.message || err).slice(0, 140));
+}
+
+// ── عيّنة الجودة: بتتكتب على مسار محلي بس، وبسقف ──
+{
+  const sample = join(dir, 'sample.txt');
+  rmSync(sample, { force: true });
+  rmSync(budget, { force: true });
+  process.env.TRANSCRIBE_SAMPLE_FILE = sample;
+  process.env.TRANSCRIBE_SAMPLE_MAX_BYTES = '30';
+  transcribeChunks([...chunks, ...chunks, ...chunks], { cap: 30, file: budget, today: d1, upload: () => ({ text: 'سطر من المحاضرة' }) });
+  const got = readFileSync(sample, 'utf8');
+  check('العيّنة اتكتبت', got.includes('سطر من المحاضرة'), got);
+  check('العيّنة وقفت عند السقف', got.length <= 60, String(got.length));
+  delete process.env.TRANSCRIBE_SAMPLE_FILE;
+  delete process.env.TRANSCRIBE_SAMPLE_MAX_BYTES;
 }
 
 rmSync(dir, { recursive: true, force: true });
