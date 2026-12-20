@@ -689,6 +689,9 @@ export function createRuntime(envIn) {
               // لو الجزء فشل، الخطأ لازم يقول أنهي جزء — عشان نعرف نصلّح إيه.
               let got;
               let sp = null;
+              // حجم الجزء من الداتابيز قبل أي محاولة: عشان يبان لو نقطة الفشل
+              // بتتحرك مع حجم الملف ولا واقفة على رقم ثابت.
+              log(`  ▶️ ${label} — الجزء ${p.index}: بداية التنزيل ${Number(p.size || 0)} بايت`);
               try {
                 got = await withRetry(async () => {
                   let n;
@@ -731,6 +734,26 @@ export function createRuntime(envIn) {
                 // مختلفتين تمامًا في التصليح.
                 const cached = sp ? probeCachedSize(sp) : null;
                 log(`  🧪 ${label} — الجزء ${p.index}: كاش السيرفر ${cached ? `${(cached.size / 1e6).toFixed(1)} ميجا` : 'مش موجود'}`);
+                // ── تشخيص الفشل: مساحة الكونتينر والمضيف، وحجم الملف اللي
+                // السيرفر بيقوله مقابل اللي في الداتابيز. من غير الأرقام دي
+                // "نزل ١٥ ميجا" بيبان زي "مفيش مساحة" وهما حاجتين مختلفتين.
+                try {
+                  const box = String(process.env.TBA_CONTAINER || 'tba');
+                  let inBox = 'مش مقروء';
+                  try {
+                    const out = String(execFileSync('docker', ['exec', box, 'df', '-B1', '/data'], { stdio: 'pipe', timeout: 60000 }) || '').trim().split('\n');
+                    const f = out[out.length - 1].trim().split(/\s+/);
+                    const avail = Number(f[3]);
+                    if (Number.isFinite(avail)) inBox = `${(avail / 1e9).toFixed(1)} جيجا`;
+                  } catch (e) { inBox = `مش مقروء (${String(e?.message || e).slice(0, 40)})`; }
+                  const hostFree = (freeDiskBytes(process.env.TBA_HOST_DIR || '/tmp') / 1e9).toFixed(1);
+                  let serverSize = 'مش مقروء';
+                  try {
+                    const pf = await probeFile({ api: apiBase, token: env.TELEGRAM_BOT_TOKEN, fileId: p.file_id });
+                    serverSize = `${pf.size} بايت`;
+                  } catch (e) { serverSize = `مش مقروء (${String(e?.message || e).slice(0, 40)})`; }
+                  log(`  🔍 ${label} — الجزء ${p.index}: داتابيز ${Number(p.size || 0)} بايت · السيرفر بيقول ${serverSize} · كاش ${cached ? cached.size : 0} بايت · ديسك الكونتينر فاضي ${inBox} · ديسك المضيف فاضي ${hostFree} جيجا`);
+                } catch { /* التشخيص مش قاتل */ }
                 throw new Error(`الجزء ${p.index} (${mb} ميجا) فشل تنزيله: ${String(err?.message || err).slice(0, 140)}`);
               }
               log(`  ⬇️ ${label} — الجزء ${p.index}: ${(got / 1e6).toFixed(1)} ميجا`);
