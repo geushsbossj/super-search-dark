@@ -1100,6 +1100,33 @@ export function createSqlStore(db, options = {}) {
   }
 
   /** ملفات اتقفلت بسبب 429 من تيليجرام: بترجع الطابور لوحدها */
+  /**
+   * الملفات اللي نصها المخزّن قايمة أسماء (مرحلة الأسماء) بترجع الطابور
+   * عشان تتقرا محتوى. اتقاس ٢٠ ديسمبر إن الفهرس كله ٠.٠٤٪ عربي لأن الكوربس
+   * اتبنى على القوايم دي.
+   *
+   * مش بنمسح النص القديم: بنحط text_status='queued' بس، فلو المرور الكامل
+   * ما جابلوش نص أحسن، القديم لسه في text_excerpt ومش بنخسره. والـ uids
+   * بتتسجل في الإعدادات عشان أي حد يقدر يرجعهم بحالة 'done' لو احتاج.
+   */
+  async function requeueNamesOnlyText(limit = 2000) {
+    const rows = await all(
+      `SELECT uid, text_excerpt FROM items
+        WHERE COALESCE(text_status,'') = 'done'
+          AND text_excerpt LIKE '%مدخل%' AND text_excerpt LIKE '%·%'
+        LIMIT ?`, limit,
+    );
+    const shape = /^[^\n]*\n[^\n]*·\s*[\d.]+\s*ميجا\s*·\s*\d+\s*مدخل/m;
+    const uids = rows.filter((r) => shape.test(String(r.text_excerpt || ''))).map((r) => String(r.uid));
+    if (!uids.length) return { count: 0, uids: [] };
+    const marks = uids.map(() => '?').join(',');
+    await run(
+      `UPDATE items SET text_status = 'queued', extract_error = NULL, retry_after = 0, updated_at = ?
+        WHERE uid IN (${marks})`, Math.floor(Date.now() / 1000), ...uids,
+    );
+    return { count: uids.length, uids };
+  }
+
   async function requeueFloodSkipped() {
     // (1) أعطال مؤقتة (429، الشبكة، الملف الكبير، مسار مش موجود): بترجع الطابور
     // من غير حد أقصى، لأنها بتنجح لما الظرف يتحسّن.
@@ -1726,7 +1753,7 @@ export function createSqlStore(db, options = {}) {
     searchCandidates, recent, listRecent, listByCategory, listReview,
     takeJobs, takeListingJobs, takeListedJobs, archivePending, markListedNonArchives, unreadForIndex, nudgeForIndex, ingestText, deferItem, setFileId, requeueTruncated, requeueArchiveFormatErrors, requeueCapped, requeueThinText, corpusMarked, unmarkCorpus, unmarkCorpusOnce, partialCount, textCharsByUid,
     searchChunks, searchEntities, countMatches, markCorpus, needCorpus, requeueCorpus, requeueStranded, smallCorpusItems, unqueueSmallForCorpus, itemsForDiagnostics, topByText,
-    stats, extBreakdown, charStats, statusCrossTab, failedItems, realQueue, queueAge, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped, listUnsupportedSkipped, listPartSet, markPartsJoined, markJoinedPartsAll, countByFileId, scrubErrorTokens,
+    stats, extBreakdown, charStats, statusCrossTab, failedItems, realQueue, queueAge, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped, requeueNamesOnlyText, listUnsupportedSkipped, listPartSet, markPartsJoined, markJoinedPartsAll, countByFileId, scrubErrorTokens,
   };
 }
 

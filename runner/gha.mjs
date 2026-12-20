@@ -2249,6 +2249,23 @@ async function main() {
     log(`إرجاع ملفات الـ 429 فشل: ${String(err?.message || err).slice(0, 120)}`);
   }
 
+  // ── إرجاع الملفات اللي نصها قايمة أسماء ──
+  // الكوربس اتبنى على قوايم مداخل الأرشيف بدل المحتوى (اتقاس ٢٠ ديسمبر:
+  // ٠.٠٤٪ عربي في الفهرس كله). المرور الكامل ما بيلحقهاش لأنها متعلّمة
+  // 'done'، فبتفضل في الطابور للأبد. ده بيرجّعها مرة واحدة بس (مفتاح
+  // names_requeue_at)، وبيسجّل الـ uids عشان الرجوع عنها يبقى ممكن.
+  try {
+    const done = String((await store.getSetting('names_requeue_at')) || '');
+    if (!done) {
+      const r = await store.requeueNamesOnlyText(5000);
+      await store.setSetting('names_requeue_at', String(Math.floor(Date.now() / 1000)));
+      await store.setSetting('names_requeue_uids', (r.uids || []).slice(0, 5000).join(' '));
+      log(`📄 ${r.count} ملف نصه قايمة أسماء رجع الطابور عشان يتقرا محتواه (الـ uids محفوظة في names_requeue_uids)`);
+    }
+  } catch (err) {
+    log(`إرجاع قوايم الأسماء فشل: ${String(err?.message || err).slice(0, 120)}`);
+  }
+
   // مجموعات الأجزاء: النص بيتحسب مرة واحدة. لو مجموعة فيها جزء خلص، باقي
   // الأجزاء بتتعلّم مضمومة — عشان ما تتنزّلش تاني (المجموعة كلها بتتنزّل مع كل
   // جزء) وما تضاعفش عدّاد السطور. بتشتغل على الحالة القديمة كمان.
