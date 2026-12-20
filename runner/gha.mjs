@@ -2442,6 +2442,22 @@ async function main() {
     store._db.raw.exec('PRAGMA wal_checkpoint(TRUNCATE)');
     store._db.raw.exec('VACUUM');
   } catch { /* مش مهم */ }
+  // ── حفظ الفهرس قبل الخروج ──
+  // التشغيل بيتوقف كتير (إلغاء أو نهاية وقت)، وأي قطعة في فهرس الكلمات لسه
+  // ما اتحفظتش كانت بتضيع. بنحفظها هنا وبنقول كام كانت وكام الوقت خد.
+  try {
+    const pend = corpus.pendingSave ? corpus.pendingSave() : null;
+    if (pend && (pend.wi || pend.fp)) {
+      const t0 = Date.now();
+      await corpus.flushIndexes();
+      const sec = ((Date.now() - t0) / 1000).toFixed(1);
+      log(`💾 إغلاق: حفظ فهرس ${pend.wi} قطعة كلمات و${pend.fp} بصمة في ${sec} ث`);
+    } else {
+      log('💾 إغلاق: مفيش قطع فهرس مستنية حفظ');
+    }
+  } catch (err) {
+    log(`⚠️ حفظ الفهرس عند الإغلاق فشل: ${String(err?.message || err).slice(0, 120)}`);
+  }
   await saveAll();
   rt.setDurableOffset(Number(await store.getSetting('tg_offset')) || 0);
   const chained = await chainNextRun();

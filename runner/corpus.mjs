@@ -154,6 +154,25 @@ export function createCorpus({
   let loadDone = false; // التحميل خلص: القطع اللي على الديسك كاملة
   let fpPending = 0; // بصمات لسه ما اتحفظتش
   let wiPending = 0; // فهرس كلمات لسه ما اتحفظش
+  let lastWiSaveAt = 0;
+  let lastFpSaveAt = 0;
+  // ⚠️ عتبة الحفظ القديمة كانت «٢٠ قطعة في نفس التشغيل» — والتشغيل اللي بيعمل
+  // ٣ قطع وبيتلغي كان بيضيّعهم كلهم، وده كان معظم التشغيلات. بقى: أول ما يبقى
+  // فيه أي قطعة جديدة، وبس مرة كل ٦٠ ثانية، ومرة عند الإغلاق. الحد الزمني
+  // محفوظ عشان ما نعملش ملف أصل لكل قطعة ونتخم الريلز (٣٤٥ أصل بالفعل).
+  const SAVE_EVERY_MS = Math.max(1000, Number(process.env.CORPUS_SAVE_EVERY_MS || 60000) || 60000);
+  async function maybeSaveWi(force = false) {
+    if (!wiStore || !wiPending) return 0;
+    if (!force && Date.now() - lastWiSaveAt < SAVE_EVERY_MS) return 0;
+    const n = wiPending; wiPending = 0; lastWiSaveAt = Date.now();
+    try { return await wiStore.save(); } catch (err) { wiPending = n; return 0; }
+  }
+  async function maybeSaveFp(force = false) {
+    if (!fpStore || !fpPending) return 0;
+    if (!force && Date.now() - lastFpSaveAt < SAVE_EVERY_MS) return 0;
+    const n = fpPending; fpPending = 0; lastFpSaveAt = Date.now();
+    try { return await fpStore.save(); } catch (err) { fpPending = n; return 0; }
+  }
 
   async function load() {
     let loaded = 0;
@@ -492,17 +511,14 @@ export function createCorpus({
       // الحفظ كل ٢٠ بصمة: كل حفظ بيعمل ملف جديد على الريلز، والحفظ بعد كل
       // قطعة كان بيعمل ملف لكل قطعة.
       fpPending += 1;
-      if (fpPending >= 20) {
-        fpPending = 0;
-        try { await fpStore.save(); } catch { /* الحفظ الجاي هياخدها */ }
-      }
+      await maybeSaveFp();
     }
     // فهرس الكلمات: الكلمات اللي بتتكرر جوه القطعة بس.
     if (wiStore && !wiStore.has(seg.n)) {
       try {
         wiStore.addPiece(seg.n, await wordsFromDb(seg.db), uidsOfDb(seg.db));
         wiPending += 1;
-        if (wiPending >= 20) { wiPending = 0; await wiStore.save(); }
+        await maybeSaveWi();
       } catch (err) {
         log(`⚠️ فهرس كلمات القطعة ${seg.n} مش اتقاس: ${String(err?.message || err).slice(0, 100)}`);
       }
@@ -579,7 +595,7 @@ export function createCorpus({
               try {
                 wiStore.addPiece(n, await wordsFromDb(openSeg.db), uidsOfDb(openSeg.db));
                 wiPending += 1;
-                if (wiPending >= 20) { wiPending = 0; await save(); try { await wiStore.save(); } catch { /* الحفظ الجاي */ } }
+                if (wiPending) { await save(); await maybeSaveWi(); }
               } catch (err) {
                 log(`⚠️ فهرس كلمات القطعة ${n} مش اتقاس: ${String(err?.message || err).slice(0, 100)}`);
               }
@@ -641,7 +657,7 @@ export function createCorpus({
                       }
                     }
                     done += 1;
-                    if (done % 20 === 0) { await save(); if (wiPending) { wiPending = 0; await wiStore.save().catch(() => {}); } }
+                    if (wiPending) { await save(); await maybeSaveWi(); }
                   } else {
                     log(`⚠️ بصمة قطعة ${msg?.n} فشلت: ${String(msg?.error || '').slice(0, 100)}`);
                   }
@@ -660,7 +676,7 @@ export function createCorpus({
       await Promise.all(Array.from({ length: n }, (_, i) => worker(i)));
     }
     await save();
-    if (wiPending) { wiPending = 0; try { await wiStore.save(); } catch { /* الحفظ الجاي */ } }
+    if (wiPending) { const n = wiPending; await maybeSaveWi(true); log(`💾 فهرس كلمات: حفظ ${n} قطعة عند نهاية التعبئة`); }
     const left = openOnly
       ? (manifest || []).filter((m) => !fpStore.has(Number(m.n)) || (wiStore && !wiStore.has(Number(m.n)))).length
       : total - done;
@@ -713,8 +729,8 @@ export function createCorpus({
     }
     const sealed = await sealSegment(seg);
     // قفل القطعة = نهاية دفعة: بنحفظ البصمات المعلّقة بدل ما تستنى.
-    if (fpStore && fpPending) { fpPending = 0; try { await fpStore.save(); } catch { /* التشغيل الجاي */ } }
-    if (wiStore && wiPending) { wiPending = 0; try { await wiStore.save(); } catch { /* التشغيل الجاي */ } }
+    if (fpPending) await maybeSaveFp(true);
+    if (wiPending) { const n = wiPending; await maybeSaveWi(true); log(`💾 فهرس كلمات: حفظ ${n} قطعة عند قفل القطعة`); }
     return sealed;
   }
 
@@ -1448,6 +1464,8 @@ export function createCorpus({
   }
 
   return { load, add, addSharded, addShardedFromPath, close, flush, search, ensurePiecesFor, fpBackfill,
+    pendingSave: () => ({ wi: wiPending, fp: fpPending }),
+    flushIndexes: async () => { await maybeSaveFp(true); await maybeSaveWi(true); },
     beforeIndex: needIndex,
     setBeforeIndex: (fn) => { beforeIndexHook = fn; }, loadState: () => ({ done: loadDone, segments: segments.length }), stats, totals, knownUids, uidChars, bumpUidChars, counts, hydrateCounts, files, has, _segments: segments, _dir: dir };
 }
