@@ -1282,6 +1282,31 @@ export function createSqlStore(db, options = {}) {
   }
 
   /** إعادة استخراج كل الملفات اللي عندها نص (بعد تغيير شكل النص) */
+  /**
+   * بروب التحويل: بيرجّع عدد صغير من الأرشيفات للقراية، الأصغر الأول، وبس فوق
+   * حد أدنى للحجم — أرشيف صغير مش هيكون فيه محاضرات، والبروب بيحرق وقت
+   * التحميل على الفاضي. الأرشيف بس: txt/csv/json مقروءة خلاص، وإرجاعها
+   * ما بيثبتش حاجة. 'listed' مش 'queued' عشان يروح على طول لمرحلة القراية
+   * من غير تنزيل تاني لتسجيل الأسماء.
+   */
+  async function requeueArchiveProbe(limit = 20, minBytes = 50 * 1024 * 1024, exts = []) {
+    const list = (exts || []).map((e) => String(e || '').toLowerCase()).filter(Boolean);
+    if (!list.length) return 0;
+    const marks = list.map(() => '?').join(',');
+    const res = await run(
+      `UPDATE items SET text_status = 'listed', corpus_at = 0, extract_error = NULL, retry_after = 0, updated_at = ?
+        WHERE id IN (
+          SELECT id FROM items
+           WHERE COALESCE(text_status, '') = 'done'
+             AND LOWER(COALESCE(ext, '')) IN (${marks})
+             AND size >= ?
+           ORDER BY size ASC
+           LIMIT ?
+        )`, Math.floor(Date.now() / 1000), ...list, Number(minBytes), Number(limit),
+    );
+    return Number(res?.meta?.changes ?? res?.changes ?? 0);
+  }
+
   async function queueAllDone() {
     const res = await run(
       // الرقم ما بيتصفّرش: تصفيره كان بينزّل الإجمالي اللي بيتقال للمالك لحد
@@ -1801,7 +1826,7 @@ export function createSqlStore(db, options = {}) {
     searchCandidates, recent, listRecent, listByCategory, listReview,
     takeJobs, takeListingJobs, takeListedJobs, archivePending, markListedNonArchives, unreadForIndex, nudgeForIndex, ingestText, deferItem, setFileId, requeueTruncated, requeueArchiveFormatErrors, requeueCapped, requeueThinText, corpusMarked, unmarkCorpus, unmarkCorpusOnce, partialCount, textCharsByUid,
     searchChunks, searchEntities, countMatches, markCorpus, needCorpus, requeueCorpus, requeueStranded, smallCorpusItems, unqueueSmallForCorpus, itemsForDiagnostics, topByText,
-    stats, extBreakdown, charStats, statusCrossTab, failedItems, realQueue, queueAge, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueFloodSkipped, requeueNamesOnlyText, markArchivesListed, listUnsupportedSkipped, listPartSet, markPartsJoined, markJoinedPartsAll, countByFileId, scrubErrorTokens,
+    stats, extBreakdown, charStats, statusCrossTab, failedItems, realQueue, queueAge, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueArchiveProbe, requeueFloodSkipped, requeueNamesOnlyText, markArchivesListed, listUnsupportedSkipped, listPartSet, markPartsJoined, markJoinedPartsAll, countByFileId, scrubErrorTokens,
   };
 }
 

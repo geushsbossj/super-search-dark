@@ -2446,6 +2446,18 @@ async function main() {
     log(`إعادة استخراج: ${n} ملف اتحطوا في الطابور من جديد`);
   }
 
+  // ── بروب التحويل: ٢٠ أرشيف بالكتير، الأصغر فوق ٥٠ ميجا الأول ──
+  // السقف مقصود: إرجاع كل الأرشيف معناه تنزيل ٤٥٠ جيجا عشان نعرف إذا كان
+  // المحلي بيطلّع عربي ولا لأ. الأرشيف بس — txt/csv/json مقروءة خلاص.
+  if (String(env.ARCHIVE_AV_PROBE || '') === '1') {
+    try {
+      const n = await store.requeueArchiveProbe?.(20, 50 * 1024 * 1024, ARCHIVE_EXT);
+      log(`🔉 بروب التحويل: ${n ?? 0} أرشيف رجعوا الطابور (الأصغر فوق ٥٠ ميجا)`);
+    } catch (err) {
+      log(`بروب التحويل فشل: ${String(err?.message || err).slice(0, 120)}`);
+    }
+  }
+
   process.on('SIGTERM', requestStop);
   process.on('SIGINT', requestStop);
 

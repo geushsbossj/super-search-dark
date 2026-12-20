@@ -316,6 +316,7 @@ jobs:
           WHISPER_MODEL: ${{ inputs.trace_text == 'stt' && 'small' || '' }}
           TRANSCRIBE_MINUTES_PER_DAY: ${{ inputs.trace_text == 'stt' && '30' || '' }}
           ARCHIVE_AV_MEMBERS: ${{ inputs.trace_text == 'stt' && '3' || '' }}
+          ARCHIVE_AV_PROBE: ${{ inputs.trace_text == 'stt' && '1' || '' }}
           WORK_KIND: ${{ inputs.kind }}
           # 300 ملف في اللفة و20 دقيقة استخراج متواصل: اللفة القصيرة (4 دقايق)
           # كانت بتقف كل شوية عشان تحفظ وترفع الكوربس، فالفهرسة بتخسر وقت في
