@@ -10,6 +10,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { decryptBuffer } from './state-crypto.mjs';
 import { pickHeartbeat, isStale } from './heartbeat-signal.mjs';
+import { overrunVerdict } from './watchdog-rules.mjs';
 import { deafVerdict, stackedCancels } from './watchdog-rules.mjs';
 
 // نبضة البوت كل دقيقتين، فالحد 4 دقايق = نبضتين ضايعين. الحارس بيفحص كل 7 دقايق.
@@ -45,12 +46,15 @@ async function readHeartbeatFile() {
 // ملف صحة السحب اللي البوت بيكتبه كل دقيقة. بيقول «ساكت» ولا «أطرش» —
 // الفرق اللي النبضة لوحدها ما بتعرفوش. أقدم من ٥ دقايق = مش دليل، بنتجاهله.
 // التشغيل اللي البوت نفسه سجّله على فرع الحالة. الحارس ما يقفلش غيره.
-async function readBotRunId() {
+async function readBotRun() {
   try {
     const r = await fetch(`https://raw.githubusercontent.com/${repo}/state/botrun.txt?t=${now()}`);
     if (!r.ok) return null;
-    const id = String((await r.text())).trim().split(/\s+/)[0];
-    return /^\d+$/.test(id) ? id : null;
+    const [id, startedAt, budget] = String(await r.text()).trim().split(/\s+/);
+    if (!/^\d+$/.test(id || '')) return null;
+    const startedMs = Date.parse(startedAt || '');
+    const budgetSec = Number(budget) || 0;
+    return { id, startedMs: Number.isFinite(startedMs) ? startedMs : 0, budgetSec };
   } catch { return null; }
 }
 
@@ -215,7 +219,33 @@ async function main() {
   try { runs = await liveBotRuns(); } catch (err) { say(`مش قادر أسأل عن التشغيلات: ${err.message}`); }
 
   const poll = await readPollFile();
-  const botRunId = await readBotRunId();
+  const botRun = await readBotRun();
+  const botRunId = botRun ? botRun.id : null;
+
+  // (٠) تشغيل عدّى الميزانية اللي أخدها: هو الحالة الوحيدة اللي الحارس بيقفل
+  // فيها تشغيل لسه شغال. من غير ميزانية مسجّلة مفيش قتل بالعمر خالص، والتشغيل
+  // اللي لسه ما بدأش عمره صفر فالشرط ما بيتحققش عليه.
+  if (botRun && botRunId) {
+    const live = runs.find((r) => String(r.id) === String(botRunId));
+    const v = overrunVerdict({
+      nowMs: Date.now(),
+      startedMs: botRun.startedMs,
+      budgetSec: botRun.budgetSec,
+      status: live ? live.status : '',
+    });
+    say(`ميزانية التشغيل ${botRunId}: ${v.why}`);
+    if (v.kill) {
+      say(`⏱ التشغيل ${botRunId} عدّى ميزانيته (${Math.round((v.ageSec || 0) / 60)} دقيقة من ${Math.round(botRun.budgetSec / 60)}) — بقفله`);
+      try {
+        const res = await fetch(`https://api.github.com/repos/${repo}/actions/runs/${botRunId}/cancel`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'user-agent': 'reven-watchdog' },
+        });
+        say(`قفلت التشغيل ${botRunId} لأنه عدّى ميزانيته: ${res.status}`);
+      } catch (err) { say(`مش قادر أقفل ${botRunId}: ${err.message}`); }
+      return;
+    }
+  }
 
   if (!isStale(now(), s.heartbeat, STALE_SECONDS)) {
     // حيّ. بس بيسمع؟ النبضة جديدة ومفيش تحديث داخل من ٢٠ دقيقة وفيه

@@ -73,3 +73,34 @@ export function stackedCancels(runs = [], nowMs = Date.now(), { minAgeMin = 20 }
   }
   return out;
 }
+
+/**
+ * تشغيل عدّى الميزانية اللي أخدها: هو الحالة الوحيدة اللي الحارس بيقفل فيها
+ * تشغيل سليم على الورق. الشروط: التشغيل ده هو اللي البوت سجّله، ولسه شغال،
+ * وفيه ميزانية مسجّلة، والوقت اللي عدّى من بداية اللوب أكتر من الميزانية
+ * + المرجح. من غير ميزانية مسجّلة = مفيش قتل بالعمر خالص.
+ * @param {{nowMs?:number, startedMs?:number, budgetSec?:number, status?:string, marginSec?:number}} input
+ * @returns {{kill:boolean, why:string, ageSec?:number, budgetSec?:number}}
+ */
+export function overrunVerdict({
+  nowMs = Date.now(),
+  startedMs = 0,
+  budgetSec = 0,
+  status = '',
+  marginSec = 600,
+} = {}) {
+  if (String(status) !== 'in_progress') return { kill: false, why: 'التشغيل مش شغال' };
+  if (!(Number(budgetSec) > 0)) return { kill: false, why: 'مفيش ميزانية مسجّلة' };
+  if (!(Number(startedMs) > 0)) return { kill: false, why: 'مفيش وقت بداية مسجّل' };
+  const ageSec = Math.round((Number(nowMs) - Number(startedMs)) / 1000);
+  const limit = Number(budgetSec) + Number(marginSec);
+  if (ageSec <= limit) {
+    return { kill: false, why: `جوه الميزانية (${Math.round(ageSec / 60)} من ${Math.round(limit / 60)} دقيقة)`, ageSec, budgetSec: Number(budgetSec) };
+  }
+  return {
+    kill: true,
+    why: `عدّى ميزانيته: عمره ${Math.round(ageSec / 60)} دقيقة والميزانية ${Math.round(Number(budgetSec) / 60)} + ${Math.round(Number(marginSec) / 60)} دقيقة`,
+    ageSec,
+    budgetSec: Number(budgetSec),
+  };
+}

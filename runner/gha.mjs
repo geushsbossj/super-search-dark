@@ -1635,6 +1635,15 @@ async function main() {
   const seconds = Math.min(LOOP_SECONDS, HARD_CAP_SECONDS);
   const until = Date.now() + seconds * 1000;
   runDeadline = until;
+  // الميزانية اللي التشغيل ده أخدها، على فرع الحالة: الحارس برّه بيقفل
+  // التشغيل اللي عدّى ميزانيته بمرجح، ومش بيقفل حاجة من غير رقم مسجّل.
+  try {
+    if (process.env.GITHUB_RUN_ID) {
+      writeFileSync(join(STATE_DIR, 'botrun.txt'),
+        `${process.env.GITHUB_RUN_ID}\n${new Date().toISOString()}\n${Math.round(seconds)}\n`);
+      git(['add', '-f', 'botrun.txt'], STATE_DIR);
+    }
+  } catch { /* مش قاتل */ }
   log(`هشتغل ${(seconds / 3600).toFixed(1)} ساعة، وبعدها أحفظ وأكمّل.`);
   {
     const gb = (b) => (b / 1073741824).toFixed(1);
