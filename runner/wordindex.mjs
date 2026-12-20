@@ -349,17 +349,26 @@ export function createWordIndexStore({ download = null, upload = null, list = nu
     if (!loadedFromRelease) log('ℹ️ فهرس الكلمات: الحفظ بملفات دلتا (الفهرس ما اتحمّلش كامل في التشغيل ده)');
     if (!upload || !dirty.size) return 0;
     const byBlock = new Map();
+    let emptyPieces = 0;
     for (const [piece, words] of dirty) {
       const b = Math.floor(piece / WI_BLOCK);
       if (failedBlocks.has(b)) continue;
+      // ⚠️ قطعة من غير كلمات مش بتتحفظ. بلوك فاضي (٢٢ بايت) كان بيتكتب كل
+      // مرة من ١٧ ديسمبر، والفهرس وقف ياخد كلمات من غير أي سطر لوج يقول كده
+      // — يومين ونص ضاعوا في صمت. مفيش بلوك فاضي بيتكتب تاني، والعدد بيتبلع.
+      if (!words || !words.length) { emptyPieces += 1; continue; }
       if (!byBlock.has(b)) byBlock.set(b, {});
       byBlock.get(b)[piece] = { words, uids: pieceUids.get(piece) || [] };
     }
+    if (emptyPieces) log(`⚠️ فهرس الكلمات: ${emptyPieces} قطعة من غير كلمات — مش هتتحفظ (بلوك فاضي مش بيتكتب)`);
     let count = 0;
     const stamp = Date.now();
     const done = new Set();
     for (const [block, obj] of [...byBlock.entries()].sort((a, b) => a[0] - b[0])) {
       const gz = gzipSync(Buffer.from(JSON.stringify(obj), 'utf8'));
+      // حزام تاني على المحتوى نفسه: بلوك من غير أي كلمة مش بيترفع، مهما
+      // كان حجمه. (الحجم مش مقياس: دلتا بكلمة واحدة صغيرة وهي صح.)
+      if (!Object.keys(obj).length) { log(`⚠️ فهرس الكلمات: بلوك ${block} فاضي — مش هيترفع`); continue; }
       const name = deltaName(block, `${stamp}${String(count).padStart(2, '0')}`);
       try {
         await upload(name, gz);
