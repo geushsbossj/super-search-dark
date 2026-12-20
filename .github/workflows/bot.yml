@@ -309,14 +309,13 @@ jobs:
           REBUILD_UIDS: ${{ inputs.rebuild_uids || '' }}
           SEARCH_QUERY: ${{ inputs.search_query || '' }}
           # سقف inputs في جيت هَب ٢٥، والملف واصل السقف. عشان كده إعدادات
-          # العيّنة بتركب على trace_text='stt' بدل ٦ مداخل جديدة — نفس اللي
+          # التحويل بتركب على trace_text='stt' بدل مداخل جديدة — نفس اللي
           # عملناه مع compose. مفيش تشغيل بيتحوّل إلا لو المدخل ده اتبعت.
           TRANSCRIBE: ${{ inputs.trace_text == 'stt' && '1' || '' }}
           TRANSCRIBE_BACKEND: ${{ inputs.trace_text == 'stt' && 'local' || '' }}
           WHISPER_MODEL: ${{ inputs.trace_text == 'stt' && 'small' || '' }}
-          TRANSCRIBE_MINUTES_PER_DAY: ${{ inputs.trace_text == 'stt' && '10' || '' }}
-          TRANSCRIBE_SAMPLE: ${{ inputs.trace_text == 'stt' && '1' || '' }}
-          ARCHIVE_AV_MEMBERS: ${{ inputs.trace_text == 'stt' && '1' || '' }}
+          TRANSCRIBE_MINUTES_PER_DAY: ${{ inputs.trace_text == 'stt' && '30' || '' }}
+          ARCHIVE_AV_MEMBERS: ${{ inputs.trace_text == 'stt' && '3' || '' }}
           WORK_KIND: ${{ inputs.kind }}
           # 300 ملف في اللفة و20 دقيقة استخراج متواصل: اللفة القصيرة (4 دقايق)
           # كانت بتقف كل شوية عشان تحفظ وترفع الكوربس، فالفهرسة بتخسر وقت في
