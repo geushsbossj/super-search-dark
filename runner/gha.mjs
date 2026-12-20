@@ -358,6 +358,15 @@ const statePush = makePushQueue((branchName) => new Promise((resolve) => {
 // وبتموت بإشارة إيقاف فيبقى اللوج فاضي — يعني أي رقم محتاجينه في نص التشغيل
 // بيضيع. الملف ده بيتدفع مع النبضة كل دقيقتين، فبيبقى مقروء في أي لحظة.
 let latestStats = '';
+// جدول الامتدادات: عدّد + ميجا لكل نوع على فرع الحالة (state/ext.txt). مش
+// بيتقرا من اللوج (اللوج محتاج صلاحية، وبيتقرا بعد ما التشغيل يموت)، ومش من
+// الداتابيز (مشفّرة على فرع الحالة). أرقام بس: مفيش أسماء ولا عناوين.
+let latestExt = '';
+
+export function setExtLine(line) {
+  const t = String(line || '').trim();
+  if (t) latestExt = `${new Date().toISOString()} ${t}`;
+}
 
 export function setStatsLine(line) {
   const t = String(line || '').trim();
@@ -377,6 +386,12 @@ export function startHeartbeat() {
         try {
           writeFileSync(join(STATE_DIR, 'stats.txt'), `${latestStats}\n`);
           git(['add', '-f', 'stats.txt'], STATE_DIR);
+        } catch { /* المرة الجاية */ }
+      }
+      if (latestExt) {
+        try {
+          writeFileSync(join(STATE_DIR, 'ext.txt'), `${latestExt}\n`);
+          git(['add', '-f', 'ext.txt'], STATE_DIR);
         } catch { /* المرة الجاية */ }
       }
       try { git(['commit', '-q', '--amend', '--no-edit'], STATE_DIR); }
@@ -855,6 +870,8 @@ async function main() {
   // آخر طبع لرقم القراية الكاملة (كل ١٠ دقايق) وآخر قيمة عشان الفرق.
   let lastFullPrintAt = 0;
   let lastFullCount = null;
+  // آخر حساب لجدول الامتدادات (كل ١٠ دقايق زي أرقام القراية).
+  let lastExtAt = 0;
   // ⚠️ مش بنستنى تحميل الكوربس قبل ما نبدأ السحب: تحميل 800 ميجا بياخد
   // دقيقتين، وفي الدقيقتين دول البوت كان أصمّ ومحدش بياخد رد. التحميل بيكمل
   // في الخلفية، والسحب والرد بيبدأوا على طول.
@@ -2234,6 +2251,20 @@ async function main() {
       }
     } catch (err) {
       log(`النبضة فشلت: ${err.message}`);
+    }
+    // جدول الامتدادات كل ١٠ دقايق على فرع الحالة: عدد وميجا لكل امتداد.
+    // من غير ده مفيش طريقة نعرف بيها نسبة الفيديو/الأرشيف/الـpdf في المكتبة
+    // من برّه (اللوج محتاج صلاحية، والداتابيز مشفّرة). أرقام بس.
+    if (Date.now() - lastExtAt >= 10 * 60 * 1000) {
+      lastExtAt = Date.now();
+      try {
+        const ex = await store.extBreakdown(scope, 200);
+        const mb = (b) => Math.round(Number(b || 0) / 1048576);
+        const rows = ex.map((r) => `${r.ext || '?'} ${Number(r.n || 0)} ${mb(r.bytes)}`);
+        const nAll = ex.reduce((a, r) => a + Number(r.n || 0), 0);
+        const bAll = ex.reduce((a, r) => a + Number(r.bytes || 0), 0);
+        setExtLine(`${rows.join(' · ')} · المجموع ${nAll} ملف · ${(bAll / 1073741824).toFixed(1)} جيجا`);
+      } catch { /* المرة الجاية */ }
     }
   }, 120_000);
 
