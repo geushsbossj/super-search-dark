@@ -25,5 +25,22 @@ ok('بيقفل القديم المكدّس بس', c.length === 1 && c[0].id === 
 ok('بيسجّل العمر', c[0] && c[0].ageMin === 56, JSON.stringify(c[0]));
 ok('الأحدث عمره ما بيتقفل', stackedCancels([{ id: 9, created_at: '2026-12-19T00:00:00Z' }], nowMs).length === 0);
 
+// ⚠️ المستنّي مش بيتقفل: البوت بيقعد ساعات، فأي dispatch بيستنى بيعدّي عليه
+// ٢٠ دقيقة قبل ما يبدأ — وقفله بيضيّع الشغل من غير ما يحل أي تعارض.
+const queued = [
+  { id: 11, created_at: '2026-12-19T23:30:00Z', status: 'queued' },
+  { id: 12, created_at: '2026-12-20T00:35:00Z', status: 'in_progress' },
+];
+const qc = stackedCancels(queued, nowMs, { minAgeMin: 20 });
+ok('المستنّي القديم ما بيتقفلش', !qc.some((x) => x.id === 11), JSON.stringify(qc));
+ok('الشغال القديم اللي مش الأحدث بيتقفل', stackedCancels([
+  { id: 21, created_at: '2026-12-19T23:00:00Z', status: 'in_progress' },
+  { id: 22, created_at: '2026-12-20T00:35:00Z', status: 'in_progress' },
+], nowMs, { minAgeMin: 20 }).map((x) => x.id).join(',') === '21', 'مش صح');
+ok('مستنّي أحدث من الشغال بيحمي نفسه', stackedCancels([
+  { id: 31, created_at: '2026-12-19T23:00:00Z', status: 'in_progress' },
+  { id: 32, created_at: '2026-12-20T00:35:00Z', status: 'queued' },
+], nowMs, { minAgeMin: 20 }).length === 1, 'الأحدث المستنّي اتحمى');
+
 console.log(`\n${fail ? 'FAIL' : 'OK'}  ${pass} نجح، ${fail} فشل`);
 process.exit(fail ? 1 : 0);

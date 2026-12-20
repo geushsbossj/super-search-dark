@@ -48,9 +48,15 @@ export function deafVerdict({
 }
 
 /**
- * التشغيلات المكدّسة اللي لازم تتقفل: أي تشغيل بوت أقدم من ٢٠ دقيقة ومش
- * الأحدث. الأحدث عمره ما بيتقفل — ممكن يكون هو اللي شغال فعلاً.
- * @param {{id:number|string,created_at:string}[]} runs
+ * التشغيلات المكدّسة اللي لازم تتقفل: أي تشغيل بوت **شغال** أقدم من ٢٠ دقيقة
+ * ومش الأحدث. الأحدث عمره ما بيتقفل — ممكن يكون هو اللي شغال فعلاً.
+ *
+ * ⚠️ التشغيل المستنّي (queued) مش بيتقفل أبدًا. القاعدة الأولانية كانت بتقفل
+ * أي حاجة قديمة، وفي ٢٠ ديسمبر قفلت تشغيل مستنّي كان شايل الإصلاح: البوت
+ * بيقعد ساعات، وأي dispatch بيستنى في الطابور بيعدّي عليه ٢٠ دقيقة قبل ما
+ * يبدأ، فكان بيتقفل وهو لسه ما عملش حاجة. المستنّي مش ماسك الـconcurrency،
+ * فقفله مش بيحل حاجة — بس بيضيّع الشغل.
+ * @param {{id:number|string,created_at:string,status?:string}[]} runs
  */
 export function stackedCancels(runs = [], nowMs = Date.now(), { minAgeMin = 20 } = {}) {
   const bots = (runs || []).filter(Boolean);
@@ -59,6 +65,8 @@ export function stackedCancels(runs = [], nowMs = Date.now(), { minAgeMin = 20 }
   const out = [];
   for (const r of bots) {
     if (String(r.id) === String(newest.id)) continue;
+    // من غير status بنفترض شغال (سلوك النسخة القديمة)، و'queued' مش بيتقفل.
+    if (String(r.status || 'in_progress') !== 'in_progress') continue;
     const ageMin = Math.round((nowMs - Date.parse(r.created_at)) / 60000);
     if (!Number.isFinite(ageMin) || ageMin <= minAgeMin) continue;
     out.push({ id: r.id, ageMin });
