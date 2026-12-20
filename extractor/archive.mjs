@@ -16,6 +16,7 @@ import { appendFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSyn
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import { extractText } from './extract-text.mjs';
+import { transcribeEnabled, transcribePath } from './transcribe.mjs';
 
 export const ARCHIVE_EXT = ['zip', 'rar', '7z', 'tar', 'gz', 'tgz', 'bz2', 'xz', 'cbz', 'cbr'];
 
@@ -40,6 +41,17 @@ const BINARY_ENTRY_EXT = [
   'exe', 'dll', 'so', 'dylib', 'iso', 'apk', 'jar', 'msi', 'deb', 'rpm', 'dmg',
   'ttf', 'otf', 'woff', 'woff2', 'db', 'sqlite', 'sqlite3',
 ];
+
+// ── مداخل الفيديو/الصوت جوه الأرشيف ──
+// ⚠️ دي كانت بتتخطى قبل أي استخراج (BINARY_ENTRY_EXT)، فكورس جوه أرشيفه دروس
+// mp4 كان بيطلع صفر نص: مش الأسماء، مش الصوت، ولا حاجة. والنتيجة إن المحتوى
+// العربي اللي في المكتبة كله جوه الصوت مش بيتقرا أبدًا.
+// دلوقتي بتتحول لنص **بس** لما TRANSCRIBE=1، وبسقف حجم للمدخل الواحد وعدد
+// مداخل لكل أرشيف، والسقف اليومي بيتحسب جوه transcribe.
+const AV_ENTRY_EXT = new Set(['mp4', 'mkv', 'avi', 'mov', 'wmv', 'flv', 'webm', 'm4v', 'mpg', 'mpeg', '3gp', 'ts', 'm2ts',
+  'mp3', 'wav', 'flac', 'aac', 'ogg', 'm4a', 'wma', 'opus', 'amr', 'aiff']);
+const avMemberMaxBytes = () => Number(process.env.ARCHIVE_AV_MEMBER_MB || 400) * 1024 * 1024;
+const avMembersPerArchive = () => Math.max(0, Number(process.env.ARCHIVE_AV_MEMBERS || 3));
 
 // ── وضع التغطية الكاملة ──
 // طارق عايز كل حاجة تتقرا. المرحلة التانية بتشغّل الوضع ده بعد ما الطابور
@@ -228,9 +240,12 @@ export function listArchiveNames({ path: filePath, buffer, ext = '', passwords =
  *       اللي أكبر من سقف المرور كان بيتقرا منه نفس الجزء للأبد والباقي ما
  *       يتفهرسش أبدًا.
  * next: أول مدخل ما اتقريش لسه (الجزء اللي بعده يبدأ منه). */
-export function pickEntries(items = [], { from = 0 } = {}) {
+export function pickEntries(items = [], { from = 0, allowAv = false, avMaxBytes = null, avLimit = null } = {}) {
   const picked = [];
   let total = 0;
+  let avPicked = 0;
+  const avCap = Number(avMaxBytes || avMemberMaxBytes());
+  const avMax = Number(avLimit === null ? avMembersPerArchive() : avLimit);
   let next = Math.min(Math.max(0, Number(from) || 0), items.length);
   for (let i = next; i < items.length; i += 1) {
     const it = items[i];
@@ -239,12 +254,32 @@ export function pickEntries(items = [], { from = 0 } = {}) {
     next = i + 1;
     if (it.folder) continue;
     const ext = extname(it.name).replace('.', '').toLowerCase();
-    if (BINARY_ENTRY_EXT.includes(ext)) continue;
+    if (BINARY_ENTRY_EXT.includes(ext)) {
+      // فيديو/صوت: بيتاخد بس لو التحويل الصوتي مفتوح، وبسقف حجم وعدد.
+      if (!allowAv || !AV_ENTRY_EXT.has(ext)) continue;
+      if (Number(it.size || 0) > avCap || avPicked >= avMax) continue;
+      if (picked.length >= cap().files) { next = i; break; }
+      avPicked += 1;
+      picked.push(it.name);
+      total += Number(it.size || 0);
+      continue;
+    }
     if (it.size > cap().entry) continue;
     if (total + it.size > cap().select) { next = i; break; }
     if (picked.length >= cap().files) { next = i; break; }
     picked.push(it.name);
     total += it.size;
+  }
+  // عدّاد المداخل الصوتية/المرئية في **كل** القايمة، مش المختار بس: ده الرقم
+  // اللي بيقول كام ساعة فيديو في المكتبة من غير ما ننزّل ولا نحوّل حاجة.
+  let avSeen = 0;
+  let avSeenBytes = 0;
+  for (const it of items) {
+    if (!it || it.folder) continue;
+    const ext = extname(it.name).replace('.', '').toLowerCase();
+    if (!AV_ENTRY_EXT.has(ext)) continue;
+    avSeen += 1;
+    avSeenBytes += Number(it.size || 0);
   }
   return {
     names: picked,
@@ -253,6 +288,8 @@ export function pickEntries(items = [], { from = 0 } = {}) {
     of: items.filter((x) => !x.folder).length,
     next,
     entries_total: items.length,
+    avSeen,
+    avSeenBytes,
   };
 }
 
@@ -368,6 +405,9 @@ export function extractArchiveAtPath({ path: zipPath, ext, passwords = [], depth
 
 function extractArchiveAtPathInner({ path: zipPath, ext, passwords = [], depth = 0, selective = false, textPath = null, fromIndex = 0 }) {
   const files = [];
+  // عدّاد المداخل الصوتية/المرئية: عدد + بايتات + دقايق محوّلة. بيطلع مع
+  // النتيجة عشان السقف اليومي يبقى قابل للقياس من برّه (state/av.txt).
+  const av = { members: 0, bytes: 0, transcribed: 0, minutes: 0, seen: 0, seenBytes: 0 };
   const work = mkdtempSync(join(tmpdir(), 'reven-arc-'));
   const outDir = join(work, 'out');
   try {
@@ -379,10 +419,13 @@ function extractArchiveAtPathInner({ path: zipPath, ext, passwords = [], depth =
     let pick = null;
     if (selective) {
       try {
-        pick = pickEntries(listEntries(zipPath), { from: fromIndex });
+        // المداخل الصوتية/المرئية بتدخل الاختيار بس لو التحويل الصوتي مفتوح
+        // (transcribeEnabled من غير أي اعتماد هنا: بنستوردها من transcribe).
+        pick = pickEntries(listEntries(zipPath), { from: fromIndex, allowAv: transcribeEnabled() });
       } catch {
         pick = null; // مش قادرين نقرا القايمة (باسورد مثلاً) → نرجع للفتح الكامل
       }
+      if (pick) { av.seen += Number(pick.avSeen || 0); av.seenBytes += Number(pick.avSeenBytes || 0); }
       if (pick && pick.count === 0) {
         return {
           text: '',
@@ -529,6 +572,25 @@ function extractArchiveAtPathInner({ path: zipPath, ext, passwords = [], depth =
           });
           continue;
         }
+        // مدخل فيديو/صوت: بيتحول لنص من المسار مباشرة (مش من بافر: مدخل
+        // ٤٠٠ ميجا في الرام = موت التشغيل)، والسقف اليومي جوه transcribe.
+        if (AV_ENTRY_EXT.has(fext) && transcribeEnabled()) {
+          const tr = transcribePath(f.path, { log: (m) => files.push({ name: '🔉', status: 'note', reason: String(m).slice(0, 120) }) });
+          bytes += f.size;
+          av.members += 1;
+          av.bytes += Number(f.size || 0);
+          av.minutes += Number(tr.minutes || 0);
+          if (tr.text && tr.text.trim()) {
+            av.transcribed += 1;
+            if (textPath) appendFileSync(textPath, tr.text.endsWith('\n') ? tr.text : `${tr.text}\n`);
+            else parts.push(tr.text);
+            chars += tr.text.length;
+            files.push({ name: f.rel, status: 'transcribed', chars: tr.text.length, method: tr.method });
+          } else {
+            files.push({ name: f.rel, status: 'failed', reason: 'الصوت ما طلعش كلام' });
+          }
+          continue;
+        }
         const { text, method } = extractText({ buffer: readFileSync(f.path), ext: fext });
         bytes += f.size;
         if (text && text.trim()) {
@@ -559,12 +621,13 @@ function extractArchiveAtPathInner({ path: zipPath, ext, passwords = [], depth =
     const part = pick ? { fromIndex: Number(fromIndex) || 0, nextIndex: pick.next, entriesTotal: pick.entries_total } : {};
     const method = pick && pick.count ? `archive(${ext} · ${pick.count}/${pick.of} ملف${part.fromIndex ? ` · جزء من ${part.fromIndex}` : ''})` : `archive(${ext})`;
     if (textPath) {
-      return { text: '', textPath, chars, method, files, passwordUsed: opened || null, attempts, ...part };
+      return { text: '', textPath, chars, method, files, av, passwordUsed: opened || null, attempts, ...part };
     }
     return {
       text: parts.join('\n\n'),
       method,
       files,
+      av,
       passwordUsed: opened || null,
       attempts,
       ...part,

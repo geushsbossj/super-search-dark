@@ -838,7 +838,12 @@ export function createRuntime(envIn) {
           }
         } finally { stopExtractWatch(); }
         const tExt = Date.now();
-        const { text, method, files, passwordUsed } = extracted;
+        const { text, method, files, passwordUsed, av } = extracted;
+        // مداخل الفيديو/الصوت اللي اتحولت لنص: سطر واحد لكل أرشيف، أرقام بس.
+        // من غير السطر ده مفيش طريقة نعرف بيها كام دقيقة صوت دخلت الفهرس.
+        if (av && (av.seen || av.members || av.minutes)) {
+          log(`  🎬 ${label} — صوت/فيديو في القايمة: ${av.seen || 0} مدخل · ${Math.round(Number(av.seenBytes || 0) / 1048576)} ميجا · اتحول ${av.transcribed || 0} · ${Number(av.minutes || 0).toFixed(1)} دقيقة`);
+        }
         // الجزء اللي اتقرا في المرور ده: بنحفظ اللي بعده، ولو خلصنا بنمسح المؤشر
         // عشان الملف ما يفضلش يلف على أجزاء خلصت.
         const partNext = Number(extracted.nextIndex || 0);

@@ -44,6 +44,10 @@ import { NO_PROGRESS, progressKey, lastProgressLineOf } from './stall-guard.mjs'
 import { pollVerdict } from './poll-watch.mjs';
 
 const STATE_DIR = process.env.STATE_DIR || '/tmp/reven-state';
+// سقف تحويل الصوت بيتحفظ على فرع الحالة: الفولدر ده بيتعمل من جديد كل تشغيل،
+// فسقف في /tmp كان بيرجع لصفر مع كل تشغيل — يعني «٣٠ دقيقة في اليوم» تبقى
+// ٣٠ دقيقة في كل تشغيل. (التحويل نفسه مقفول لحد TRANSCRIBE=1.)
+if (!process.env.TRANSCRIBE_BUDGET) process.env.TRANSCRIBE_BUDGET = `${STATE_DIR}/transcribe-budget.json`;
 const STATE_FILE = 'reven.db';
 const LOG_PATH = '/tmp/reven-run.log';
 // كل قد إيه بنحفظ الداتابيز على فرع الحالة أثناء التشغيل.
@@ -393,6 +397,11 @@ export function startHeartbeat() {
           writeFileSync(join(STATE_DIR, 'ext.txt'), `${latestExt}\n`);
           git(['add', '-f', 'ext.txt'], STATE_DIR);
         } catch { /* المرة الجاية */ }
+      }
+      // عدّاد دقايق تحويل الصوت: لازم يتدفع، وإلا السقف اليومي بيرجع لصفر
+      // مع كل تشغيل.
+      if (existsSync(join(STATE_DIR, 'transcribe-budget.json'))) {
+        try { git(['add', '-f', 'transcribe-budget.json'], STATE_DIR); } catch { /* المرة الجاية */ }
       }
       try { git(['commit', '-q', '--amend', '--no-edit'], STATE_DIR); }
       catch { git(['commit', '-q', '-m', `heartbeat ${new Date().toISOString()}`], STATE_DIR); }

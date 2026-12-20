@@ -19,11 +19,15 @@ import { mkdtempSync, writeFileSync, readFileSync, rmSync, openSync, readSync, c
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isOcrMode, pdfToTextOcr, OCR_LANGS } from './ocr.mjs';
+import { transcribeAudio, transcribePath, transcribeEnabled } from './transcribe.mjs';
 
 const TEXT_EXT = ['txt', 'md', 'csv', 'json', 'rtf', 'html', 'htm', 'log', 'xml', 'tsv'];
 const SUB_EXT = ['srt', 'vtt', 'ass', 'ssa'];
 const ZIP_EXT = ['docx', 'pptx', 'xlsx', 'odt', 'epub'];
 const VIDEO_EXT = ['mp4', 'mkv', 'mov', 'webm', 'avi', 'm4v'];
+const AUDIO_EXT = ['mp3', 'wav', 'm4a', 'ogg', 'opus', 'flac', 'aac', 'wma', 'amr'];
+const isAudio = (e, m) => AUDIO_EXT.includes(String(e || '').toLowerCase()) || String(m || '').toLowerCase().startsWith('audio/');
+const isVideo = (e, m) => VIDEO_EXT.includes(String(e || '').toLowerCase()) || String(m || '').toLowerCase().startsWith('video/');
 
 /**
  * مستند الأسماء: اسم الملف + نوعه وحجمه + قايمة اللي جوّه.
@@ -87,13 +91,22 @@ export function extractText({ buffer, ext, mime = '', passwords = [], slice = fa
     // أرشيف حقيقي (مش مستند أوفيس): بنفتحه وندخل جواه
     const arc = extractArchive({ buffer, ext: e, passwords });
     if (!arc.text) throw new Error(arc.reason || 'الأرشيف فاضي');
-    return { text: arc.text, method: arc.method, files: arc.files, passwordUsed: arc.passwordUsed };
+    return { text: arc.text, method: arc.method, files: arc.files, av: arc.av, passwordUsed: arc.passwordUsed };
   }
   if (ZIP_EXT.includes(e)) {
     return { text: officeToText(buffer, e), method: 'zip+xml' };
   }
-  if (VIDEO_EXT.includes(e) || m.startsWith('video/')) {
+  if (isVideo(e, m)) {
     return { text: videoSubtitles(buffer, e), method: 'ffmpeg' };
+  }
+  // ⚠️ الملفات الصوتية كانت بتقع على "نص خام" أو تتخطى، فالمحاضرات اللي
+  // صوت بس ما كانش ليها أي مسار للفهرس. التحويل مقفول افتراضيًا (TRANSCRIBE=1
+  // هو اللي بيفتحه)، وبيصرف فلوس، فالسقف اليومي بيتحسب قبل كل مقطع.
+  // ⚠️ لو التحويل مقفول بنكمّل على السلوك القديم (نص خام لو شكله نص) —
+  // ما بنرميش خطأ: ده كان هيحوّل ملفات صوتية من "متخطى" لـ"فشل" من غير داعي.
+  if (isAudio(e, m) && transcribeEnabled()) {
+    const r = transcribeAudio(buffer, { ext: e || 'mp3' });
+    return { text: r.text, method: r.method, transcribe: { chunks: r.chunks, minutes: r.minutes, truncated: r.truncated } };
   }
   // ⚠️ أي امتداد تاني (أو ملف من غير امتداد خالص): قبل كده كان بيرمي
   // "نوع مش مدعوم" والنص بيتضيع في صمت — ده اللي كان بيخلي أرشيف فيه 2826
@@ -202,10 +215,22 @@ export function extractTextFromPath({ path, ext, mime = '', passwords = [], sele
     // وضع الملف: النص اتكتب على الديسك على طول (مفيش سلسلة واحدة كبيرة)
     if (textPath) {
       if (!arc.chars) throw new Error(arc.reason || 'الأرشيف فاضي');
-      return { text: '', textPath, chars: arc.chars, method: arc.method, files: arc.files, passwordUsed: arc.passwordUsed, ...part };
+      return { text: '', textPath, chars: arc.chars, method: arc.method, files: arc.files, av: arc.av, passwordUsed: arc.passwordUsed, ...part };
     }
     if (!arc.text) throw new Error(arc.reason || 'الأرشيف فاضي');
-    return { text: arc.text, method: arc.method, files: arc.files, passwordUsed: arc.passwordUsed, ...part };
+    return { text: arc.text, method: arc.method, files: arc.files, av: arc.av, passwordUsed: arc.passwordUsed, ...part };
+  }
+  // فيديو/صوت من مسار: الملف ممكن يبقى جيجا، فما ينفعش يتحمّل في الرام عشان
+  // التحويل الصوتي. ffmpeg بياخد المسار على طول.
+  if (isVideo(e, mime) || isAudio(e, mime)) {
+    if (transcribeEnabled()) {
+      const r = transcribePath(path, {});
+      return { text: r.text, method: r.method, transcribe: { chunks: r.chunks, minutes: r.minutes, truncated: r.truncated } };
+    }
+    if (isVideo(e, mime)) {
+      // الترجمة المدمجة لسه ممكنة من المسار، لكن الاستخراج هنا بيقرا البايتات.
+      // (سلوك قديم: الفيديو الكبير بيمشي على مسار البافر.)
+    }
   }
   if (textPath && (TEXT_EXT.includes(e) || String(mime).toLowerCase().startsWith('text/'))) {
     const chars = decodeTextFileToPath(path, textPath);
@@ -263,7 +288,7 @@ function pdfToText(buffer) {
   }
 }
 
-function videoSubtitles(buffer, ext) {
+function videoSubtitles(buffer, ext, { allowTranscribe = true } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'reven-vid-'));
   const file = join(dir, `in.${ext || 'mp4'}`);
   try {
@@ -277,6 +302,16 @@ function videoSubtitles(buffer, ext) {
     if (!text) throw new Error('مفيش ترجمة مدمجة في الفيديو');
     return text;
   } catch (err) {
+    // مفيش ترجمة مدمجة؟ ده مش فشل نهائي لو التحويل الصوتي مفتوح: المحتوى
+    // العربي في المكتبة جوه الصوت، مش في ترجمة مدمجة.
+    if (allowTranscribe && transcribeEnabled() && err?.code !== 'ENOENT') {
+      try {
+        const r = transcribeAudio(buffer, { ext: ext || 'mp4' });
+        return r.text;
+      } catch (terr) {
+        throw new Error(`مفيش ترجمة مدمجة، والتحويل الصوتي فشل: ${String(terr?.message || terr).slice(0, 120)}`);
+      }
+    }
     if (err?.code === 'ENOENT') throw new Error('ffmpeg مش موجود، فمش قادر أطلع الترجمة');
     throw new Error(`مفيش ترجمة مدمجة: ${String(err?.message || err).slice(0, 100)}`);
   } finally {
