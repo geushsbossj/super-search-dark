@@ -2332,9 +2332,15 @@ async function main() {
   // الأرشيف اللي رجع الطابور 'queued' كان بيتنزّل مرتين (مرحلة الأسماء ثم
   // القراية). بيتحوّل 'listed' مرة واحدة، والـ uids بتتسجل عشان الرجوع عنه
   // يبقى UPDATE واحد على names_backlog_listed_uids.
+  // ⚠️ مش مربوط بـ requeue=1. الموزّعات الأوتوماتيكية (الحارس وrevive) بتبعت
+  // الـworkflow من غير أي input، فالبوابة دي كانت بتخلي التحويل مستحيل في أي
+  // تشغيل هما بيعملوه — والتحويل اتحرم مرتين. البوابة دلوقتي هي مفتاح
+  // التشغيل الواحد بس: أول تشغيل بعد النشر بيحوّل ويكتب المفتاح، وما بيتكررش.
+  // الخطوة مستقلة: بتقرأ الداتابيز على طول (queued + امتداد أرشيف + نص قايمة)،
+  // مش بتعتمد على أي حاجة بتتظبط في بلوك الإرجاع اللي قبلها.
   try {
     const listedAt = String((await store.getSetting('names_backlog_listed_at')) || '');
-    if (!listedAt && String(env.REQUEUE_TEXT || '') === '1') {
+    if (!listedAt) {
       const r = await store.markArchivesListed(ARCHIVE_EXT, 5000);
       await store.setSetting('names_backlog_listed_at', String(Math.floor(Date.now() / 1000)));
       await store.setSetting('names_backlog_listed_uids', (r.uids || []).join(' '));
