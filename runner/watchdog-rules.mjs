@@ -46,3 +46,22 @@ export function deafVerdict({
   }
   return { deaf: false, why: 'السحب بيشتغل (poll.json جديد)' };
 }
+
+/**
+ * التشغيلات المكدّسة اللي لازم تتقفل: أي تشغيل بوت أقدم من ٢٠ دقيقة ومش
+ * الأحدث. الأحدث عمره ما بيتقفل — ممكن يكون هو اللي شغال فعلاً.
+ * @param {{id:number|string,created_at:string}[]} runs
+ */
+export function stackedCancels(runs = [], nowMs = Date.now(), { minAgeMin = 20 } = {}) {
+  const bots = (runs || []).filter(Boolean);
+  if (bots.length < 2) return [];
+  const newest = bots.reduce((a, b) => (Date.parse(a.created_at) > Date.parse(b.created_at) ? a : b));
+  const out = [];
+  for (const r of bots) {
+    if (String(r.id) === String(newest.id)) continue;
+    const ageMin = Math.round((nowMs - Date.parse(r.created_at)) / 60000);
+    if (!Number.isFinite(ageMin) || ageMin <= minAgeMin) continue;
+    out.push({ id: r.id, ageMin });
+  }
+  return out;
+}

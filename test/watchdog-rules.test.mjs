@@ -1,5 +1,5 @@
 // قاعدة "أطرش": الحالات اللي لازم تقوّم البوت واللي لازم تسيبه.
-import { deafVerdict } from '../runner/watchdog-rules.mjs';
+import { deafVerdict, stackedCancels } from '../runner/watchdog-rules.mjs';
 
 let pass = 0, fail = 0;
 const ok = (n, c, x = '') => { if (c) { pass++; console.log(`  PASS  ${n}`); } else { fail++; console.log(`  FAIL  ${n} -> ${x}`); } };
@@ -12,6 +12,18 @@ ok('poll.json جديد = مش أطرش', deafVerdict({ pollPresent: true, pollAg
 ok('مفيش تحديثات مستنية = مش أطرش', deafVerdict({ pollPresent: true, pollAgeSec: 3000, pending: 0, runAgeSec: 3600 }).deaf === false);
 ok('البوت سجّل deaf بنفسه = أطرش', deafVerdict({ pollPresent: true, pollAgeSec: 60, pollState: 'deaf', pollSilentSec: 1800, pending: 4, runAgeSec: 3600 }).deaf === true);
 ok('الرقم مش مقروء = مش أطرش (مش بنخمّن)', deafVerdict({ pollPresent: true, pollAgeSec: 60, pending: null, runAgeSec: 3600 }).deaf === false);
+
+// ── التشغيلات المكدّسة ──
+const nowMs = Date.parse('2026-12-20T00:40:00Z');
+const runs = [
+  { id: 1, created_at: '2026-12-19T23:44:00Z' }, // ٥٦ دقيقة
+  { id: 2, created_at: '2026-12-20T00:24:00Z' }, // ١٦ دقيقة
+  { id: 3, created_at: '2026-12-20T00:29:00Z' }, // الأحدث
+];
+const c = stackedCancels(runs, nowMs, { minAgeMin: 20 });
+ok('بيقفل القديم المكدّس بس', c.length === 1 && c[0].id === 1, JSON.stringify(c));
+ok('بيسجّل العمر', c[0] && c[0].ageMin === 56, JSON.stringify(c[0]));
+ok('الأحدث عمره ما بيتقفل', stackedCancels([{ id: 9, created_at: '2026-12-19T00:00:00Z' }], nowMs).length === 0);
 
 console.log(`\n${fail ? 'FAIL' : 'OK'}  ${pass} نجح، ${fail} فشل`);
 process.exit(fail ? 1 : 0);

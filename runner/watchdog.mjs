@@ -10,7 +10,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { decryptBuffer } from './state-crypto.mjs';
 import { pickHeartbeat, isStale } from './heartbeat-signal.mjs';
-import { deafVerdict } from './watchdog-rules.mjs';
+import { deafVerdict, stackedCancels } from './watchdog-rules.mjs';
 
 // نبضة البوت كل دقيقتين، فالحد 4 دقايق = نبضتين ضايعين. الحارس بيفحص كل 7 دقايق.
 // 10 دقايق: ملف واحد كبير بياخد أكتر من 4 دقايق في البناء أو التنزيل،
@@ -239,15 +239,19 @@ async function main() {
       return;
     }
     say(`🔇 ${v.why} — بقفله وببعت تشغيل جديد`);
-    for (const r of runs) {
-      if (!botRunId || String(r.id) !== botRunId) { say(`مش هقفل ${r.id} — مش التشغيل اللي البوت سجّله`); continue; }
+    // ⚠️ كان بيقفل بس التشغيل اللي البوت سجّله. لما بيبقى فيه تشغيلين
+    // مكدّسين (حصل ٢٠ ديسمبر: اتنين أطرش ورا بعض)، القديم مش "المسجّل"
+    // فبيفضل ماسك مكان الـ concurrency، والتشغيل اللي فيه الإصلاح يستنى.
+    // القاعدة دلوقتي: كل تشغيل بوت أقدم من ٢٠ دقيقة ومش الأحدث بيتقفل،
+    // وكل قفل بيتطبع بعمره عشان أي قفل غلط يبان. الأحدث عمره ما بيتقفل.
+    for (const c of stackedCancels(runs, Date.now(), { minAgeMin: 20 })) {
       try {
-        const res = await fetch(`https://api.github.com/repos/${repo}/actions/runs/${r.id}/cancel`, {
+        const res = await fetch(`https://api.github.com/repos/${repo}/actions/runs/${c.id}/cancel`, {
           method: 'POST',
           headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'user-agent': 'reven-watchdog' },
         });
-        say(`قفلت التشغيل ${r.id}: ${res.status}`);
-      } catch (err) { say(`مش قادر أقفل ${r.id}: ${err.message}`); }
+        say(`قفلت التشغيل المكدّس ${c.id} (عمره ${c.ageMin} دقيقة) — ${res.status}`);
+      } catch (err) { say(`مش قادر أقفل ${c.id}: ${err.message}`); }
     }
     if (runs.length) await new Promise((r) => setTimeout(r, 8000));
     const sent = await dispatchBot('السحب واقف والبوت حي');
@@ -262,15 +266,19 @@ async function main() {
     // كان بيفضل قايم للأبد والحارس بيخرج كل مرة من غيره ما يعمل حاجة.
     // النبضة بتتكتب من مؤقت مستقل جوه البوت، فنبضة قديمة معناها اللوب ميت.
     say(`النبضة قديمة وفيه ${runs.length} تشغيل لسه قايم (${runs.map((r) => r.id).join(',')}) — بقفله وببعت واحد جديد`);
-    for (const r of runs) {
-      if (!botRunId || String(r.id) !== botRunId) { say(`مش هقفل ${r.id} — مش التشغيل اللي البوت سجّله`); continue; }
+    // ⚠️ كان بيقفل بس التشغيل اللي البوت سجّله. لما بيبقى فيه تشغيلين
+    // مكدّسين (حصل ٢٠ ديسمبر: اتنين أطرش ورا بعض)، القديم مش "المسجّل"
+    // فبيفضل ماسك مكان الـ concurrency، والتشغيل اللي فيه الإصلاح يستنى.
+    // القاعدة دلوقتي: كل تشغيل بوت أقدم من ٢٠ دقيقة ومش الأحدث بيتقفل،
+    // وكل قفل بيتطبع بعمره عشان أي قفل غلط يبان. الأحدث عمره ما بيتقفل.
+    for (const c of stackedCancels(runs, Date.now(), { minAgeMin: 20 })) {
       try {
-        const res = await fetch(`https://api.github.com/repos/${repo}/actions/runs/${r.id}/cancel`, {
+        const res = await fetch(`https://api.github.com/repos/${repo}/actions/runs/${c.id}/cancel`, {
           method: 'POST',
           headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'user-agent': 'reven-watchdog' },
         });
-        say(`قفلت التشغيل ${r.id}: ${res.status}`);
-      } catch (err) { say(`مش قادر أقفل ${r.id}: ${err.message}`); }
+        say(`قفلت التشغيل المكدّس ${c.id} (عمره ${c.ageMin} دقيقة) — ${res.status}`);
+      } catch (err) { say(`مش قادر أقفل ${c.id}: ${err.message}`); }
     }
     await new Promise((r) => setTimeout(r, 8000));
   }
