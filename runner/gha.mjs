@@ -2291,7 +2291,9 @@ async function main() {
           // يبان على سطر stats بدل ما يبقى فقدان صامت في اللوج.
           let idxMissing = 0;
           try { idxMissing = (wiStore.missingBlocks?.() || 0) + (fpStore.missingBlocks?.() || 0); } catch { idxMissing = 0; }
-          setStatsLine(`${queueStatesLine(st)} · نص ناقص ${partial} · ذاكرة ${memPeakMb} ميجا · عوامل ${extractConcurrency}${idxMissing ? ` · فهرس ناقص ${idxMissing}` : ''}`);
+          let chars = null;
+          try { chars = await store.totalChars?.(scope); } catch { chars = null; }
+          setStatsLine(`${queueStatesLine(st, chars)} · نص ناقص ${partial} · ذاكرة ${memPeakMb} ميجا · عوامل ${extractConcurrency}${idxMissing ? ` · فهرس ناقص ${idxMissing}` : ''}`);
           log(queueStatesLine(st));
           // مرة واحدة في التشغيل: تقاطع (حالة الاستخراج × حالة النص) وأسباب
           // الفشل مجمّعة. السؤال اللي بيجاوبوا عليه: الـ«خلص» دي نص مقروء

@@ -11,7 +11,7 @@ export function fullTextLine({ now = 0, prev = null, listed = 0, pending = 0 } =
 // «فين باقي الملفات؟» وما يلاقيش إجابة، فيفتكر إن فيه ملفات ضاعت. كل ملف في
 // حالة واحدة من دول، ومجموعهم هو الإجمالي (ولا حاجة بتتشال في صمت).
 // أرقام بس — مفيش أسماء ولا أكواد: اللوج ده عام.
-export function queueStatesLine(st = {}) {
+export function queueStatesLine(st = {}, chars = null) {
   const t = st.text || {};
   const n = (v) => Number(v || 0);
   // «مستني قراية» = اللي في الطابور + اللي عدّى مرحلة الأسماء بس. الرقم ده
@@ -21,7 +21,10 @@ export function queueStatesLine(st = {}) {
   const waitingRead = n(t.queued) + n(t.listed);
   return `حالات: إجمالي ${n(st.total)} · استخراج: مستني ${n(st.pending)} · خلص ${n(st.done)} · فشل ${n(st.failed)}`
     + ` · نص: مفيش ${n(t.none)} · في الطابور ${n(t.queued)} · متسجل ${n(t.listed)} · مقروء ${n(t.done)} · متخطى ${n(t.skipped)}`
-    + ` · مستني قراية ${waitingRead}`;
+    + ` · مستني قراية ${waitingRead}`
+    // الحروف هي وحدة القياس الصح: ملف واحد ممكن يكون ٦٥٠ مليون حرف، وملف
+    // تاني ألف حرف. «ملف في الساعة» بيخبّي الفرق ده تمامًا.
+    + (chars === null || chars === undefined ? '' : ` · حروف ${n(chars)}`);
 }
 
 // تقاطع الحالتين: حالة الاستخراج × حالة النص.

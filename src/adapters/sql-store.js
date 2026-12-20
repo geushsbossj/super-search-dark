@@ -1404,6 +1404,20 @@ export function createSqlStore(db, options = {}) {
   }
 
   // توزيع الملفات على الامتدادات جوه نطاق واحد (أرقام بس: اللوج عام)
+  /**
+   * إجمالي الحروف المفهرسة. الرقم ده هو وحدة القياس الصح للطابور: الملفات
+   * بتتفاوت من كيلو لحوالي ٦٥٠ مليون حرف، فـ«ملف في الساعة» بيخبّي الشغل
+   * الحقيقي. بيتكتب على سطر stats كل عشر دقايق.
+   */
+  async function totalChars(chatId = null) {
+    const scope = chatId ? ' WHERE chat_id = ?' : '';
+    const row = await first(
+      `SELECT COALESCE(SUM(text_chars), 0) AS c FROM items${scope}`,
+      ...(chatId ? [Number(chatId)] : []),
+    );
+    return Number(row?.c || 0);
+  }
+
   async function extBreakdown(chatId = null, limit = 12) {
     const scope = chatId ? 'WHERE chat_id = ?' : '';
     return all(
@@ -1881,7 +1895,7 @@ export function createSqlStore(db, options = {}) {
     searchCandidates, recent, listRecent, listByCategory, listReview,
     takeJobs, takeListingJobs, takeListedJobs, archivePending, markListedNonArchives, unreadForIndex, nudgeForIndex, ingestText, deferItem, setFileId, requeueTruncated, requeueArchiveFormatErrors, requeueCapped, requeueThinText, corpusMarked, unmarkCorpus, unmarkCorpusOnce, partialCount, textCharsByUid,
     searchChunks, searchEntities, countMatches, markCorpus, needCorpus, requeueCorpus, requeueStranded, smallCorpusItems, unqueueSmallForCorpus, itemsForDiagnostics, topByText,
-    stats, extBreakdown, charStats, statusCrossTab, failedItems, realQueue, queueAge, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueArchiveProbe, requeuePartsByExt, requeueFloodSkipped, requeueNamesOnlyText, markArchivesListed, listUnsupportedSkipped, listPartSet, markPartsJoined, markJoinedPartsAll, countByFileId, scrubErrorTokens,
+    stats, extBreakdown, charStats, statusCrossTab, failedItems, realQueue, queueAge, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueArchiveProbe, requeuePartsByExt, totalChars, requeueFloodSkipped, requeueNamesOnlyText, markArchivesListed, listUnsupportedSkipped, listPartSet, markPartsJoined, markJoinedPartsAll, countByFileId, scrubErrorTokens,
   };
 }
 
