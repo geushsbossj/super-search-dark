@@ -29,5 +29,9 @@ check('pending مش مقروء = unknown', v.state === 'unknown', v.state);
 v = pollVerdict({ nowSec: now, lastCycleSec: now - 2, lastUpdateSec: now - 1200, pending: 1 });
 check('من بداية التشغيل ومستني ٢٠ دقيقة = deaf', v.state === 'deaf', v.state);
 
+// ٧) نفس حالة «أطرش» بس فيه استخراج شغال: السيرفر المحلي مشغول، مش البوت ميت
+v = pollVerdict({ nowSec: now, lastCycleSec: now - 2, lastUpdateSec: now - 1200, pending: 4, busy: 2 });
+check('مستني وساكت بس فيه استخراج شغال = quiet', v.state === 'quiet', `${v.state} ${v.why}`);
+
 console.log(`\n${pass} نجح · ${fail} فشل`);
 process.exit(fail ? 1 : 0);

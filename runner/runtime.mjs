@@ -8,7 +8,7 @@
 
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, openSync, readSync, closeSync, statSync, readdirSync, unlinkSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
+import { tmpdir, freemem } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/app.js';
@@ -69,6 +69,10 @@ const WORKER_MIN_BYTES = Number(process.env.EXTRACT_WORKER_MIN_BYTES || 1048576)
 // وسقف 250 مليون حرف. من 64 ميجا وطالع بيتنزّل على الديسك والنص بيتكتب هناك،
 // فمفيش سلسلة واحدة ومفيش سقف.
 const DISK_SINGLE_MIN = Number(process.env.DISK_SINGLE_MIN_BYTES || 67108864); // 64 ميجا
+// ذاكرة الرام: ملف واحد كبير + السيرفر المحلي وصّلوا التشغيل لـ١٣ جيجا من
+// ١٦. القاعدة: اللي في الإيد يخلص، ومبنبدأش ملف جديد والرام ضيقة.
+const MIN_FREE_MB = Number(process.env.MIN_FREE_MB || 2500);
+let activeExtractions = 0;
 const DISK_JOIN_OPTS = Number(process.env.DISK_JOIN_MAX_BYTES || 0) > 0
   ? { max: Number(process.env.DISK_JOIN_MAX_BYTES) }
   : {};
@@ -1111,6 +1115,7 @@ export function createRuntime(envIn) {
       }
     };
     const stopAt = Number(opts.deadline || 0) || 0;
+    let memoryHoldLogged = false;
     await Promise.all(
       Array.from({ length: workers }, async () => {
         for (;;) {
@@ -1123,8 +1128,24 @@ export function createRuntime(envIn) {
             skippedByDeadline = true;
             return;
           }
-          if (Number(job.size || 0) > DISK_SINGLE_MIN) await withBigLock(() => work(job));
-          else await work(job);
+          // الرام ضيقة وفيه ملف شغال: منبدأش جديد، والملف يفضل في الطابور
+          // بحالته. التشغيل بيكمّل اللي في إيده بدل ما يموت في نص ملف.
+          const freeMb = Math.floor(freemem() / 1048576);
+          if (activeExtractions > 0 && freeMb < MIN_FREE_MB) {
+            if (!memoryHoldLogged) {
+              memoryHoldLogged = true;
+              log(`⏳ الرام ضيقة (${freeMb} ميجا فاضي) — بكمّل اللي في الإيد ومش ببدأ ملف جديد`);
+            }
+            queue.unshift(job);
+            return;
+          }
+          activeExtractions += 1;
+          try {
+            if (Number(job.size || 0) > DISK_SINGLE_MIN) await withBigLock(() => work(job));
+            else await work(job);
+          } finally {
+            activeExtractions -= 1;
+          }
         }
       }),
     );
@@ -1287,5 +1308,6 @@ export function createRuntime(envIn) {
   return {
     env, DB_PATH, store, config, messenger, app, passwords, corpusRef,
     log, now, downloadFile, extractionPass, pollLoop, requestStop, installCommands, setDurableOffset,
+    extractionActive: () => activeExtractions,
   };
 }

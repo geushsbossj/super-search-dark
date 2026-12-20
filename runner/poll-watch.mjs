@@ -28,6 +28,7 @@ export function pollVerdict({
   lastCycleSec = 0,
   lastUpdateSec = 0,
   pending = null,
+  busy = 0,
   silentSec = DEFAULT_SILENT_SEC,
   cycleSec = DEFAULT_CYCLE_SEC,
 } = {}) {
@@ -46,6 +47,11 @@ export function pollVerdict({
 
   const last = Number(lastUpdateSec) || 0;
   const silent = last ? now - last : Infinity;
+  // السيرفر المحلي وهو بيوصّل ملف كبير بيخلي getUpdates يعدّي وقته، فالنبض
+  // بيبان «أطرش» وهو شغال. شغل استخراج شغال = مش أطرش.
+  if (Number(busy) > 0) {
+    return { state: 'quiet', why: `شغل استخراج شغال (${busy}) والسحب مش مواكب` };
+  }
   if (silent >= Number(silentSec)) {
     const human = Number.isFinite(silent) ? `${Math.round(silent / 60)} دقيقة` : 'بداية التشغيل';
     return { state: 'deaf', why: `${pending} تحديث مستني ومفيش تحديث اتسحب من ${human}` };

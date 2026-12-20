@@ -2356,11 +2356,17 @@ async function main() {
     if (nowSec - pollStats.lastProbe < 60) return;
     pollStats.lastProbe = nowSec;
     pollStats.pending = await pendingUpdates();
+    // عدد الملفات الشغالة دلوقتي: بيفرّق بين «مش بيسحب» و«مشغول بيوصّل ملف
+    // كبير والسيرفر المحلي مشغول».
+    let busy = 0;
+    try { busy = Number(rt.extractionActive && rt.extractionActive()) || 0; } catch { busy = 0; }
+    pollStats.busy = busy;
     const v = pollVerdict({
       nowSec,
       lastCycleSec: pollStats.lastCycle,
       lastUpdateSec: pollStats.lastUpdate || pollStats.startedAt,
       pending: pollStats.pending,
+      busy,
     });
     try {
       writeFileSync(join(STATE_DIR, 'poll.json'), JSON.stringify({
@@ -2368,6 +2374,7 @@ async function main() {
         state: v.state,
         why: v.why,
         pending: pollStats.pending,
+        busy: Number(pollStats.busy) || 0,
         last_update: pollStats.lastUpdate,
         started: pollStats.startedAt,
       }));
