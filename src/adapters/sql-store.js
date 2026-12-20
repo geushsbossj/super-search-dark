@@ -613,6 +613,17 @@ export function createSqlStore(db, options = {}) {
 
   // ── طابور الاستخراج ──
   async function takeJobs(limit = 20, chatId = null, bucket = null) {
+    // فلتر الامتدادات: تشغيل يتوجّه لنوع معيّن بس — أرشيفات، أو أجزاء مقسّمة
+    // (.001 .002 ...) اللي مرحلة الأسماء ما بتشوفهاش أصلاً لأن ARCHIVE_EXT
+    // مفيهاش أرقام الأجزاء. القايمة من QUEUE_ONLY_EXT بفواصل، وفاضية = زي الأول.
+    const onlyExt = String(process.env.QUEUE_ONLY_EXT || '')
+      // البادئة ext: بتيجي من مدخل trace_text في الوركفلو (سقف ٢٥ مدخل، مفيش
+      // مكان لمدخل جديد)، فبنشيلها هنا عشان القيمة تفضل "001,002" في أي مكان تاني.
+      .replace(/^\s*ext\s*:/i, '')
+      .split(/[\s,]+/).map((e) => e.trim().toLowerCase()).filter(Boolean);
+    const extClause = onlyExt.length
+      ? ` AND LOWER(COALESCE(ext, '')) IN (${onlyExt.map(() => '?').join(',')})`
+      : '';
     // نطاق الفهرس: ملفات القناة المتثبتة بس. ملفات أي قناة تانية ما بتدخلش
     // طابور الاستخراج أصلاً، فما بتتحمّلش وما بتتحفظش في الكوربس.
     const scope = chatId ? ' AND chat_id = ?' : '';
@@ -629,7 +640,7 @@ export function createSqlStore(db, options = {}) {
       `SELECT uid, chat_id, message_id, file_id, title, clean_title, mime_type, size, ext, kind, tags, attempts,
               COALESCE(text_chars, 0) AS text_chars, COALESCE(corpus_at, 0) AS corpus_at
          FROM items WHERE text_status IN ('queued', 'coverage', 'listed')${part}
-           AND COALESCE(retry_after, 0) <= ?${scope}
+           AND COALESCE(retry_after, 0) <= ?${scope}${extClause}
            -- ملف طلع منه نص خلاص ما يتنزّلش وما يتقريش تاني. المرور التاني
            -- (تغطية كل مدخلات الأرشيف) بيعلّمه 'coverage' وهو اللي بيعدي.
            -- إلا لو النص موجود بس لسه ما اترفعش للكوربس (محتاج يترفع عشان يبقى
@@ -657,7 +668,7 @@ export function createSqlStore(db, options = {}) {
                  COALESCE(size, 0) ASC,
                  id ASC
         LIMIT ?`,
-      now(), ...(chatId ? [Number(chatId)] : []), limit,
+      now(), ...(chatId ? [Number(chatId)] : []), ...onlyExt, limit,
     );
   }
 

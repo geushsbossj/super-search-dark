@@ -273,6 +273,9 @@ jobs:
           # إيقاف/تشغيل سحب ملفات الاستخراج. فاضي = سيب المحفوظ زي ما هو.
           EXTRACT_PAUSE: ${{ inputs.pause_extract || '' }}
           TRACE_TEXT: ${{ inputs.trace_text || '' }}
+          # توجيه الطابور بنوع الامتداد: بتركب على trace_text='ext:001,002'
+          # (سقف المداخل ٢٥ والملف واصل السقف). فاضي = الطابور زي ما هو.
+          QUEUE_ONLY_EXT: ${{ startsWith(inputs.trace_text, 'ext:') && inputs.trace_text || '' }}
           WI_FILES_MEASURE: ${{ inputs.wi_files_measure || '' }}
           COMPOSE: ${{ inputs.trace_text == 'compose' && '1' || '' }}
           # صاحب البوت وافق (٢٠١٩-١٢-١٩) إن الاسترجاع يعمل نسخة من الرسالة
