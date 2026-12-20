@@ -937,7 +937,19 @@ async function main() {
   // من غيره، تشغيل تجاهل الفلتر كان هيبان زي "مفيش أرشيفات" بالظبط.
   {
     const aimExt = String(process.env.QUEUE_ONLY_EXT || '').trim();
-    if (aimExt) log(`🎯 الطابور مقيّد بالامتدادات: ${aimExt}`);
+    if (aimExt) {
+      log(`🎯 الطابور مقيّد بالامتدادات: ${aimExt}`);
+      // الأجزاء اللي فشل تنزيلها بتفضل 'skipped' وما بترجعش لوحدها، فالتشغيل
+      // الموجّه بيفكّها بنفسه قبل ما يبدأ — تلاتة بالكتير.
+      try {
+        const list = aimExt.replace(/^ext\s*:/i, '').split(/[\s,]+/).filter(Boolean);
+        const rr = await store.requeuePartsByExt?.(list, 3);
+        if (rr?.count) log(`♻️ ${rr.count} جزء متخطّى رجع الطابور (${list.join(',')})`);
+        else log('♻️ مفيش أجزاء متخطّاة من النوع ده');
+      } catch (err) {
+        log(`إرجاع الأجزاء المتخطّاة فشل: ${String(err?.message || err).slice(0, 120)}`);
+      }
+    }
   }
   if (String(process.env.TRACE_TEXT || '').trim() === '1') {
     try {

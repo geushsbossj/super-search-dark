@@ -1335,6 +1335,33 @@ export function createSqlStore(db, options = {}) {
     return { count: uids.length, uids };
   }
 
+  /**
+   * إرجاع أجزاء متخطّاة لنوع امتداد معيّن: الجزء اللي فشل تنزيله بيتعلّم
+   * 'skipped'، وما بيرجعش لوحده لأن سببه (EMPTY_PART) مش في قايمة الأسباب
+   * المؤقتة. ده بيرجّعه بنفس شكل الإرجاع، ومحدود بعدد صغير عشان ما يتنزّلش
+   * ستاشر جيجا في لفة واحدة.
+   */
+  async function requeuePartsByExt(exts = [], limit = 3) {
+    const list = (exts || []).map((e) => String(e || '').trim().toLowerCase()).filter(Boolean);
+    if (!list.length) return { count: 0, uids: [] };
+    const marks = list.map(() => '?').join(',');
+    const rows = await all(
+      `SELECT uid FROM items
+        WHERE LOWER(COALESCE(ext, '')) IN (${marks})
+          AND text_status IN ('skipped', 'failed')
+        ORDER BY COALESCE(size, 0) ASC, id ASC
+        LIMIT ?`, ...list, Number(limit) || 1,
+    );
+    const uids = (rows || []).map((r) => String(r.uid));
+    if (!uids.length) return { count: 0, uids: [] };
+    const um = uids.map(() => '?').join(',');
+    await run(
+      `UPDATE items SET text_status = 'queued', extract_error = NULL, retry_after = 0, attempts = 0, updated_at = ?
+        WHERE uid IN (${um})`, Math.floor(Date.now() / 1000), ...uids,
+    );
+    return { count: uids.length, uids };
+  }
+
   async function queueAllDone() {
     const res = await run(
       // الرقم ما بيتصفّرش: تصفيره كان بينزّل الإجمالي اللي بيتقال للمالك لحد
@@ -1854,7 +1881,7 @@ export function createSqlStore(db, options = {}) {
     searchCandidates, recent, listRecent, listByCategory, listReview,
     takeJobs, takeListingJobs, takeListedJobs, archivePending, markListedNonArchives, unreadForIndex, nudgeForIndex, ingestText, deferItem, setFileId, requeueTruncated, requeueArchiveFormatErrors, requeueCapped, requeueThinText, corpusMarked, unmarkCorpus, unmarkCorpusOnce, partialCount, textCharsByUid,
     searchChunks, searchEntities, countMatches, markCorpus, needCorpus, requeueCorpus, requeueStranded, smallCorpusItems, unqueueSmallForCorpus, itemsForDiagnostics, topByText,
-    stats, extBreakdown, charStats, statusCrossTab, failedItems, realQueue, queueAge, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueArchiveProbe, requeueFloodSkipped, requeueNamesOnlyText, markArchivesListed, listUnsupportedSkipped, listPartSet, markPartsJoined, markJoinedPartsAll, countByFileId, scrubErrorTokens,
+    stats, extBreakdown, charStats, statusCrossTab, failedItems, realQueue, queueAge, log, topBySize, lineTotal, reconcileLines, queueExtraction, backfillLines, queueAllDone, requeueArchiveProbe, requeuePartsByExt, requeueFloodSkipped, requeueNamesOnlyText, markArchivesListed, listUnsupportedSkipped, listPartSet, markPartsJoined, markJoinedPartsAll, countByFileId, scrubErrorTokens,
   };
 }
 
