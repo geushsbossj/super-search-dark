@@ -561,19 +561,28 @@ export function expandVariants(tokens, perToken = 64, totalCap = 140) {
 }
 
 // ── بناء النتيجة: مجموعات كيانات + قايمتين ──
-function chunkToItem(c, tokens) {
+function chunkToItem(c, tokens, weights = null) {
   const raw = String(c.chunk_text || '');
-  let pos = -1;
+  // ⚠️ الموقع اللي بيتعرض لازم يكون عند الكلمة المميزة، مش أول كلمة في الكويري.
+  // «كورس» بتظهر في أول سطر في كل ملف تقريبًا، فالسطر اللي كان بيتعرض كان
+  // سطر ملهوش علاقة بالبحث — الملف صح والسطر غلط، وده اللي المستخدم شافه.
+  // بنختار أثقل كلمة وزنًا (الأندر) الموجودة فعلًا في النص.
+  let focus = tokens[0] || '';
+  let bestW = -1;
   for (const t of tokens) {
-    pos = raw.toLowerCase().indexOf(t);
-    if (pos >= 0) break;
+    if (!t || !raw.toLowerCase().includes(t)) continue;
+    const w = weights ? (weights.get(t) ?? 1) : t.length;
+    if (w > bestW) { bestW = w; focus = t; }
   }
+  let pos = -1;
+  if (focus) pos = raw.toLowerCase().indexOf(focus);
   if (pos < 0) {
     const norm = normalizeForSearch(raw);
     for (const t of tokens) {
       const i = norm.indexOf(t);
       if (i >= 0) {
         pos = Math.round((i * raw.length) / Math.max(1, norm.length));
+        focus = t;
         break;
       }
     }
@@ -593,7 +602,7 @@ function chunkToItem(c, tokens) {
     status: c.status,
     text_status: c.text_status,
     added_at: c.added_at,
-    snippet: contextAround(raw, start, tokens[0]?.length || 0),
+    snippet: contextAround(raw, start, focus.length || 0),
     line: fullLineAt(raw, start),
     char_start: Number(c.char_start || 0) + start,
     // كام مقطع في نفس الملف طابق: مطابقة واحدة جوه ملف من ألف صفحة دليل ضعيف،
@@ -643,7 +652,7 @@ function build(scored, entityRows, chunkRows, tokens, filters, opts = {}) {
   const items = scored.map((x) => x.row);
   let fileItems = items.slice(0, opts.fileLimit || 200);
   for (const c of chunkRows) {
-    const item = chunkToItem(c, tokens);
+    const item = chunkToItem(c, tokens, opts.weights || null);
     const existing = items.find((x) => x.uid === item.uid);
     if (existing) {
       // الملف اللي جه من الاسم بس: بنكمّله بالمقطع وموضعه من المحتوى
@@ -692,20 +701,26 @@ function build(scored, entityRows, chunkRows, tokens, filters, opts = {}) {
     }
     items.sort((a, b) => (sc.get(b.uid) || 0) - (sc.get(a.uid) || 0)
       || (Number(b.added_at) || 0) - (Number(a.added_at) || 0));
-    // الترتيب الكامل بيتحفظ للملف المرفق؛ الرد نفسه بياخد أحسن شوية بس.
-    fileItems = items.slice(0, opts.fileLimit || 200);
+    // الملف المرفق لازم يمشي على نفس حكم الصلة اللي الرد بيمشي عليه:
+    // قبل كده كان بيتقص هنا (قبل cutTail)، فكل صف عدّى rank() ودرجته أقل
+    // من الحد كان بيتحط في الملف — يعني الرد يقول «٣ نتايج» والملف فيه ٤٠
+    // صف أغلبهم ملهوش علاقة بالكويري. دلوقتي السقف بيتحسب مرة واحدة،
+    // والملف والرد بياخدوا من نفس القائمة المفلترة.
     if (weights) {
-      // سقف حقيقي: أحسن شوية نتايج بس، مش كل اللي فيه أي كلمة
-      const cut = cutTail(items.map((it) => ({ row: it, score: sc.get(it.uid) || 0 })), {
-        limit: opts.answerLimit || 6,
+      const gated = cutTail(items.map((it) => ({ row: it, score: sc.get(it.uid) || 0 })), {
+        limit: opts.fileLimit || 200,
         // مرحلة الغلطات: الدرجة نفسها أقل بطبيعتها (٣٥ بدل ١٠٠)، فالحد الأدنى
         // بيتنزّل معاها بدل ما يتشال.
         minScore: opts.fuzzy ? 30 : 45,
         keepRatio: opts.fuzzy ? 0.5 : 0.65,
       });
-      const keep = new Set(cut.map((x) => x.row.uid));
+      const keep = new Set(gated.map((x) => x.row.uid));
       items.splice(0, items.length, ...items.filter((it) => keep.has(it.uid)));
     }
+    // الترتيب الكامل بعد الفلترة: ده اللي بيتكتب في الملف المرفق.
+    fileItems = items.slice(0, opts.fileLimit || 200);
+    // والرد نفسه بياخد أحسن شوية بس.
+    items.splice(opts.answerLimit || 6);
   }
   let kind = 'none';
   if (groups.length) kind = 'entity';
