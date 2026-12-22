@@ -52,8 +52,15 @@ const manifest = words.map((w, i) => ({ n: i + 1, asset: `a${i + 1}`, bytes: (i 
 const blobs = new Map(words.map((w, i) => [`a${i + 1}`, pieceGz(i + 1, w)]));
 let downloads = 0;
 const download = async (asset) => { downloads += 1; return blobs.get(asset); };
-// كل الكلمات بتشاور على كل القطع (أسوأ حالة: كلمة عامة)
-const wiStore = { piecesFor: () => new Set(manifest.map((m) => m.n)) };
+// كل الكلمات بتشاور على كل القطع (أسوأ حالة: كلمة عامة).
+// الاختيار بقى بالوحدة مش بالقطعة (unitsFor)، والوحدة = مجموعة قطع: هنا كل
+// كلمة في وحدة لوحدها، فالسقف بيتطبّق على القطع واحدة واحدة زي الأول.
+const wiStore = {
+  unitsFor: (w) => {
+    const i = words.indexOf(String(w).replace(/^ال/, ''));
+    return i >= 0 ? [{ g: i + 1, pieces: [i + 1] }] : [];
+  },
+};
 
 const old = process.env.CORPUS_SELECTIVE;
 process.env.CORPUS_SELECTIVE = '1';

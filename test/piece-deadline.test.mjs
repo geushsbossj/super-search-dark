@@ -7,7 +7,11 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync, gunzipSync } from 'node:zlib';
-import { createCorpus } from '../runner/corpus.mjs';
+// ⚠️ SELECTIVE بيتقرا وقت تحميل الموديول. الاستيراد الثابت كان بيحصل قبل ما
+// التست يظبط CORPUS_SELECTIVE، فالموديول كان بيتحمّل بالوضع الانتقائي مقفول
+// وكل نداء بيرجع صفر — والتست كان بيقول «مفيش قطع اتفتحت» وهو مش بيسأل.
+process.env.CORPUS_SELECTIVE = '1';
+const { createCorpus } = await import('../runner/corpus.mjs');
 import { createFingerprintStore } from '../runner/fingerprints.mjs';
 
 let pass = 0, fail = 0;
@@ -30,7 +34,12 @@ try {
   const fpAssets = new Map();
   const fpUpload = async (name, buf) => { fpAssets.set(name, buf); return { asset: name, bytes: buf.length }; };
   const fpDownload = async (id, name) => { if (!fpAssets.has(name)) { const e = new Error('nf'); e.notFound = true; throw e; } return fpAssets.get(name); };
-  const fpA = createFingerprintStore({ upload: fpUpload, download: fpDownload });
+  // قايمة ملفات البصمات على الريل — من غيرها المتجر بيفضل فاضي (شوف loadAll).
+  const fpList = async () => [...fpAssets.keys()].map((n) => ({ name: n, asset: n }));
+  const fpA = createFingerprintStore({ upload: fpUpload, download: fpDownload, list: fpList });
+  // الحفظ مقفول لحد ما المتجر يحمّل من الريل (حارس ضد الكتابة فوق بصمات
+  // مش موجودة). تحميل فاضي هنا بيفتح الحفظ، فيطلع لنا ملفات بصمات حقيقية.
+  await fpA.loadAll();
   let manifest = [];
   const builder = createCorpus({
     dir: join(work, 'build'), upload, download: fast, fpStore: fpA, manifest: [],
@@ -47,7 +56,7 @@ try {
 
   // ١) من غير مهلة: كل القطع بتتفتح، والزمن أقل من مجموع التنزيل المتسلسل
   //    (٦ × ١٥٠ = ٩٠٠ مللي) — ده اللي بيثبت إن التنزيل بقى متوازي.
-  const fpB = createFingerprintStore({ upload: fpUpload, download: fpDownload });
+  const fpB = createFingerprintStore({ upload: fpUpload, download: fpDownload, list: fpList });
   await fpB.loadAll();
   const parallel = createCorpus({ dir: join(work, 'p'), upload, download: slow, fpStore: fpB, manifest: manifest.slice(), log: () => {} });
   await parallel.load();
@@ -58,7 +67,7 @@ try {
   ok(`الفتح متوازي ${ms1} مللي (متسلسل = ٩٠٠)`, ms1 < 900, `${ms1} مللي · ${JSON.stringify(all)}`);
 
   // ٢) بمهلة قصيرة: الرد بيرجع بسرعة باللي اتفتح، والباقي «متأخر»
-  const fpC = createFingerprintStore({ upload: fpUpload, download: fpDownload });
+  const fpC = createFingerprintStore({ upload: fpUpload, download: fpDownload, list: fpList });
   await fpC.loadAll();
   const capped = createCorpus({ dir: join(work, 'c'), upload, download: slow, fpStore: fpC, manifest: manifest.slice(), log: () => {} });
   await capped.load();
@@ -70,7 +79,7 @@ try {
   ok('الرد مش بيستنى كل التنزيل', Number(part.opened) < 6, JSON.stringify(part));
 
   // ٣) الرد ما بينزّلش خالص (noWait): صفر تنزيل، وبيرجّع اللي مفتوح بس
-  const fpD = createFingerprintStore({ upload: fpUpload, download: fpDownload });
+  const fpD = createFingerprintStore({ upload: fpUpload, download: fpDownload, list: fpList });
   await fpD.loadAll();
   const nowait = createCorpus({ dir: join(work, 'd'), upload, download: slow, fpStore: fpD, manifest: manifest.slice(), log: () => {} });
   await nowait.load();

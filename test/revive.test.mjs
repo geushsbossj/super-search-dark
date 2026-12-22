@@ -12,7 +12,10 @@ const check = (n, ok, x = '') => { if (ok) { pass++; console.log(`  PASS  ${n}`)
 const src = readFileSync(new URL('../runner/revive.mjs', import.meta.url), 'utf8');
 const wf = readFileSync(new URL('../.github/workflows/revive.yml', import.meta.url), 'utf8');
 
-check('الحد ٢٥ دقيقة افتراضيًا', /25 \* 60/.test(src), 'مش لاقي ٢٥ دقيقة');
+// الافتراضي في الكود اتغيّر لـ٤٠ دقيقة، والوركفلو بيبعت ٢٥ (STALE_SECONDS: '1500')
+// صريح. المهم إن فيه افتراضي محافظ ومش أقل من اللي الوركفلو بيبعته.
+const defM = src.match(/STALE_SECONDS = Number\(process\.env\.STALE_SECONDS \|\| (\d+) \* 60\)/);
+check('الحد الافتراضي ٢٥ دقيقة على الأقل', Boolean(defM) && Number(defM[1]) >= 25, defM ? defM[1] : 'مش لاقي الافتراضي');
 check('الـworkflow بيبعت 1500 ثانية', /STALE_SECONDS: '1500'/.test(wf), 'مش لاقي 1500');
 check('نبضة مش مقروءة = مفيش إرسال', /age === null[\s\S]{0,200}return;/.test(src), 'مش محروس');
 check('API مش راد = مفيش إرسال', /runs === null[\s\S]{0,200}return;/.test(src), 'مش محروس');
