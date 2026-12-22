@@ -89,14 +89,28 @@ export async function check(env = {}, {
 
   const age = await heartbeatAge(repo, fetchImpl);
   out.heartbeat_age = age;
-  if (age !== null && age < stale) {
+  // النبضة مش مقروءة = مش عارفين إذا كان حي ولا ميّت. مانعملش حاجة: إرسال
+  // تشغيل على الشك بيقفل تشغيل شغال وبيضيّع شغله.
+  if (age === null) {
+    out.action = 'unknown';
+    return out;
+  }
+  if (age < stale) {
     out.action = 'alive';
     return out;
   }
 
   const runs = await listRuns(env, repo, fetchImpl);
-  const busy = runs.find((r) => r.status === 'in_progress' || r.status === 'queued');
+  // ⚠️ المستنّي مش عالق. «queued» معناها تشغيل مستني الدور (زي التشغيل الموجّه
+  // اللي بيتطلب بالاسم)، وقفله بيضيّع الشغل المطلوب بدل ما يصلّح حاجة.
+  // العالق هو اللي حالته in_progress ونبضته ميّتة — النبضة بتيجي من مؤقت
+  // مستقل جوه البوت، فلو وقفت يبقى اللوب نفسه مات.
+  const running = runs.filter((r) => r.status === 'in_progress');
+  const queued = runs.filter((r) => ['queued', 'pending', 'waiting'].includes(String(r.status)));
   out.runs_checked = runs.length;
+  out.running = running.map((r) => r.id);
+  out.queued = queued.map((r) => r.id);
+  const busy = running[0] || null;
   if (busy) {
     out.action = 'busy';
     out.run_id = busy.id;
@@ -111,6 +125,12 @@ export async function check(env = {}, {
     const c = await gh(env, `/repos/${repo}/actions/runs/${busy.id}/cancel`, { method: 'POST' }, fetchImpl);
     out.cancelled_status = c.status;
     await sleepImpl(8000);
+  }
+  // فيه تشغيل مستني الدور بالفعل؟ مانبعتش: البعثة الجديدة بتلغي المستني
+  // (GitHub بيحتفظ بواحد في المجموعة)، والمستني هو اللي بيكمّل السلسلة.
+  if (queued.length) {
+    out.action = busy ? 'cancelled_kept_queued' : 'queued_already';
+    return out;
   }
   if (dryRun) {
     out.action = 'would_dispatch';
