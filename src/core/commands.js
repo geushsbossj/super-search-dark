@@ -877,8 +877,14 @@ export async function searchAndReply({ store, messenger, chatId, search = smartS
       // الترتيب من غير ولا سطر مطابق: بدل ما نكتب "لقيت ٠ مطابقة" تحت رقم
       // فوقه ٢، بنكتب أسماء الملفات اللي طلعت بالاسم. الملف ما يناقضش نفسه.
       const emptyRanked = /^لقيت 0 مطابقة/.test(rankedBody);
+      // الاسم لوحده مش كفاية: الملف اللي محتواه لسه ما اتفكّش لازم يقول كده
+      // في الملف كمان، زي ما كان بيقوله في الشات — وإلا «1 نتيجة» بتبان
+      // إجابة كاملة وهي من الاسم بس.
       const nameList = emptyRanked && (all.items || []).length
-        ? `الملفات اللي اسمها مطابق:\n${(all.items || []).map((it, i) => `${i + 1}. ${it.clean_title || it.title}`).join('\n')}\n`
+        ? `الملفات اللي اسمها مطابق:\n${(all.items || []).map((it, i) => {
+            const pending = it.text_status && it.text_status !== 'done' ? ' · لسه بيتفكّ' : '';
+            return `${i + 1}. ${it.clean_title || it.title}${pending}`;
+          }).join('\n')}\n`
         : '';
       const body = `${total} نتيجة\n${corpusFileText(lines2)}${emptyRanked ? nameList : rankedBody}`;
       const sent = await messenger.sendDocument(chatId, {
