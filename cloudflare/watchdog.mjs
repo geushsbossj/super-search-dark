@@ -110,7 +110,23 @@ export async function check(env = {}, {
   out.runs_checked = runs.length;
   out.running = running.map((r) => r.id);
   out.queued = queued.map((r) => r.id);
-  const busy = running[0] || null;
+  // ⚠️ التشغيل الجديد بيقعد دقايق قبل ما يكتب أول نبضة (تحميل الفهارس)، فنفس
+  // اللحظة اللي الحارس بيدوّر فيها على نبضة حديثة هي اللي بيقفل فيها التشغيل
+  // اللي لسه بيقلع — ويفضل يقتل كل تشغيل جديد يبعته بنفسه. فمهلة بداية:
+  // التشغيل اللي عمره أقل من كذا دقيقة مش عالق، هو لسه بيقلع.
+  const graceMs = Math.max(0, Number(env.STARTUP_GRACE_MINUTES || 12)) * 60000;
+  const ageOf = (r) => {
+    const t = Date.parse(r.created_at || '');
+    return Number.isFinite(t) ? Date.now() - t : Number.POSITIVE_INFINITY;
+  };
+  const starting = running.filter((r) => ageOf(r) < graceMs);
+  const wedgedRuns = running.filter((r) => ageOf(r) >= graceMs);
+  if (!wedgedRuns.length && starting.length) {
+    out.action = 'starting';
+    out.starting = starting.map((r) => r.id);
+    return out;
+  }
+  const busy = wedgedRuns[0] || null;
   if (busy) {
     out.action = 'busy';
     out.run_id = busy.id;

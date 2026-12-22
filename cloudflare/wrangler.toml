@@ -11,7 +11,12 @@ crons = ["* * * * *"]
 
 [vars]
 GH_REPO = "geushsbossj/super-search-dark"
-STALE_SECONDS = "300"
+# النبضة بتتكتب كل دقيقتين. ٣٠٠ ثانية كانت بتخلي الحارس يقفل تشغيل لسه بيقلع
+# (تحميل الفهارس بياخد ١٦-١٩ دقيقة قبل أول نبضة). ١٥ دقيقة: بيكتشف التعليق
+# بسرعة من غير ما يلمس تشغيل سليم.
+STALE_SECONDS = "900"
+# مهلة بداية: التشغيل اللي عمره أقل من كده مش عالق — هو لسه ما كتبش أول نبضة.
+STARTUP_GRACE_MINUTES = "12"
 
 # الأسرار (مش هنا — بأمر wrangler secret put):
 #   GH_TOKEN               توكن fine-grained فيه Actions: Read and write على الريبو

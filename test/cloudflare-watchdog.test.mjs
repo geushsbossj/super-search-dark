@@ -89,5 +89,24 @@ const sleepImpl = async () => {};
   ok('نبضة مش مقروءة = مفيش تصرف', r.action === 'unknown' && f.calls.dispatch === 0 && f.calls.cancel.length === 0, JSON.stringify(r));
 }
 
+// ٧) تشغيل لسه بيقلع (عمره دقيقتين) ونبضة قديمة من تشغيل مات قبله:
+// مايتقفلش، ومايتشالش — هو لسه ما كتبش أول نبضة.
+{
+  const created = new Date(Date.now() - 2 * 60000).toISOString();
+  const f = fakeFetch({ hbAge: 1800, runs: [{ id: 500, status: 'in_progress', created_at: created }] });
+  const r = await check(env, { fetchImpl: f.impl, sleepImpl });
+  ok('تشغيل بيقلع مايتقفلش', f.calls.cancel.length === 0 && f.calls.dispatch === 0, JSON.stringify(f.calls));
+  ok('وبيقول إنه لسه بيقلع', r.action === 'starting', JSON.stringify(r));
+}
+
+// ٨) نفس الحالة بس عمره ٤٠ دقيقة = عالق فعلًا
+{
+  const created = new Date(Date.now() - 40 * 60000).toISOString();
+  const runs = [{ id: 501, status: 'in_progress', created_at: created }];
+  const f = fakeFetch({ hbAge: 1800, runs, onCancel: () => { runs.length = 0; }, onDispatch: () => runs.push({ id: 502, status: 'queued', created_at: new Date().toISOString() }) });
+  const r = await check(env, { fetchImpl: f.impl, sleepImpl, verifyTries: 2, verifyDelayMs: 0 });
+  ok('العمر الكبير = عالق بيتقفل', f.calls.cancel.includes(501), JSON.stringify(f.calls));
+}
+
 console.log(`\nالنتيجة: ${pass} نجح، ${fail} فشل`);
 process.exit(fail ? 1 : 0);
