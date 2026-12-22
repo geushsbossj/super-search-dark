@@ -177,6 +177,41 @@ export async function check(env = {}, {
   return out;
 }
 
+/**
+ * فحص التوكن: قراءة بس، من غير أي تصرف. بيضرب نقطة واحدة على GitHub
+ * (قايمة آخر التشغيلات) ويرجّع الحالة والعدد والصلاحيات اللي GitHub بيقولها.
+ * 200 = الحارس مسلّح. 401/403 = التوكن ميّت أو ناقص الصلاحية.
+ * سبب وجوده: فحص «alive» مابيلمسش GitHub خالص، فمابيثبتش حاجة عن التوكن.
+ */
+export async function tokenCheck(env = {}, { fetchImpl = fetch, repo = env.GH_REPO || DEFAULT_REPO } = {}) {
+  const out = { at: new Date().toISOString(), repo, has_token: Boolean(env.GH_TOKEN) };
+  if (!env.GH_TOKEN) {
+    out.ok = false;
+    out.status = 0;
+    out.why = 'GH_TOKEN مش متسجّل على الوركر';
+    return out;
+  }
+  try {
+    const res = await fetchImpl(`${API}/repos/${repo}/actions/runs?per_page=5`, { headers: headers(env) });
+    out.status = Number(res.status) || 0;
+    out.ok = Boolean(res.ok);
+    const h = res.headers;
+    out.scopes = h && typeof h.get === 'function' ? h.get('x-oauth-scopes') : null;
+    out.accepted_permissions = h && typeof h.get === 'function' ? h.get('x-accepted-github-permissions') : null;
+    let j = null;
+    try { j = await res.json(); } catch { j = null; }
+    const list = Array.isArray(j?.workflow_runs) ? j.workflow_runs : null;
+    out.count = list ? list.length : null;
+    out.ids = list ? list.map((r) => Number(r.id)).slice(0, 5) : null;
+    if (!res.ok) out.message = String(j?.message || '').slice(0, 200);
+  } catch (err) {
+    out.ok = false;
+    out.status = 0;
+    out.why = String(err?.message || err).slice(0, 200);
+  }
+  return out;
+}
+
 export default {
   async scheduled(event, env, ctx) {
     ctx.waitUntil(check(env).then((r) => console.log(JSON.stringify(r))));
@@ -184,6 +219,11 @@ export default {
   // فتح رابط الـ Worker في المتصفح = فحص بدون تشغيل (dry run)
   async fetch(request, env) {
     const url = new URL(request.url);
+    // ?token=1 = فحص التوكن (قراءة بس، من غير أي تصرف)
+    if (url.searchParams.get('token') === '1') {
+      const t = await tokenCheck(env);
+      return new Response(JSON.stringify(t, null, 2), { headers: { 'content-type': 'application/json; charset=utf-8' } });
+    }
     const dryRun = url.searchParams.get('run') !== '1';
     const r = await check(env, { dryRun });
     return new Response(JSON.stringify(r, null, 2), { headers: { 'content-type': 'application/json; charset=utf-8' } });

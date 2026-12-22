@@ -1,7 +1,7 @@
 // الحارس الخارجي على Cloudflare: بيقفل العالق بس، وما بيبعتش لو فيه تشغيل
 // مستني الدور بالفعل. الحالة اللي دفعت للتعديل (٢٢ ديسمبر): نبضة ميّتة، وتشغيل
 // البوت عالق «in_progress»، وتشغيل موجّه مستني — البعثة كانت هتمسح المستني.
-import { check } from '../cloudflare/watchdog.mjs';
+import { check, tokenCheck } from '../cloudflare/watchdog.mjs';
 
 let pass = 0, fail = 0;
 const ok = (n, c, x = '') => { if (c) { pass++; console.log(`  PASS  ${n}`); } else { fail++; console.log(`  FAIL  ${n} -> ${x}`); } };
@@ -106,6 +106,45 @@ const sleepImpl = async () => {};
   const f = fakeFetch({ hbAge: 1800, runs, onCancel: () => { runs.length = 0; }, onDispatch: () => runs.push({ id: 502, status: 'queued', created_at: new Date().toISOString() }) });
   const r = await check(env, { fetchImpl: f.impl, sleepImpl, verifyTries: 2, verifyDelayMs: 0 });
   ok('العمر الكبير = عالق بيتقفل', f.calls.cancel.includes(501), JSON.stringify(f.calls));
+}
+
+// ── فحص التوكن: قراءة بس ──
+{
+  const calls = [];
+  const impl = async (url, init = {}) => {
+    calls.push({ url: String(url), auth: init.headers && init.headers.authorization });
+    return {
+      ok: true, status: 200,
+      headers: { get: (k) => ({ 'x-accepted-github-permissions': 'actions=write' }[String(k).toLowerCase()] ?? null) },
+      json: async () => ({ workflow_runs: [{ id: 11 }, { id: 12 }, { id: 13 }] }),
+    };
+  };
+  const t = await tokenCheck({ GH_TOKEN: 'x', GH_REPO: 'o/r' }, { fetchImpl: impl });
+  ok('التوكن شغال: 200', t.ok === true && t.status === 200, JSON.stringify(t));
+  ok('بيرجّع عدد التشغيلات', t.count === 3, JSON.stringify(t));
+  ok('وبيرجّع الصلاحيات اللي GitHub قالها', t.accepted_permissions === 'actions=write', JSON.stringify(t));
+  ok('نداء واحد بس، وقراءة', calls.length === 1 && /\/actions\/runs\?per_page=5$/.test(calls[0].url), JSON.stringify(calls));
+  ok('وبيبعت التوكن في الهيدر', String(calls[0].auth || '').startsWith('Bearer '), String(calls[0].auth || '').slice(0, 12));
+}
+
+// توكن ميّت أو ناقص صلاحية
+{
+  const impl = async () => ({ ok: false, status: 401, headers: { get: () => null }, json: async () => ({ message: 'Bad credentials' }) });
+  const t = await tokenCheck({ GH_TOKEN: 'x', GH_REPO: 'o/r' }, { fetchImpl: impl });
+  ok('401 = مش شغال', t.ok === false && t.status === 401, JSON.stringify(t));
+  ok('وبيقول السبب', /Bad credentials/.test(String(t.message)), JSON.stringify(t));
+}
+
+// مفيش توكن أصلًا
+{
+  const t = await tokenCheck({ GH_REPO: 'o/r' }, { fetchImpl: async () => { throw new Error('ماكانش المفروض يتنادى'); } });
+  ok('من غير توكن: مفيش نداء', t.ok === false && t.has_token === false, JSON.stringify(t));
+}
+
+// الشبكة وقعت
+{
+  const t = await tokenCheck({ GH_TOKEN: 'x', GH_REPO: 'o/r' }, { fetchImpl: async () => { throw new Error('network down'); } });
+  ok('الشبكة وقعت: بيقول كده', t.ok === false && /network down/.test(String(t.why)), JSON.stringify(t));
 }
 
 console.log(`\nالنتيجة: ${pass} نجح، ${fail} فشل`);
