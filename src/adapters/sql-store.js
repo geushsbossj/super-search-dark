@@ -1360,8 +1360,14 @@ export function createSqlStore(db, options = {}) {
     const uids = (rows || []).map((r) => String(r.uid));
     if (!uids.length) return { count: 0, uids: [] };
     const um = uids.map(() => '?').join(',');
+    // ⚠️ الترجيع لازم يكون كامل، مش تغيير حالة النص بس: الجزء اللي اتقرا جوّه
+    // مجموعة سابقًا `status` بتاعه 'done' و`stranded_tries` عدّى السقف، فحارس
+    // «النص ما اتخزنش» (requeueStranded) كان بيرجّعه 'failed' في نفس اللحظة —
+    // والنتيجة إن التشغيل الموجّه بيرجّع ٣ أجزاء، وبعد دقيقة الطابور فاضي
+    // ومفيش ملف اتقرا. الترجيع الصريح بيفتح المحاولة من الأول.
     await run(
-      `UPDATE items SET text_status = 'queued', extract_error = NULL, retry_after = 0, attempts = 0, updated_at = ?
+      `UPDATE items SET text_status = 'queued', status = 'pending', locked_at = NULL,
+              extract_error = NULL, retry_after = 0, attempts = 0, stranded_tries = 0, updated_at = ?
         WHERE uid IN (${um})`, Math.floor(Date.now() / 1000), ...uids,
     );
     return { count: uids.length, uids };
