@@ -40,6 +40,21 @@ async function alarm(text) {
   say('الإنذار ما اتبعتش');
 }
 
+// القرار كله في دالة واحدة نقية عشان يتست من غير شبكة.
+// الحالة اللي دفعت للتعديل: نبضة عمرها 31 دقيقة، وتشغيل البوت نفسه لسه
+// «شغال» في الـAPI، والقفل اترفض/ما وصلش للـrunner. الحارس القديم كان بيقفل
+// ثم يستسلم لو التشغيل لسه ظاهر — يعني بوت ميّت ومحدش بيرجّعه.
+export function revivePlan({ age = null, staleSeconds = 1500, runs = [], botRunId = null, cancelled = false } = {}) {
+  if (age === null) return 'skip-unknown';
+  if (Number(age) < Number(staleSeconds)) return 'alive';
+  const mine = (runs || []).filter((r) => !botRunId || String(r.id) === String(botRunId));
+  if (!mine.length) return 'dispatch';
+  // اتقفل ولسه ظاهر: الـrunner مش بيرد على القفل. بنبعت برضه — التشغيل الجديد
+  // بيستنى في المجموعة وبيبدأ أول ما GitHub يشيل العالق.
+  if (cancelled) return 'dispatch-anyway';
+  return 'cancel';
+}
+
 function headers() {
   return {
     authorization: `Bearer ${token}`,
@@ -137,7 +152,15 @@ async function main() {
     runs = await botRuns();
     if (runs === null) { say('مش قادر أتأكد بعد القفل — مش هبعت'); return; }
     say(`بعد القفل: ${runs.length} تشغيل لسه قايم`);
-    if (runs.length) { say('لسه فيه تشغيل قايم — مش هبعت عشان مايبقاش فيه اتنين'); return; }
+    // النبضة بتتقري تاني: لو البوت رجع حي بين القفل والقراية دي، مانبعتش حاجة.
+    const ageAfter = await heartbeatAge();
+    const plan = revivePlan({ age: ageAfter, staleSeconds: STALE_SECONDS, runs, botRunId, cancelled: true });
+    say(`القرار بعد القفل: ${plan} (النبضة ${ageAfter === null ? 'مش مقروءة' : `${ageAfter} ثانية`})`);
+    if (plan === 'alive') { say('البوت رجع حي — مفيش إرسال'); return; }
+    if (plan === 'skip-unknown') { say('حالة مش مؤكدة — مش هبعت'); return; }
+    if (plan === 'dispatch-anyway') {
+      say('التشغيل العالق لسه ظاهر بعد القفل — هبعت تشغيل جديد، بيستنى وبيبدأ أول ما يتشال');
+    }
   }
 
   const ok = await dispatch();
