@@ -9,6 +9,16 @@
 
 const API = 'https://api.github.com';
 
+// فيه تشغيل مستني الدور في نفس المجموعة؟ GitHub بيحتفظ بواحد مستني بس، وأي
+// بعثة جديدة بتلغي المستني. من غير الحارس ده السلسلة كانت بتسبق الطابور كل
+// مرة: التشغيل الموجّه (ext:) يقعد مستني، والسلسلة تبعت خليفته فتمسحه قبل ما
+// يبدأ — يعني تشغيل مطلوب بالاسم ما اشتغلش أبدًا.
+export function waitingRun(runs = [], selfId = 0) {
+  const id = Number(selfId) || 0;
+  const states = ['pending', 'queued', 'waiting'];
+  return (runs || []).find((r) => states.includes(String(r?.status || '')) && Number(r?.id) !== id) || null;
+}
+
 /**
  * @returns {Promise<{ok:boolean, runId:number, attempts:number, url?:string, reason?:string, alreadyRunning?:boolean}>}
  */

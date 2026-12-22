@@ -28,7 +28,7 @@ import { measureChatLatency } from './latency-probe.mjs';
 import { searchAndReply } from '../src/core/commands.js';
 import { pushErrorText, makePushQueue } from './push.mjs';
 import { fullTextLine, queueStatesLine, crossTabLine, failuresLine, failureSamples } from './progress.mjs';
-import { dispatchAndVerify } from '../src/core/chain.js';
+import { dispatchAndVerify, waitingRun } from '../src/core/chain.js';
 import { freeDiskBytes, redactToken } from '../src/adapters/tg-download.mjs';
 import { memLine } from './mem-line.mjs';
 import { freemem, totalmem, tmpdir } from 'node:os';
@@ -558,6 +558,23 @@ export async function chainNextRun() {
     body.inputs = { ...(body.inputs || {}), ...extra };
     console.log(`🧠 البناء لسه ناقص (باقي ${buildState.left}) — التشغيل الجاي هيكمّل في وضع البناء`);
   }
+
+  // قبل ما نبعت: فيه حد مستني الدور؟ لو أيوه مانبعتش — البعثة كانت بتمسح
+  // المستني (GitHub بيحتفظ بواحد)، والتشغيل الموجّه كان بيتمسح كل مرة قبل ما
+  // يبدأ. المستني هو اللي بيكمّل السلسلة لما يشتغل.
+  try {
+    const lr = await fetch(`https://api.github.com/repos/${repo}/actions/workflows/${workflow}/runs?per_page=15`, {
+      headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'user-agent': 'reven-archive-bot' },
+    });
+    if (lr.ok) {
+      const lj = await lr.json();
+      const w = waitingRun(lj?.workflow_runs || [], process.env.GITHUB_RUN_ID);
+      if (w) {
+        console.log(`فيه تشغيل مستني الدور (${w.id}) — مش هبعت واحد جديد، هو اللي بيكمّل السلسلة`);
+        return { ok: true, runId: Number(w.id) || 0, attempts: 0, alreadyRunning: true, queued: true };
+      }
+    }
+  } catch { /* السؤال فشل — بنكمّل زي الأول */ }
 
   const r = await dispatchAndVerify({ repo, token, workflow, body });
   if (r.ok) {
