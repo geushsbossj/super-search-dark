@@ -893,15 +893,70 @@ export function createCorpus({
     // ومفيش أي تنزيل زيادة.
     if (wiStore) {
       const unitLists = [];
-      let exact = true;
+      // ⚠️ القرار بقى لكل كلمة، مش للاستعلام كله. قبل كده كلمة واحدة مش في
+      // الفهرس كانت بترمي الإجابة الدقيقة للاستعلام كله وترجع للبصمة
+      // (تقريبية)، فالاختيار يبقى ٤٩ قطعة من ٤٨٥٠ مرشح كاذب — يعني ١٪
+      // والبحث يرجع صفر. والفهرس بيقف عند سقفه (٤٣٧.٥ مليون كلمة)، فالكلمات
+      // الناقصة كتير مش استثناء.
+      const unknown = [];
       for (const t of clean) {
         let units = null;
         for (const v of alt(t)) {
           const u = wiStore.unitsFor ? wiStore.unitsFor(v) : null;
           if (u && u.length) { units = u; break; }
         }
-        if (!units) { exact = false; break; }
-        unitLists.push(units);
+        if (units) unitLists.push(units);
+        else unknown.push(t);
+      }
+      const exact = unknown.length === 0;
+      // بعض الكلمات معروفة وبعضها لأ: القطع الدقيقة للكلمات المعروفة هي
+      // الأساس، والبصمة تضيّق على الكلمات المجهولة بس.
+      if (!exact && unitLists.length) {
+        const byN2 = new Map((manifest || []).map((m) => [Number(m.n), m]));
+        const bytesOf = (n) => Number(byN2.get(n)?.bytes) || 0;
+        // قطعة → كام كلمة معروفة بتضربها
+        const hitsByPiece = new Map();
+        for (const units of unitLists) {
+          const seen = new Set();
+          for (const u of units) {
+            for (const n of u.pieces) {
+              if (seen.has(n)) continue;
+              seen.add(n);
+              hitsByPiece.set(n, (hitsByPiece.get(n) || 0) + 1);
+            }
+          }
+        }
+        let droppedByFp = 0;
+        let pieces = [...hitsByPiece.keys()];
+        if (fpStore) {
+          pieces = pieces.filter((n) => {
+            const f = fpStore.get(n);
+            if (!f) return true;
+            return unknown.some((t) => alt(t).some((v) => mayContain(f, v)));
+          });
+          droppedByFp = hitsByPiece.size - pieces.length;
+        }
+        const total = pieces.length;
+        // الترتيب: أكتر كلمات معروفة الأول (دليل أقوى)، وبعده الأصغر.
+        // السقف بيقص من الآخر — يعني اللي بيتشال هو أضعف دليل، وده بيتبلّغ
+        // عنه في capped.
+        const order = pieces.sort((a, b) => (hitsByPiece.get(b) || 0) - (hitsByPiece.get(a) || 0)
+          || bytesOf(a) - bytesOf(b) || a - b);
+        const picked = [];
+        let pickedBytes = 0;
+        for (const n of order) {
+          if (picked.length >= maxPieces) break;
+          const want = bytesOf(n);
+          if (picked.length && pickedBytes + want > maxBytes) continue;
+          picked.push(n);
+          pickedBytes += want;
+        }
+        const gotP = await openPicked(picked, byN2, { deadline, budget, noWait });
+        return {
+          opened: gotP.opened, reused: gotP.reused, candidates: total, units: 0,
+          droppedByFp, exact: false, partialWi: true, capped: total > picked.length,
+          bytes: pickedBytes, downloaded: gotP.downloaded, late: gotP.late,
+        };
       }
       if (exact && unitLists.length) {
         // ⚠️ بنختار من كل المرشحين، مش من «اللي مش مفتوح»: الترشيح قبل
