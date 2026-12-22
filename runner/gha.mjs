@@ -1851,6 +1851,11 @@ async function main() {
   // مرة واحدة في التشغيل: نرجّع الأرشيفات اللي اتقصت عند سقف النص
   let uncapDone = false;
 
+  // آخر لحظة اشتغل فيها شغل حقيقي. بيتستخدم عشان التشغيل يسيب الدور لغيره
+  // بدل ما يقعد ساعات في لوب فاضي — التشغيل الفاضي بيمنع أي تشغيل تاني من
+  // إنه يبدأ (المجموعة واحدة)، فالتشغيل اللي مستني بيفضل مستني للأبد.
+  let lastWorkAt = Date.now();
+
   async function workCycle() {
     if (cycling) return;
     cycling = true;
@@ -1986,7 +1991,7 @@ async function main() {
         if (!done) break;
         if (Date.now() > exDeadline) { log(`استخراج: وقفنا على ${exTotal} — الباقي اللفة الجاية`); break; }
       }
-      if (exTotal) log(`استخراج: خلّص ${exTotal} ملف`);
+      if (exTotal) { lastWorkAt = Date.now(); log(`استخراج: خلّص ${exTotal} ملف`); }
       // ── المرحلة التانية: تغطية كل مدخلات الأرشيف ──
       // بتشتغل بس لما الطابور العادي يفضى، فالسرعة العادية ما بتتأثرش.
       if (!indexReq && !pauseIndex && WORK_KIND !== 'ocr') {
@@ -2626,6 +2631,34 @@ async function main() {
       process.exit(0);
     }
   }
+
+  // ── تسليم الدور: تشغيل مستني + طابور فاضي + مفيش شغل من ١٠ دقايق ──
+  // بنسلّم الدور ونخرج من غير ما نبعت خليفة (المستني هو اللي بيكمّل السلسلة).
+  const YIELD_IDLE_MS = Math.max(60, Number(env.YIELD_IDLE_SECONDS || 600)) * 1000;
+  let yielded = false;
+  const yieldTimer = setInterval(async () => {
+    if (yielded) return;
+    try {
+      if (Date.now() - lastWorkAt < YIELD_IDLE_MS) return;
+      const st = await store.stats().catch(() => null);
+      const t = st && st.text ? st.text : null;
+      const busy = Number(st?.pending || 0) + Number(t?.queued || 0) + Number(t?.listed || 0);
+      if (busy > 0) return;
+      if (!repo || !token) return;
+      const lr = await fetch(`https://api.github.com/repos/${repo}/actions/workflows/${workflowFile()}/runs?per_page=15`, {
+        headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'user-agent': 'reven-archive-bot' },
+      });
+      if (!lr.ok) return;
+      const lj = await lr.json();
+      const w = waitingRun(lj?.workflow_runs || [], process.env.GITHUB_RUN_ID);
+      if (!w) return;
+      yielded = true;
+      log(`⏭️ الطابور فاضي ومفيش شغل من ${Math.round(YIELD_IDLE_MS / 60000)} دقيقة، وفيه تشغيل مستني الدور (${w.id}) — بسلّمله وأخرج (مش انهيار)`);
+      try { await saveAll(); } catch { /* مش قاتل */ }
+      process.exit(0);
+    } catch { /* مش قاتل */ }
+  }, 120 * 1000);
+  if (yieldTimer.unref) yieldTimer.unref();
 
   const polling = (SLICE && !POLL) ? null : pollLoop({ until, durable: true, onCycle: pollTick });
 
