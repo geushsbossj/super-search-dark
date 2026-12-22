@@ -982,6 +982,20 @@ async function main() {
                   AND text_status IN ('queued','coverage','listed') AND COALESCE(retry_after,0) <= ?`,
             ).get(...list, nowS);
             log(`🎯 جاهز للسحب دلوقتي: ${Number(ready?.n) || 0}`);
+            // جدول الحالة لكل ملف بالامتداد ده: أرقام وكود قصير بس — مفيش
+            // أسماء ولا مسارات. من غيره التشغيل الموجّه بيقول «3 جاهز» وبعدها
+            // ما بيسحبش حاجة، ومفيش حاجة تقول السبب.
+            const rows = raw.prepare(
+              `SELECT uid, COALESCE(status,'?') st, COALESCE(text_status,'?') ts,
+                      COALESCE(attempts,0) a, COALESCE(stranded_tries,0) s, COALESCE(retry_after,0) r,
+                      COALESCE(text_chars,0) c, COALESCE(corpus_at,0) cp,
+                      substr(COALESCE(extract_error,''), 1, 24) e
+                 FROM items WHERE LOWER(COALESCE(ext,'')) IN (${list.map(() => '?').join(',')})
+                ORDER BY COALESCE(size,0) ASC LIMIT 12`,
+            ).all(...list);
+            for (const r of rows || []) {
+              log(`   · ${String(r.uid).slice(0, 8)} st=${r.st} ts=${r.ts} a=${r.a} s=${r.s} r=${r.r} c=${r.c} cp=${r.cp}${r.e ? ` e=${r.e}` : ''}`);
+            }
           }
         } catch (err) { log(`🎯 فحص الطابور فشل: ${String(err?.message || err).slice(0, 100)}`); }
       } catch (err) {
