@@ -963,6 +963,27 @@ async function main() {
         const rr = await store.requeuePartsByExt?.(list, 3);
         if (rr?.count) log(`♻️ ${rr.count} جزء متخطّى رجع الطابور (${list.join(',')})`);
         else log('♻️ مفيش أجزاء متخطّاة من النوع ده');
+        // ⚠️ أرقام بس: كام ملف بالامتداد ده، وكل واحد في أنهي حالة، وكام واحد
+        // الطابور بيرجّعه دلوقتي. من غير السطر ده التشغيل الموجّه بيقعد ساعتين
+        // وما بيلمسش حاجة ومفيش حاجة في اللوج تقول ليه.
+        try {
+          const raw = store._db && store._db.raw ? store._db.raw : null;
+          if (raw) {
+            const by = raw.prepare(
+              `SELECT COALESCE(text_status,'?') AS st, COUNT(*) AS n
+                 FROM items WHERE LOWER(COALESCE(ext,'')) IN (${list.map(() => '?').join(',')})
+                GROUP BY 1 ORDER BY n DESC`,
+            ).all(...list);
+            log(`🎯 حالات ${list.join(',')}: ${(by || []).map((r) => `${r.st} ${r.n}`).join(' · ') || 'مفيش'}`);
+            const nowS = Math.floor(Date.now() / 1000);
+            const ready = raw.prepare(
+              `SELECT COUNT(*) AS n FROM items
+                WHERE LOWER(COALESCE(ext,'')) IN (${list.map(() => '?').join(',')})
+                  AND text_status IN ('queued','coverage','listed') AND COALESCE(retry_after,0) <= ?`,
+            ).get(...list, nowS);
+            log(`🎯 جاهز للسحب دلوقتي: ${Number(ready?.n) || 0}`);
+          }
+        } catch (err) { log(`🎯 فحص الطابور فشل: ${String(err?.message || err).slice(0, 100)}`); }
       } catch (err) {
         log(`إرجاع الأجزاء المتخطّاة فشل: ${String(err?.message || err).slice(0, 120)}`);
       }
