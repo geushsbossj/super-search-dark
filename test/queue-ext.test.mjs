@@ -45,6 +45,21 @@ check('جزء واحد بس: الجزء الأول', (await uids()) === 'u-001',
 process.env.QUEUE_ONLY_EXT = 'ext:001,002';
 check('بادئة ext: بتتشال والقيمة بتشتغل', (await uids()) === 'u-001,u-002', await uids());
 
+// ⚠️ الجزء اللي اترجع الطابور ونصّه لسه مسجّل: المرور العادي بيستثنيه (عشان
+// ما ينزّلش حاجة مقروءة تاني)، لكن التشغيل الموجّه بيطلبه بالاسم — لازم يتسحب،
+// وإلا التشغيل الموجّه يقعد ساعتين وما يلمسش ولا ملف.
+const addRead = (uid, ext, size) => store._db.raw.prepare(
+  `INSERT INTO items (uid, chat_id, message_id, file_id, title, clean_title, mime_type, size, ext, kind,
+                      text_status, text_chars, corpus_at, attempts, added_at, retry_after, updated_at)
+   VALUES (?, 1, 1, ?, ?, ?, '', ?, ?, 'document', 'queued', 5000, 12345, 0, ?, 0, ?)`,
+).run(uid, `f${uid}`, `set.${ext}`, `set ${ext}`, size, ext, now, now);
+addRead('u-001-read', '001', 400);
+
+process.env.QUEUE_ONLY_EXT = '001';
+check('موجّه: الجزء المقروء اللي رجع الطابور بيتسحب', (await uids()).includes('u-001-read'), await uids());
+delete process.env.QUEUE_ONLY_EXT;
+check('عادي: المقروء ما بيرجعش لوحده', !(await uids()).includes('u-001-read'), await uids());
+
 delete process.env.QUEUE_ONLY_EXT;
 rmSync(DB, { force: true });
 console.log(fail ? `\n${fail} فشل` : `\nكل ${pass} نجحوا`);
