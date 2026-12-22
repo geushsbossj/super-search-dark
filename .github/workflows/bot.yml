@@ -89,7 +89,12 @@ concurrency:
   # ما يشتغلوش في نفس الوقت كنسختين بيردّوا على نفس الرسايل.
   # التشغيل العادي (والكرون) في reven-bot، كل شريحة في مجموعة لوحدها،
   # والسبليتر في مجموعة لوحده عشان ما يستناش الشغلانة الأساسية تخلص.
-  group: ${{ (github.event.inputs.missing != '' || github.event.inputs.search_query != '' || github.event.inputs.trace_text != '' || github.event.inputs.wi_files_measure != '') && 'reven-missing' || format('reven-bot{0}', github.event.inputs.slice != '' && format('-{0}', github.event.inputs.slice) || (github.event.inputs.workers != '' && github.event.inputs.workers != '1' && format('-split-{0}', github.event.inputs.kind || 'all') || '')) }}
+  # ⚠️ التشغيل الموجّه (ext:) كان في مجموعة التشخيص لوحده، فكان بيشتغل جنب
+  # التشغيل العادي: الاتنين بيدفعوا على فرع الحالة، واللي يحفظ الآخر بيمسح
+  # شغل التاني في صمت. بقى في نفس مجموعة العادي، فبياخد الدور بدل ما يسابقه.
+  # (التشخيص اللي بيقرا ويخرج بقى بيستنى الدور كمان — مقبول: تشغيل واحد بس
+  # بيلمس الحالة في أي لحظة.)
+  group: ${{ (github.event.inputs.missing != '' || github.event.inputs.search_query != '' || github.event.inputs.wi_files_measure != '') && 'reven-missing' || format('reven-bot{0}', github.event.inputs.slice != '' && format('-{0}', github.event.inputs.slice) || (github.event.inputs.workers != '' && github.event.inputs.workers != '1' && format('-split-{0}', github.event.inputs.kind || 'all') || '')) }}
   # التسليم من غير فتحة موت: التشغيل الجديد بيستنى في الطابور (pending) ورا
   # القديم، والقديم بيفضل بيرد على الرسايل لحد ما يتلغي. الإلغاء بيتم بعد ما
   # الجديد يبقى موجود في الطابور، فبيبدأ في ثواني بدل 4-5 دقايق انتظار
