@@ -288,6 +288,9 @@ export function createCorpus({
     const total = body.length;
     const BATCH = 5000; // كام سطر في المعاملة قبل ما نسيب النَفَس للردود على البحث
     let n = 0;
+    // حروف الملف بتتعدّ هنا وهي بتتكتب: القطعة بتتقفل وتتشال من segments قبل
+    // ما bumpUidChars بيتنادى، فالسؤال بعد كده بيرجع صفر والعدّاد ما بيتحركش.
+    let charsAdded = 0;
     let lineno = 0;
     let i = 0;
     let pending = 0;
@@ -321,7 +324,9 @@ export function createCorpus({
         lineno += 1;
         const line = body.slice(i, j);
         if (line.trim()) {
-          ins.run(String(uid), lineno, line.length > MAX_LINE ? `${line.slice(0, MAX_LINE)}…` : line);
+          const kept = line.length > MAX_LINE ? `${line.slice(0, MAX_LINE)}…` : line;
+          ins.run(String(uid), lineno, kept);
+          charsAdded += kept.length;
           n += 1;
           pending += 1;
         }
@@ -358,7 +363,7 @@ export function createCorpus({
     seg.bytes = statSync(seg.path).size;
     if (current === seg && seg.bytes >= segMaxBytes) await close();
     // الكاش بيتحدّث بالفرق: القطع اللي اتكتبت في الإضافة دي بس
-    bumpUidChars(uid, segments.filter((x) => !beforeSegs.includes(x)));
+    bumpUidChars(uid, segments.filter((x) => !beforeSegs.includes(x)), charsAdded);
     return { added: true, lines: n };
   }
 
@@ -418,18 +423,22 @@ export function createCorpus({
       })),
     );
     let total = 0;
+    let charTotal = 0;
     const made = [];
     for (const r of results) {
       const n = nextN++;
       const db = openSegment(r.out);
       const seg = { n, db, path: r.out, items: 1, bytes: 0, fp: r.fp ? Buffer.from(String(r.fp), 'base64') : null };
       segments.push(seg);
+      // الحروف بتتقاس والقطعة لسه مفتوحة: sealSegment بيقفلها ويمسحها ويشيلها
+      // من segments، وبعد كده أي سؤال عنها بيرجع صفر.
+      try { charTotal += Number(db.prepare('SELECT COALESCE(SUM(length(text)), 0) AS c FROM lines WHERE uid = ?').get(String(uid))?.c) || 0; } catch { /* مش قاتل */ }
       const sealed = await sealSegment(seg);
       made.push(sealed);
       total += Number(r.lines) || 0;
     }
     try { rmSync(tmp, { recursive: true, force: true }); } catch { /* مش قاتل */ }
-    bumpUidChars(uid, segments.filter((x) => !beforeSegs.includes(x)));
+    bumpUidChars(uid, segments.filter((x) => !beforeSegs.includes(x)), charTotal);
     const tSeal = Date.now();
     log(`🧩 ${uid}: ${total} سطر على ${made.length} قطعة في ${((tSeal - t0) / 1000).toFixed(1)} ث · استنى الدور ${((tSlot - t0) / 1000).toFixed(0)} ث`);
     return { added: true, lines: total, segments: made.length };
@@ -1284,15 +1293,20 @@ export function createCorpus({
     return { lines: n, chars: c };
   }
 
-  function bumpUidChars(rawUid, segs) {
+  // charsOverride: اللي بيقيس الحروف وقت البناء بيمرّرها هنا. القطعة اللي
+  // بترفع بتتقفل وتتشال من segments قبل النداء، فسؤالها بعد كده بيرجع صفر —
+  // وده اللي كان بيخلّي عدّاد الحروف واقف والملفات بتتضاف (مليار حرف الملف
+  // كان بيتسجل «+0»).
+  function bumpUidChars(rawUid, segs, charsOverride = null) {
     if (!uidCharsCache) return;
     const k = String(rawUid);
     const had = uidCharsCache.has(k);
     const sz = sizeOfUid(segs, rawUid);
-    uidCharsCache.set(k, Number(uidCharsCache.get(k) || 0) + sz.chars);
+    const chars = charsOverride === null || charsOverride === undefined ? sz.chars : (Number(charsOverride) || 0);
+    uidCharsCache.set(k, Number(uidCharsCache.get(k) || 0) + chars);
     // الإجماليات بتتحدّث بنفس الفرق، مش بتتعاد من الأول
     if (totalsCache) {
-      totalsCache.chars += sz.chars;
+      totalsCache.chars += chars;
       totalsCache.lines += sz.lines;
       if (!had) totalsCache.books += 1;
     }
@@ -1421,6 +1435,7 @@ export function createCorpus({
     let sealing = Promise.resolve();
     const made = [];
     const lineSum = { n: 0 };
+    const charSum = { n: 0 };
     let done = 0;
     const results = await withBuildSlot(() => { tSlot = Date.now(); return Promise.all(parts.map((p2) => new Promise((res, rej) => {
       const script = fileURLToPath(new URL('./index-chunk.mjs', import.meta.url));
@@ -1440,6 +1455,8 @@ export function createCorpus({
           const db = openSegment(p2.out);
           const seg = { n, db, path: p2.out, items: 1, bytes: 0 };
           segments.push(seg);
+          // قبل القفل: بعده القطعة بتتقفل وتتشال من segments والعدّاد بيشوف صفر.
+          try { charSum.n += Number(db.prepare('SELECT COALESCE(SUM(length(text)), 0) AS c FROM lines WHERE uid = ?').get(String(uid))?.c) || 0; } catch { /* مش قاتل */ }
           const sealed = await sealSegment(seg, { mustUpload: true });
           made.push(sealed);
           lineSum.n += Number(parsed.lines) || 0;
@@ -1463,7 +1480,7 @@ export function createCorpus({
       try { rmSync(tmp, { recursive: true, force: true }); } catch { /* مش قاتل */ }
       throw err;
     }
-    bumpUidChars(uid, segments.filter((x) => !beforeSegs.includes(x)));
+    bumpUidChars(uid, segments.filter((x) => !beforeSegs.includes(x)), charSum.n);
     log(`📐 ${uid}: ملف ${size} بايت · حدود ${bounds.length - 1} · سطور كل جزء ${results.map((r) => r.lines).join('/')}`);
     log(`🧩 ${uid}: ${total} سطر على ${made.length} قطعة في ${((Date.now() - t0) / 1000).toFixed(1)} ث`);
     return { added: true, lines: total, segments: made.length };
