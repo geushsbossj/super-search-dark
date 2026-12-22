@@ -67,3 +67,17 @@ export function failureSamples(errors = [], max = 6) {
   }
   return `أخطاء (عيّنة ${clean.length}): ${clean.join(' || ') || 'مفيش'}`;
 }
+
+// فرق الحروف لكل ملف: العدّاد الكلي ممكن يفضل واقف والقراية ماشية، ومفيش
+// حاجة تقول ليه. السطر ده بيفرّق بين الحالتين: حروف الملف نفسه، والفرق
+// اللي دخل الفهرس بسببه، وهل الملف كان في الفهرس أصلاً. أرقام بس — مفيش
+// أسماء ولا مسارات، زي باقي سطور اللوج.
+export function charsDeltaLine({ before = null, after = null, fileChars = 0, added = false } = {}) {
+  const n = (v) => Number(v || 0);
+  const b = before === null || before === undefined ? null : n(before);
+  const a = after === null || after === undefined ? null : n(after);
+  const delta = b === null || a === null ? null : a - b;
+  const deltaText = delta === null ? 'مش معروف' : `${delta >= 0 ? '+' : ''}${delta}`;
+  return `📐 حروف الملف: ${n(fileChars)} · دخل الفهرس ${deltaText} · ${added ? 'اتضاف' : 'كان موجود'}`
+    + (b === null || a === null ? '' : ` · الإجمالي ${b} → ${a}`);
+}

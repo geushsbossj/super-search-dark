@@ -1164,6 +1164,12 @@ export function createCorpus({
     };
   }
 
+  // إجمالي الحروف المفهرسة من غير ما نعمل خريطة الكتب كلها: counts() بيرجّع
+  // uidChars كمان، وده كتير على سطر بيتطبع مع كل ملف. null = لسه ما اتحسبش.
+  function charsTotal() {
+    return totalsCache ? Number(totalsCache.chars) || 0 : null;
+  }
+
   // بترجّع true لو الأرقام المحفوظة بتنطبق على القطع اللي محمّلة دلوقتي بالظبط
   function hydrateCounts(saved) {
     if (!saved) return false;
@@ -1467,5 +1473,5 @@ export function createCorpus({
     pendingSave: () => ({ wi: wiPending, fp: fpPending }),
     flushIndexes: async () => { await maybeSaveFp(true); await maybeSaveWi(true); },
     beforeIndex: needIndex,
-    setBeforeIndex: (fn) => { beforeIndexHook = fn; }, loadState: () => ({ done: loadDone, segments: segments.length }), stats, totals, knownUids, uidChars, bumpUidChars, counts, hydrateCounts, files, has, _segments: segments, _dir: dir };
+    setBeforeIndex: (fn) => { beforeIndexHook = fn; }, loadState: () => ({ done: loadDone, segments: segments.length }), stats, totals, charsTotal, knownUids, uidChars, bumpUidChars, counts, hydrateCounts, files, has, _segments: segments, _dir: dir };
 }

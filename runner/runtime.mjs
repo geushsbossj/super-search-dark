@@ -26,6 +26,7 @@ import { extractText } from '../extractor/extract-text.mjs';
 import { partOf, setStatus, setReason } from '../src/core/partsets.js';
 import { joinParts, canJoin, planDiskJoin, needsMemoryBuffer } from '../src/core/join.js';
 import { applyExtractedText } from '../src/core/extract.js';
+import { charsDeltaLine } from './progress.mjs';
 import { setFullArchiveMode, isArchive, ARCHIVE_EXT } from '../extractor/archive.mjs';
 import { setOcrMode, takeOcrPages } from '../extractor/ocr.mjs';
 import { shouldKeepServerCopy } from '../src/core/cache-policy.mjs';
@@ -959,6 +960,9 @@ export function createRuntime(envIn) {
         // النص الكامل بيتحفظ في الكوربس — مش المقتطف بس. لو ده فشل، الملف
         // بيتعلمش إنه محفوظ، فبيرجع للطابور ويتملى بعدين لوحده.
         const corp = corpusRef.value;
+        // إجمالي الحروف قبل إضافة الملف ده: الفرق بعده هو اللي بيقول إذا كان
+        // العدّاد واقف لسبب حقيقي (ملف صفر أو ملف في الفهرس أصلاً) ولا لأ.
+        const corpusCharsBefore = corp && corp.charsTotal ? corp.charsTotal() : null;
         // الكتاب اللي نصه في الفهرس أصلاً مش بنضيفه تاني: كل إعادة قراية كانت
         // بتعمل نسخة جديدة، والبحث كان بيرجّع نفس الكتاب مرتين.
         // محسوب مفهرس لو موجود وفي نفس الوقت نصه المفهرس قريب من اللي اتقرا
@@ -1002,6 +1006,17 @@ export function createRuntime(envIn) {
             const where = String(err?.stack || '').split('\n').slice(1, 3).join(' | ').replace(/\s+/g, ' ').slice(0, 160);
             log(`  ⚠️ الكوربس: ${errorTag(err)} — ${String(err?.message || err).slice(0, 160)} — ${where}`);
           }
+        }
+        // سطر فرق الحروف: العدّاد الكلي وقف ساعتين والقراية ماشية، ومفيش حاجة
+        // في اللوج كانت تقول ليه. السطر ده بيطبع حروف الملف، والفرق اللي دخل
+        // الفهرس بسببه، وهل كان موجود فيه قبل كده.
+        if (applied.status === 'done' || applied.status === 'listed') {
+          log(`  ${charsDeltaLine({
+            before: corpusCharsBefore,
+            after: corp && corp.charsTotal ? corp.charsTotal() : null,
+            fileChars: applied.text_chars,
+            added: !alreadyIndexed,
+          })}`);
         }
         if (applied.status === 'done' || applied.status === 'listed') {
           const tEnd = Date.now();
