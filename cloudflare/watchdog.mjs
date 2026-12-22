@@ -204,6 +204,31 @@ export async function tokenCheck(env = {}, { fetchImpl = fetch, repo = env.GH_RE
     out.count = list ? list.length : null;
     out.ids = list ? list.map((r) => Number(r.id)).slice(0, 5) : null;
     if (!res.ok) out.message = String(j?.message || '').slice(0, 200);
+    // ── مسبار الصلاحية للكتابة: قفل تشغيل خلص خلاص ──
+    // GitHub بيرد 409 («مش ممكن يتقفل لأنه مش شغال») لو التوكن عنده actions
+    // write، و403 لو مالوش. الإلغاء على تشغيل منتهي ما بيغيّرش أي حالة، فالفحص
+    // ده بيقيس الصلاحية من غير أي أثر. مش بنخمّن: لو مفيش تشغيل منتهي في
+    // القايمة بنقول كده.
+    const done = list ? list.find((r) => String(r.status) === 'completed') : null;
+    if (!list) {
+      out.write_probe = { skipped: 'القايمة مش متاحة — مفيش فحص كتابة' };
+    } else if (!done) {
+      out.write_probe = { skipped: 'مفيش تشغيل منتهي في القايمة' };
+    } else {
+      try {
+        const c = await fetchImpl(`${API}/repos/${repo}/actions/runs/${done.id}/cancel`, { method: 'POST', headers: headers(env) });
+        let cj = null;
+        try { cj = await c.json(); } catch { cj = null; }
+        out.write_probe = {
+          run_id: Number(done.id),
+          status: Number(c.status) || 0,
+          message: String(cj?.message || '').slice(0, 200),
+          note: '409 = عنده كتابة · 403 = ممنوع',
+        };
+      } catch (err) {
+        out.write_probe = { run_id: Number(done.id), status: 0, message: String(err?.message || err).slice(0, 200) };
+      }
+    }
   } catch (err) {
     out.ok = false;
     out.status = 0;

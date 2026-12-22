@@ -112,19 +112,40 @@ const sleepImpl = async () => {};
 {
   const calls = [];
   const impl = async (url, init = {}) => {
-    calls.push({ url: String(url), auth: init.headers && init.headers.authorization });
+    calls.push({ url: String(url), auth: init.headers && init.headers.authorization, method: init.method || 'GET' });
+    if (String(url).includes('/cancel')) {
+      return { ok: false, status: 409, headers: { get: () => null }, json: async () => ({ message: 'Cannot cancel a completed run' }) };
+    }
     return {
       ok: true, status: 200,
       headers: { get: (k) => ({ 'x-accepted-github-permissions': 'actions=write' }[String(k).toLowerCase()] ?? null) },
-      json: async () => ({ workflow_runs: [{ id: 11 }, { id: 12 }, { id: 13 }] }),
+      json: async () => ({ workflow_runs: [{ id: 11, status: 'completed' }, { id: 12, status: 'in_progress' }, { id: 13, status: 'queued' }] }),
     };
   };
   const t = await tokenCheck({ GH_TOKEN: 'x', GH_REPO: 'o/r' }, { fetchImpl: impl });
   ok('التوكن شغال: 200', t.ok === true && t.status === 200, JSON.stringify(t));
   ok('بيرجّع عدد التشغيلات', t.count === 3, JSON.stringify(t));
   ok('وبيرجّع الصلاحيات اللي GitHub قالها', t.accepted_permissions === 'actions=write', JSON.stringify(t));
-  ok('نداء واحد بس، وقراءة', calls.length === 1 && /\/actions\/runs\?per_page=5$/.test(calls[0].url), JSON.stringify(calls));
+  ok('أول نداء قراءة', /\/actions\/runs\?per_page=5$/.test(calls[0].url), JSON.stringify(calls));
   ok('وبيبعت التوكن في الهيدر', String(calls[0].auth || '').startsWith('Bearer '), String(calls[0].auth || '').slice(0, 12));
+  // مسبار الكتابة: بيقفل تشغيل منتهي (409) — من غير أي أثر
+  ok('مسبار الكتابة بيروح لتشغيل منتهي', calls.some((c) => /runs\/11\/cancel$/.test(c.url)), JSON.stringify(calls.map((c) => c.url)));
+  ok('مش بيروح لتشغيل شغال أو مستني', !calls.some((c) => /runs\/(12|13)\/cancel$/.test(c.url)), JSON.stringify(calls.map((c) => c.url)));
+  ok('المسبار POST', calls.some((c) => /\/cancel$/.test(c.url) && c.method === 'POST'), JSON.stringify(calls));
+  ok('409 = عنده كتابة', t.write_probe && t.write_probe.status === 409, JSON.stringify(t.write_probe));
+  ok('وبيرجّع رسالة GitHub', /Cannot cancel/.test(String(t.write_probe && t.write_probe.message)), JSON.stringify(t.write_probe));
+}
+
+// مفيش تشغيل منتهي: بيقول كده وما بيبعتش مسبار
+{
+  const calls = [];
+  const impl = async (url, init = {}) => {
+    calls.push(String(url));
+    return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ workflow_runs: [{ id: 21, status: 'in_progress' }] }) };
+  };
+  const t = await tokenCheck({ GH_TOKEN: 'x', GH_REPO: 'o/r' }, { fetchImpl: impl });
+  ok('مفيش منتهي = مفيش مسبار', !calls.some((u) => /cancel$/.test(u)), JSON.stringify(calls));
+  ok('وبيقول إنه اتخطى', Boolean(t.write_probe && t.write_probe.skipped), JSON.stringify(t.write_probe));
 }
 
 // توكن ميّت أو ناقص صلاحية
