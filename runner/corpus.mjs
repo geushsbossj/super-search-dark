@@ -1055,7 +1055,7 @@ export function createCorpus({
   // نتيجة» والكلمة موجودة جوه عشرات الكتب. الخريطة عارفة الكلمة → الملف
   // بالظبط، فالإجابة بتيجي منها ببلاش، والتنزيل يبقى للسطور بس ولما
   // المرشحين قليلين.
-  async function mapMatches(tokens = [], { maxGroups = 200 } = {}) {
+  async function mapMatches(tokens = [], { maxGroups = 200, resolveUids = null } = {}) {
     const empty = { groups: 0, pieces: [], uids: [], complete: false, known: 0, total: 0, big: false, noUids: false };
     if (!wiStore || !wiStore.unitsFor) return empty;
     await needIndex();
@@ -1109,6 +1109,14 @@ export function createCorpus({
         pieces.add(p);
         if (wiStore.uidsFor) for (const u of wiStore.uidsFor(p)) uids.add(String(u));
       }
+    }
+    // أسماء الملفات: الفهرس بيحملها للقطع الجديدة بس. اللي ناقص بيتجاب من
+    // خريطة «قطعة ← ملفات» المحفوظة في الحالة، من غير أي تنزيل.
+    if (!uids.size && resolveUids && pieces.size) {
+      try {
+        const got = await resolveUids([...pieces].slice(0, 300));
+        for (const u of got || []) if (u) uids.add(String(u));
+      } catch { /* من غير أسماء: النداء اللي فوق بيقرر ينزّل ولا لأ */ }
     }
     return {
       groups: picked.length,

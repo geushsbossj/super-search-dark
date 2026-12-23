@@ -781,7 +781,18 @@ export async function searchAndReply({ store, messenger, chatId, search = smartS
       const mapOn = mapFlag !== '0' && mapFlag !== 'off';
       if (mapOn && store.corpus.mapMatches) {
         try {
-          mapHit = await store.corpus.mapMatches(full.tokens);
+          // أسماء الملفات اللي الفهرس مش حاملها بتيجي من خريطة «قطعة ← ملفات»
+          // المحفوظة في الحالة — من غير تنزيل ولا مسح.
+          const resolveUids = async (pieces) => {
+            if (typeof store.settingsByKeys !== 'function') return [];
+            const rows = await store.settingsByKeys((pieces || []).map((n) => `piece_uids_${n}`));
+            const out = [];
+            for (const r of rows || []) {
+              for (const u of String(r.value || '').split(' ')) if (u) out.push(u);
+            }
+            return out;
+          };
+          mapHit = await store.corpus.mapMatches(full.tokens, { resolveUids });
           messenger.log?.(`بحث/خريطة: ${mapHit.groups} مجموعة · ${mapHit.uids.length} ملف · ${mapHit.pieces.length} قطعة · ${mapHit.complete ? 'كل الكلمات' : 'بعض الكلمات'}`);
         } catch { mapHit = null; }
       }

@@ -89,6 +89,17 @@ const noNames = createCorpus({ dir: join(dir, 'corpus3'), manifest, download, lo
 const anon = await noNames.mapMatches(['بلااسماء']);
 ok('قطع بلا أسماء: بتقول noUids', anon.noUids === true && anon.pieces.length === 2, JSON.stringify(anon));
 
+// ٤ج) الفهرس مش حامل أسماء، بس الحالة عارفة «قطعة ← ملفات»: النداء بيجيب
+//     الأسماء من هناك، فالإجابة بتيجي بلا تنزيل زي ما هي.
+const viaState = createCorpus({ dir: join(dir, 'corpus4'), manifest, download, log: () => {},
+  wiStore: { unitsFor: (w) => (String(w) === 'مصطلح' ? [{ g: 700, pieces: [11] }, { g: 701, pieces: [12] }] : []) } });
+const resolved = await viaState.mapMatches(['مصطلح'], {
+  resolveUids: async (pieces) => pieces.map((n) => `book-${n}`),
+});
+ok('أسماء من الحالة: بترجع الملفات', resolved.uids.length === 2, JSON.stringify(resolved.uids));
+ok('وبتقلّل noUids', resolved.noUids === false, JSON.stringify(resolved));
+ok('ولسه من غير تنزيل', downloads === 0, `downloads=${downloads}`);
+
 // ٥) ولا كلمة معروفة: ماينفعش نخترع نتيجة
 const none = await corpus.mapMatches(['كلمةمشموجودة']);
 ok('ولا كلمة معروفة: مفيش نتيجة وهمية', none.uids.length === 0 && none.groups === 0, JSON.stringify(none));

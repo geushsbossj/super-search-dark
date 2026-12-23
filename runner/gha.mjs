@@ -2271,7 +2271,16 @@ async function main() {
                 // المسار الجديد: الخريطة بترد بالكتب اللي فيها الكلمات من غير
                 // تنزيل. v3 لازم يقيسه، وإلا القياس بيقيس حاجة تانية خالص.
                 let map3 = null;
-                try { map3 = c && c.mapMatches ? await c.mapMatches(toksA) : null; } catch { map3 = null; }
+                try {
+                  const resolveUids3 = async (pieces) => {
+                    if (typeof store.settingsByKeys !== 'function') return [];
+                    const rows = await store.settingsByKeys((pieces || []).map((n) => `piece_uids_${n}`));
+                    const out = [];
+                    for (const r of rows || []) for (const u of String(r.value || '').split(' ')) if (u) out.push(u);
+                    return out;
+                  };
+                  map3 = c && c.mapMatches ? await c.mapMatches(toksA, { resolveUids: resolveUids3 }) : null;
+                } catch { map3 = null; }
                 if (map3) diag.map.push({ g: map3.groups, p: map3.pieces.length, u: map3.uids.length, c: map3.complete });
                 const hits3 = c && c.search ? c.search(toksA, { limit: 8 }) : [];
                 const order3 = [...new Set([...strong3, ...(map3 && map3.uids ? map3.uids.map(String) : []), ...hits3.map((h) => String(h.uid))])];

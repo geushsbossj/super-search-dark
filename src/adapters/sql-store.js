@@ -42,6 +42,15 @@ export function createSqlStore(db, options = {}) {
   }
 
   // ── الإعدادات ──
+  // قراية إعدادات بمفاتيح معروفة دفعة واحدة: خريطة «قطعة ← ملفات» محفوظة
+  // في settings، والبحث محتاج أسماء ملفات القطع اللي الخريطة رشحتها — قراية
+  // واحدة بدل مية استعلام.
+  async function settingsByKeys(keys = []) {
+    const list = (keys || []).map(String).filter(Boolean).slice(0, 400);
+    if (!list.length) return [];
+    return all(`SELECT key, value FROM settings WHERE key IN (${list.map(() => '?').join(',')})`, ...list);
+  }
+
   async function getSetting(key) {
     const row = await first('SELECT value FROM settings WHERE key = ?', key);
     return row ? row.value : null;
@@ -1900,7 +1909,7 @@ export function createSqlStore(db, options = {}) {
   }
 
   return {
-    getSetting, setSetting, delSetting, claimOwner, getOwners, addOwner, delOwner,
+    getSetting, settingsByKeys, setSetting, delSetting, claimOwner, getOwners, addOwner, delOwner,
     addItem, getItem, itemByUniqueId, requeueExtract, doneSince, applySliceDone, archiveLeftovers, markOcr, markOcrSweep, ocrPending, saveClassification, deleteByUid, retryByUid, requeueEmptyText, reviveEmptyFailed, retryFailedText, finalTextFailed, 
     claimNext, finishItem, reviveForRebuild, reviveTickFailed, rebuildSearchIndex, backfillChunks,
     searchCandidates, recent, listRecent, listByCategory, listReview,
