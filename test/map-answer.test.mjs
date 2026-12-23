@@ -11,9 +11,11 @@
 //   ٢) كلمة موجودة جوه كتاب بس (مش في أي اسم) → بترجع الكتاب برضه.
 //   ٣) مرشحين كتير (٥٠٠ مجموعة) → بترد بكتب، مش «مفيش نتيجة»، ومن غير تنزيل.
 //   ٤) كلمة مش في الخريطة → ما بتلغيش الكلمة المعروفة (استرجاع قبل دقة).
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
+import { DatabaseSync } from 'node:sqlite';
 
 let pass = 0, fail = 0;
 const ok = (n, c, x = '') => { if (c) { pass++; console.log(`  PASS  ${n}`); } else { fail++; console.log(`  FAIL  ${n} -> ${x}`); } };
@@ -109,6 +111,32 @@ const bare = createCorpus({ dir: join(dir, 'corpus2'), manifest, download, log: 
 const noWi = await bare.mapMatches(['الفصل']);
 ok('من غير خريطة: فاضي', noWi.uids.length === 0 && noWi.groups === 0, JSON.stringify(noWi));
 ok('والعدد النهائي لسه صفر تنزيل', downloads === 0, `downloads=${downloads}`);
+
+// ٧) قطعة قديمة جدول files بتاعها فاضي: أسماؤها بتتجاب من السطور،
+//    وبتتسجّل في الحالة أول ما القطعة تتفتح (تنزيل بيحصل أصلاً).
+function pieceGzNoFiles(n, uid, word) {
+  const p2 = join(dir, `old-${n}.db`);
+  const db = new DatabaseSync(p2);
+  db.exec('PRAGMA journal_mode=OFF;');
+  db.exec('CREATE TABLE lines(id INTEGER PRIMARY KEY, uid TEXT NOT NULL, lineno INTEGER NOT NULL, text TEXT NOT NULL);');
+  db.exec("CREATE TABLE files(uid TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', ext TEXT NOT NULL DEFAULT '', lines INTEGER NOT NULL DEFAULT 0, added_at INTEGER NOT NULL DEFAULT 0);");
+  db.prepare('INSERT INTO lines(id,uid,lineno,text) VALUES(1,?,1,?)').run(uid, `سطر فيه ${word}`);
+  db.close();
+  return gzipSync(readFileSync(p2));
+}
+const oldPiece = pieceGzNoFiles(31, 'bookOld', 'قديم');
+const opened = [];
+const oldCorpus = createCorpus({
+  dir: join(dir, 'corpus5'),
+  manifest: [{ n: 31, asset: 'a31', bytes: 1000, items: 1 }],
+  download: async () => oldPiece,
+  wiStore: { unitsFor: () => [{ g: 31, pieces: [31] }], has: () => false, addPiece: () => 0, save: async () => 0 },
+  onPieceOpen: async ({ n, uids }) => { opened.push({ n, uids }); },
+  log: () => {},
+});
+await oldCorpus.ensurePiecesFor(['قديم'], { maxBytes: 50 * 1024 * 1024, maxPieces: 5 });
+ok('القطعة القديمة اتفتحت', opened.length === 1, JSON.stringify(opened));
+ok('والملف اتجاب من السطور مش من files', JSON.stringify(opened[0]?.uids) === JSON.stringify(['bookOld']), JSON.stringify(opened));
 
 rmSync(dir, { recursive: true, force: true });
 console.log(`\n${fail ? 'FAIL' : 'OK'}  ${pass} passed, ${fail} failed`);

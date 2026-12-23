@@ -925,6 +925,14 @@ async function main() {
         await store.setSetting(`piece_uids_${Number(n)}`, (uids || []).join(' '));
       } catch { /* الخريطة مش قاتلة */ }
     },
+    // أي قطعة تتفتح (بحث أو تعبئة بصمات) بنسجّل ملفاتها: تنزيل بيحصل أصلاً،
+    // والخريطة بتكبر من غير أي تنزيل زيادة — فأول استعلام على كلمة بينزّل،
+    // واللي بعده بيلاقي الأسماء جاهزة.
+    onPieceOpen: async ({ n, uids = [] }) => {
+      try {
+        await store.setSetting(`piece_uids_${Number(n)}`, (uids || []).join(' '));
+      } catch { /* الخريطة مش قاتلة */ }
+    },
     log: (m) => console.log(m),
   });
   // آخر طبع لرقم القراية الكاملة (كل ١٠ دقايق) وآخر قيمة عشان الفرق.

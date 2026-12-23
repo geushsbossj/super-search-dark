@@ -92,8 +92,16 @@ export function openSegment(path, opts = {}) {
 // عشان يجمّع الكلمات على مستوى الملف (دقة أعلى ١٠ مرات من الحزمة، وذاكرة
 // أقل ١٠ مرات من التجميع على مستوى القطعة).
 function uidsOfDb(db) {
-  try { return db.prepare('SELECT uid FROM files').all().map((r) => String(r.uid)).filter(Boolean); }
-  catch { return []; }
+  // ⚠️ جدول files مش دايمًا مليان: قطع قديمة كتير اتبنت قبل ما السطور تتسجّل
+  // فيه، فكانت بترجع «مفيش ملفات» — والخريطة تفضل فاضية والبحث ما يقدرش
+  // يسمّي أي كتاب. السطور نفسها فيها uid، فبناخده منها كمان.
+  try {
+    const out = db.prepare('SELECT uid FROM files').all().map((r) => String(r.uid)).filter(Boolean);
+    if (out.length) return out;
+  } catch { /* الجدول مش موجود */ }
+  try {
+    return db.prepare('SELECT DISTINCT uid FROM lines').all().map((r) => String(r.uid)).filter(Boolean);
+  } catch { return []; }
 }
 
 export function createCorpus({
@@ -110,6 +118,9 @@ export function createCorpus({
   // بيخلّي أي فقد جاي معروف بدل ما يحتاج تحقيق: المانيڤست بيقول القطعة
   // وحجمها، والخريطة دي بتقول اللي كان جواها.
   onPiece = null,
+  // بيتنادى لما قطعة تتفتح للبحث أو للتعبئة (تنزيل بيحصل أصلاً): بنسجّل
+  // «قطعة ← ملفاتها» في الحالة، فالخريطة بتكبر من غير أي تنزيل زيادة.
+  onPieceOpen = null,
   // بيتنادى قبل أي حاجة بتقرا فهرس الكلمات/البصمات (اختيار القطع والتعبئة).
   // الفهرس بقى بيتحمّل عند أول استعلام مش عند بداية التشغيل، فالمكان ده هو
   // اللي بيوقّف الشغل لحد ما التحميل يخلص.
@@ -865,6 +876,12 @@ export function createCorpus({
         segments.push({ n: it.n, db, path, items: Number(it.meta.items) || 0, bytes: Number(it.meta.bytes) || 0 });
         openedOrder.push(it.n);
         opened += 1;
+        if (typeof onPieceOpen === 'function') {
+          try {
+            const uids = uidsOfDb(db);
+            if (uids.length) await onPieceOpen({ n: it.n, uids });
+          } catch { /* الخريطة مش قاتلة */ }
+        }
         downloaded += Number(it.meta.bytes) || 0;
       } catch (err) {
         log(`⚠️ قطعة ${it.n} مش اتفتحت: ${String(err?.message || err).slice(0, 100)}`);
