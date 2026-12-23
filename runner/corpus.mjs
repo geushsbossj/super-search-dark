@@ -1049,6 +1049,81 @@ export function createCorpus({
     return { opened: gotB.opened, reused, candidates: order.length, capped: order.length > gotB.opened + reused, bytes, downloaded: gotB.downloaded, late: gotB.late };
   }
 
+  // ── إجابة من الخريطة من غير تنزيل ──
+  // البحث كان بينزّل ٥٠٠ ميجا قبل ما يقول أي حاجة، وبسقف البايتات ده بيفتح
+  // ~١٦ قطعة من ١٥٧ مرشح — فالملف الصح غالبًا مش بينهم والرد بيطلع «مفيش
+  // نتيجة» والكلمة موجودة جوه عشرات الكتب. الخريطة عارفة الكلمة → الملف
+  // بالظبط، فالإجابة بتيجي منها ببلاش، والتنزيل يبقى للسطور بس ولما
+  // المرشحين قليلين.
+  async function mapMatches(tokens = [], { maxGroups = 200 } = {}) {
+    const empty = { groups: 0, pieces: [], uids: [], complete: false, known: 0, total: 0, big: false, noUids: false };
+    if (!wiStore || !wiStore.unitsFor) return empty;
+    await needIndex();
+    const clean = tokens
+      .filter(Boolean)
+      .map((t) => String(t).replace(/["*()]/g, ' ').trim())
+      .filter((t) => t && indexable(t));
+    if (!clean.length) return empty;
+    const alt = (t) => (t.startsWith('\u0627\u0644') && t.length > 4 ? [t, t.slice(2)] : [t, `\u0627\u0644${t}`]);
+    const perWord = [];
+    let known = 0;
+    for (const t of clean) {
+      let units = null;
+      for (const v of alt(t)) {
+        const u = wiStore.unitsFor(v);
+        if (u && u.length) { units = u; break; }
+      }
+      if (units) { known += 1; perWord.push(units); } else perWord.push(null);
+    }
+    if (!known) return { ...empty, total: clean.length };
+    const knownUnits = perWord.filter(Boolean);
+    const piecesByG = new Map();
+    for (const units of knownUnits) {
+      for (const u of units) if (!piecesByG.has(u.g)) piecesByG.set(u.g, u.pieces || []);
+    }
+    // تقاطع على مستوى المجموعة (المجموعة = الملف لما الخريطة عارفة القطعة→الملف)
+    let inter = null;
+    for (const units of knownUnits) {
+      const gs = new Set(units.map((u) => u.g));
+      inter = inter ? new Set([...inter].filter((g) => gs.has(g))) : gs;
+    }
+    let picked = inter && inter.size ? [...inter] : [];
+    // مفيش تقاطع: بنرجع للمجموعات اللي فيها أكتر كلمات — الاسترجاع قبل الدقة
+    let anyWord = false;
+    if (!picked.length) {
+      anyWord = true;
+      const hits = new Map();
+      for (const units of knownUnits) for (const u of units) hits.set(u.g, (hits.get(u.g) || 0) + 1);
+      picked = [...hits.entries()]
+        .sort((a, b) => b[1] - a[1] || a[0] - b[0])
+        .slice(0, maxGroups)
+        .map(([g]) => g);
+    } else if (picked.length > maxGroups) {
+      picked = picked.slice(0, maxGroups);
+    }
+    const pieces = new Set();
+    const uids = new Set();
+    for (const g of picked) {
+      const ps = piecesByG.get(g) || (wiStore.piecesOfGroup ? wiStore.piecesOfGroup(g) : []);
+      for (const p of ps) {
+        pieces.add(p);
+        if (wiStore.uidsFor) for (const u of wiStore.uidsFor(p)) uids.add(String(u));
+      }
+    }
+    return {
+      groups: picked.length,
+      pieces: [...pieces],
+      uids: [...uids],
+      complete: known === clean.length && !anyWord,
+      known,
+      total: clean.length,
+      big: pieces.size > 50,
+      // قطع اتلقيت بس الخريطة مش عارفة أسماء ملفاتها (بلوكات قديمة):
+      // ساعتها الأسماء لازم تيجي من التنزيل، فالنداء اللي فوق بيقرر.
+      noUids: uids.size === 0 && pieces.size > 0,
+    };
+  }
+
   // بيفضّي مساحة على الديسك بشيل أقدم قطعة مفتوحة (النسخة الأصلية على الريلز).
   async function makeRoom(want, budget) {
     let used = 0;
@@ -1541,7 +1616,7 @@ export function createCorpus({
     return { added: true, lines: total, segments: made.length };
   }
 
-  return { load, add, addSharded, addShardedFromPath, close, flush, search, ensurePiecesFor, fpBackfill,
+  return { load, add, addSharded, addShardedFromPath, close, flush, search, ensurePiecesFor, mapMatches, fpBackfill,
     pendingSave: () => ({ wi: wiPending, fp: fpPending }),
     flushIndexes: async () => { await maybeSaveFp(true); await maybeSaveWi(true); },
     beforeIndex: needIndex,

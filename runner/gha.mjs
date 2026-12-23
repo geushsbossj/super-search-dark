@@ -2240,7 +2240,7 @@ async function main() {
             const sample = [];
             for (let i = 0; i < rows.length && sample.length < n; i += step) sample.push(rows[i]);
             const acc = { v1: [], v2: [], v3: [] };
-            const diag = { inCand: 0, titleAll: 0, rivals: [], crowded: 0 };
+            const diag = { inCand: 0, titleAll: 0, rivals: [], crowded: 0, map: [] };
             const searchTokensOf = (t) => normalizeForSearch(t).split(' ').filter(Boolean);
             for (const it of sample) {
               const words = String(it.clean_title || it.title || '').replace(/\.[A-Za-z0-9]{2,5}$/, '').split(/\s+/).filter(Boolean).slice(0, 3);
@@ -2267,8 +2267,14 @@ async function main() {
                   return (ph && t.includes(ph)) || (toks3.length && toks3.every((q) => t.includes(q)));
                 }).slice(0, 5).map((x) => String(x.uid));
                 const c = corpusRef && corpusRef.value;
-                const hits3 = c && c.search ? c.search(toks3.length ? toks3 : words, { limit: 8 }) : [];
-                const order3 = [...new Set([...strong3, ...hits3.map((h) => String(h.uid))])];
+                const toksA = toks3.length ? toks3 : words;
+                // المسار الجديد: الخريطة بترد بالكتب اللي فيها الكلمات من غير
+                // تنزيل. v3 لازم يقيسه، وإلا القياس بيقيس حاجة تانية خالص.
+                let map3 = null;
+                try { map3 = c && c.mapMatches ? await c.mapMatches(toksA) : null; } catch { map3 = null; }
+                if (map3) diag.map.push({ g: map3.groups, p: map3.pieces.length, u: map3.uids.length, c: map3.complete });
+                const hits3 = c && c.search ? c.search(toksA, { limit: 8 }) : [];
+                const order3 = [...new Set([...strong3, ...(map3 && map3.uids ? map3.uids.map(String) : []), ...hits3.map((h) => String(h.uid))])];
                 pos3 = order3.indexOf(String(it.uid)) + 1;
               } catch { pos3 = -1; }
               acc.v3.push(pos3);
@@ -2307,6 +2313,16 @@ async function main() {
             log(`reltest v2: أول واحد صح ${a2.first}/${a2.n} · أول ٣ ${a2.top3} · اتلقى ${a2.found} · متوسط الرتبة ${a2.mean}`);
             log(`reltest v3 (اللي بيشوفه المستخدم): أول واحد صح ${a3.first}/${a3.n} · أول ٣ ${a3.top3} · اتلقى ${a3.found} · متوسط الرتبة ${a3.mean}`);
             log(`reltest تشخيص: الهدف في المرشحين ${diag.inCand}/${a1.n} · اسمه فيه كل الكلمات ${diag.titleAll}/${a1.n}`);
+            try {
+              const mv = diag.map;
+              if (mv.length) {
+                const withMap = mv.filter((x) => x.u > 0).length;
+                const avgG = Math.round(mv.reduce((a, x) => a + x.g, 0) / mv.length);
+                const maxP = mv.reduce((a, x) => Math.max(a, x.p), 0);
+                const skipped = mv.filter((x) => x.p > 50).length;
+                log(`reltest خريطة: عرفت الكلمات ${withMap}/${mv.length} · وسيط الملفات ${avgG} · أقصى قطع ${maxP} · تنزيل اتخطى ${skipped}`);
+              }
+            } catch { /* مش قاتل */ }
             try {
               const rv = diag.rivals.slice().sort((x, y) => x - y);
               const med = rv.length ? rv[Math.floor(rv.length / 2)] : 0;

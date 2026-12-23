@@ -770,11 +770,29 @@ export async function searchAndReply({ store, messenger, chatId, search = smartS
   // البحث هنا بيدور جوّه كل سطر من كل ملف، مش في أول صفحة منه بس، وكل
   // نتيجة بترجع السطر اللي فيه الكلمة والسطر اللي قبله واللي بعده.
   let lineHits = [];
+  let mapHit = null;
   try {
     if (store.corpus && full.tokens && full.tokens.length) {
+      // ── الخريطة الأول، التنزيل بعدين ──
+      // الخريطة بتقول أي كتب فيها الكلمات من غير ما تنزّل حاجة. التنزيل بقى
+      // للسطور بس، وبيتنزّل لما المرشحين قليلين بجد — مش ٥٠٠ ميجا عشان
+      // الاستعلام يرد «مفيش نتيجة» والكلمة موجودة جوه عشرات الكتب.
+      const mapFlag = String(process.env.CORPUS_MAP_ANSWER ?? '1');
+      const mapOn = mapFlag !== '0' && mapFlag !== 'off';
+      if (mapOn && store.corpus.mapMatches) {
+        try {
+          mapHit = await store.corpus.mapMatches(full.tokens);
+          messenger.log?.(`بحث/خريطة: ${mapHit.groups} مجموعة · ${mapHit.uids.length} ملف · ${mapHit.pieces.length} قطعة · ${mapHit.complete ? 'كل الكلمات' : 'بعض الكلمات'}`);
+        } catch { mapHit = null; }
+      }
+      const snippetMax = Math.max(1, Number(process.env.CORPUS_SNIPPET_MAX_PIECES || 50) || 50);
+      // أسماء الملفات من الخريطة. لو الخريطة عارفة القطع بس مش أسماءها
+      // (بلوكات قديمة)، مفيش إجابة بلا تنزيل — فبننزّل بالمسار القديم.
+      const mayDownload = !mapHit || mapHit.pieces.length <= snippetMax || mapHit.noUids;
+      if (!mayDownload) messenger.log?.(`بحث/قطع: اتخطى التنزيل — ${mapHit.groups} ملف من الخريطة، والقطع ${mapHit.pieces.length} أكتر من ${snippetMax}`);
       // التحميل الانتقائي: بننزّل بس القطع اللي البصمة قالت إن فيها الكلمات.
       // لما يكون مقفول، الدالة بترجع على طول ومفيش أي تغيير.
-      if (store.corpus.ensurePiecesFor) {
+      if (mayDownload && store.corpus.ensurePiecesFor) {
         // سقف الشات ثابت ومستقل عن سقف القياس في الخلفية: الرد لازم ييجي
         // في ثواني، ورفع سقف القياس ما بيبطّئش ردود المستخدم.
         const chatPieces = Math.max(1, Number(process.env.CORPUS_CHAT_PIECES || 60) || 60);
@@ -815,7 +833,7 @@ export async function searchAndReply({ store, messenger, chatId, search = smartS
       // قياس المسح نفسه (بعد ما القطع بقت مفتوحة): ده اللي بيفرّق بين
       // «التنزيل» و«البحث جوّه القطع» — اتنين زمن مختلفين تمامًا.
       const tScan = Date.now();
-      lineHits = store.corpus.search(full.tokens, { limit: 8, weights: full.weights });
+      lineHits = mayDownload ? store.corpus.search(full.tokens, { limit: 8, weights: full.weights }) : [];
       try {
         const segs = store.corpus._segments ? store.corpus._segments.length : 0;
         messenger.log?.(`بحث/مسح: ${Date.now() - tScan} مللي · ${segs} قطعة مفتوحة · ${lineHits.length} سطر`);
@@ -843,10 +861,22 @@ export async function searchAndReply({ store, messenger, chatId, search = smartS
     .sort((a, b) => (b.score || 0) - (a.score || 0))
     .slice(0, 3)
     .map((h) => ({ uid: h.uid, title: h.title, clean_title: h.title, line: h.line, snippet: h.line }));
-  const answer = [...ranked, ...contentOnly].slice(0, 8);
+  // مطابقات الخريطة: كتب فيها الكلمات نفسها، من غير أي تنزيل
+  const mapOnly = [];
+  if (mapHit && mapHit.uids && mapHit.uids.length) {
+    const seen = new Set(ranked.map((r) => String(r.uid)));
+    const want = mapHit.uids.filter((u) => !seen.has(String(u))).slice(0, 5);
+    for (const u of want) {
+      try {
+        const it = await store.getItem(u);
+        if (it) mapOnly.push({ uid: it.uid, title: it.clean_title || it.title, clean_title: it.clean_title || it.title, inside: true });
+      } catch { /* السطر مش قاتل */ }
+    }
+  }
+  const answer = [...ranked, ...mapOnly, ...contentOnly].slice(0, 8);
   // العدد اللي في الملف المرفق: كل اللي عدّى حكم الصلة، مش الخمسة اللي في الرد.
   const inFile = (full.fileItems || full.items || []).length + full.groups.length;
-  const total = Math.max(answer.length, inFile);
+  const total = Math.max(answer.length, inFile + mapOnly.length);
   // قياس حقيقي لزمن البحث: بيتسجل في لوج التشغيل (من غير نص الكويري).
   // التالت من التلات سطور: بعد ما الرد اتجمّع، قبل ما يتبعت.
   try {
@@ -859,7 +889,7 @@ export async function searchAndReply({ store, messenger, chatId, search = smartS
     return { total: 0 };
   }
 
-  const all = { ...full, items: isEntity ? flattenGroups(full.groups) : [...(full.fileItems || full.items || []), ...flattenGroups(full.groups)] };
+  const all = { ...full, items: isEntity ? flattenGroups(full.groups) : [...mapOnly, ...(full.fileItems || full.items || []), ...flattenGroups(full.groups)] };
   const lines2 = lineHits;
   // ── شكل الرد: العدد وملف واحد بس ──
   // البحث بيرد برقم واحد وملف واحد: العدد في الرسالة، وكل التفاصيل جوه

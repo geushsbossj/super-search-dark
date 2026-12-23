@@ -386,8 +386,12 @@ export function createWordIndexStore({ download = null, upload = null, list = nu
     return count;
   }
 
+  // للمطابقة من غير تنزيل: قطع المجموعة، والملفات اللي جوه قطعة.
+  const piecesOfGroup = (g) => [...(groups.get(Number(g)) || [])];
+  const uidsFor = (num) => (pieceUids.get(Number(num)) || []).slice();
+
   return {
-    loadAll, has, piecesFor, groupsFor, unitsFor, addPiece, save, missingBlocks,
+    loadAll, has, piecesFor, groupsFor, unitsFor, piecesOfGroup, uidsFor, addPiece, save, missingBlocks,
     // للاختبارات والقياس: عدد المجموعات (ملفات/حزم) اللي الفهرس بيعرفها.
     groups: () => groups.size,
     // عدّاد أزواج (كلمة × ملف) للبناء: الرقم اللي بيحدد حجم الشكل على مستوى
