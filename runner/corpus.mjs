@@ -1149,6 +1149,52 @@ export function createCorpus({
     };
   }
 
+  // ── تعبئة خريطة «قطعة ← ملفات» ──
+  // الخريطة دي بتخلّي البحث يسمّي الكتب من غير تنزيل، وناقصة عند معظم القطع
+  // القديمة (اتبنَت قبل ما الجدول يتسجّل). التعبئة بتفتح قطعة واحدة كل مرة
+  // وبتسجّل اللي جواها — مفيش أي حاجة تانية بتتغير، والقطع نفسها ما بتتمسحش.
+  async function fillPieceNames({ hasName = () => false, maxPieces = 20, maxBytes = 2 * 1024 * 1024 * 1024, parallel = 2, deadline = 0 } = {}) {
+    if (!download || typeof onPieceOpen !== 'function') return { filled: 0, bytes: 0, left: 0 };
+    const byN = new Map((manifest || []).map((m) => [Number(m.n), m]));
+    // الأكبر الأول: القطعة الكبيرة = كتاب كبير = استعلامات أكتر بتصطدم بيه.
+    const todo = [...byN.keys()]
+      .filter((n) => !hasName(n))
+      .sort((a, b) => (Number(byN.get(b)?.bytes) || 0) - (Number(byN.get(a)?.bytes) || 0));
+    if (!todo.length) return { filled: 0, bytes: 0, left: 0 };
+    let filled = 0;
+    let bytes = 0;
+    const queue = todo.slice();
+    const workers = Array.from({ length: Math.max(1, Math.min(parallel, queue.length)) }, async (_, w) => {
+      const tmpPath = join(dir, `namework-${w}.db`);
+      while (queue.length) {
+        if (filled >= maxPieces || bytes >= maxBytes) break;
+        if (deadline && Date.now() > deadline) break;
+        const n = queue.shift();
+        const meta = byN.get(n);
+        const want = Number(meta?.bytes) || 0;
+        if (bytes + want > maxBytes && filled > 0) break;
+        try {
+          const enc = await download(meta.asset, SEG_ASSET(n));
+          rmSync(tmpPath, { force: true });
+          await writeGunzipped(enc, tmpPath);
+          const db = openSegment(tmpPath);
+          const uids = uidsOfDb(db);
+          try { db.close(); } catch { /* مقفولة */ }
+          rmSync(tmpPath, { force: true });
+          if (uids.length) {
+            await onPieceOpen({ n, uids });
+            filled += 1;
+            bytes += want;
+          }
+        } catch (err) {
+          log(`⚠️ تعبئة الأسماء: قطعة ${n} مش اتفتحت — ${String(err?.message || err).slice(0, 100)}`);
+        }
+      }
+    });
+    await Promise.all(workers);
+    return { filled, bytes, left: todo.length - filled };
+  }
+
   // بيفضّي مساحة على الديسك بشيل أقدم قطعة مفتوحة (النسخة الأصلية على الريلز).
   async function makeRoom(want, budget) {
     let used = 0;
@@ -1641,7 +1687,7 @@ export function createCorpus({
     return { added: true, lines: total, segments: made.length };
   }
 
-  return { load, add, addSharded, addShardedFromPath, close, flush, search, ensurePiecesFor, mapMatches, fpBackfill,
+  return { load, add, addSharded, addShardedFromPath, close, flush, search, ensurePiecesFor, mapMatches, fillPieceNames, fpBackfill,
     pendingSave: () => ({ wi: wiPending, fp: fpPending }),
     flushIndexes: async () => { await maybeSaveFp(true); await maybeSaveWi(true); },
     beforeIndex: needIndex,

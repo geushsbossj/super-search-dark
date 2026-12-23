@@ -138,6 +138,30 @@ await oldCorpus.ensurePiecesFor(['قديم'], { maxBytes: 50 * 1024 * 1024, maxP
 ok('القطعة القديمة اتفتحت', opened.length === 1, JSON.stringify(opened));
 ok('والملف اتجاب من السطور مش من files', JSON.stringify(opened[0]?.uids) === JSON.stringify(['bookOld']), JSON.stringify(opened));
 
+// ٨) تعبئة خريطة الأسماء: بتفتح القطع اللي بلا اسم بس، الأكبر الأول،
+//    وبسقف بايتات — ومش بتعيد فتح اللي عنده اسم.
+const fillManifest = [
+  { n: 41, asset: 'a41', bytes: 5000, items: 1 },
+  { n: 42, asset: 'a42', bytes: 3000, items: 1 },
+  { n: 43, asset: 'a43', bytes: 1000, items: 1 },
+];
+const fillSeen = [];
+const fillCorpus = createCorpus({
+  dir: join(dir, 'corpus6'),
+  manifest: fillManifest,
+  download: async (asset) => pieceGzNoFiles(Number(String(asset).replace(/\D/g, '')) || 41, `book-${asset}`, 'كلمة'),
+  wiStore: { unitsFor: () => [], has: () => false, addPiece: () => 0, save: async () => 0 },
+  onPieceOpen: async ({ n, uids }) => { fillSeen.push({ n, uids }); },
+  log: () => {},
+});
+const fillRes = await fillCorpus.fillPieceNames({ hasName: (n) => Number(n) === 43, maxPieces: 10, maxBytes: 50 * 1024 * 1024 });
+ok('التعبئة فتحت اللي بلا اسم بس', fillSeen.length === 2 && !fillSeen.some((x) => x.n === 43), JSON.stringify(fillSeen));
+ok('والأكبر الأول', fillSeen[0]?.n === 41, JSON.stringify(fillSeen.map((x) => x.n)));
+ok('وبتسجّل الملفات', fillSeen.every((x) => x.uids.length === 1), JSON.stringify(fillSeen));
+ok('وبترجّع اللي اتعمل', fillRes.filled === 2, JSON.stringify(fillRes));
+const capped = await fillCorpus.fillPieceNames({ hasName: () => false, maxPieces: 10, maxBytes: 4000 });
+ok('سقف البايتات بيوقف التعبئة', capped.bytes <= 5000, JSON.stringify(capped));
+
 rmSync(dir, { recursive: true, force: true });
 console.log(`\n${fail ? 'FAIL' : 'OK'}  ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -772,6 +772,14 @@ async function main() {
   const relStore = githubReleaseStore({ repo, token, tag: corpusTag, log: (m) => console.log(m) });
   let manifest = [];
   try { manifest = JSON.parse((await store.getSetting(manifestKey)) || '[]'); } catch { manifest = []; }
+  // القطع اللي عندها أسماء محفوظة — بنقراها مرة واحدة بدل استعلام لكل قطعة.
+  try {
+    const rows = store.settingsPrefix ? await store.settingsPrefix('piece_uids_') : [];
+    for (const r of rows || []) {
+      const n = Number(String(r.key || '').replace('piece_uids_', ''));
+      if (Number.isFinite(n)) namedPieces.add(n);
+    }
+  } catch { /* التعبئة هتعيد المحاولة */ }
   // الريلز هو المصدر الحقيقي للقطع الموجودة: أي قطعة مرفوعة ومش في المانيڤست
   // بتضاف، وأي مدخل في المانيڤست من غير أصل بيتاخد أصله من الاسم. من غير ده
   // البحث بيشوف قطع أقل من اللي اتعملت فعلاً.
@@ -909,6 +917,11 @@ async function main() {
   // استعلام لاقى التحميل لسه شغال.
   startIndexes();
 
+  // القطع اللي الخريطة عارفة أسماء ملفاتها. بتتحمّل مرة عند البداية، وبتكبر
+  // مع كل قطعة تتفتح — فالتعبئة ما تعيدش فتح حاجة اتفتحت.
+  const namedPieces = new Set();
+  // سقف التعبئة اليومي: ٤٠ جيجا في اليوم، ومحدش بيتنافس مع البحث أو القراية.
+  const NAME_FILL_DAILY_MB = Math.max(0, Number(env.NAME_FILL_DAILY_MB || 40960));
   const corpus = createCorpus({
     dir: process.env.CORPUS_DIR || '/tmp/reven-corpus',
     segMaxBytes: Number(process.env.CORPUS_SEG_MAX || 0) || undefined,
@@ -932,6 +945,7 @@ async function main() {
     onPieceOpen: async ({ n, uids = [] }) => {
       try {
         await store.setSetting(`piece_uids_${Number(n)}`, (uids || []).join(' '));
+        namedPieces.add(Number(n));
       } catch { /* الخريطة مش قاتلة */ }
     },
     log: (m) => console.log(m),
@@ -2052,6 +2066,43 @@ async function main() {
             }
           }
         } catch { /* المرحلة مش قاتلة */ }
+      }
+      // ── المرحلة التالتة: تعبئة خريطة «قطعة ← ملفات» ──
+      // بتشتغل بس لما مفيش شغل تاني: مفيش بحث في آخر ٥ دقايق، ومفيش استخراج،
+      // ومفيش فهرسة مطلوبة. الأكبر الأول (كتاب كبير = استعلامات أكتر)، وسقف
+      // يومي ٤٠ جيجا — مش بتزاحم البحث ولا القراية.
+      if (!indexReq && !pauseIndex && !SLICE && WORK_KIND !== 'ocr' && !memHalt
+        && (Date.now() - lastWorkAt > 5 * 60 * 1000) && corpus.fillPieceNames) {
+        try {
+          const today = new Date().toISOString().slice(0, 10);
+          let spent = { day: today, mb: 0 };
+          try {
+            const raw = await store.getSetting('name_fill_spend');
+            const p = raw ? JSON.parse(raw) : null;
+            if (p && p.day === today) spent = p;
+          } catch { /* ابدأ من الصفر */ }
+          const leftMb = Math.max(0, NAME_FILL_DAILY_MB - (Number(spent.mb) || 0));
+          if (leftMb > 0) {
+            const r = await corpus.fillPieceNames({
+              hasName: (n) => namedPieces.has(Number(n)),
+              maxPieces: Math.max(1, Math.min(60, Math.round(leftMb / 30))),
+              maxBytes: leftMb * 1048576,
+              parallel: 2,
+              deadline: Date.now() + 4 * 60 * 1000,
+            });
+            const usedMb = Math.round((Number(r.bytes) || 0) / 1048576);
+            if (usedMb > 0) {
+              spent.mb = (Number(spent.mb) || 0) + usedMb;
+              try { await store.setSetting('name_fill_spend', JSON.stringify(spent)); } catch { /* مش قاتل */ }
+            }
+            if (r.filled) {
+              const total = (manifest || []).length;
+              log(`🏷️ تعبئة الأسماء: ${r.filled} قطعة · ${usedMb} ميجا · بلا اسم ${Math.max(0, total - namedPieces.size)} من ${total} · استهلاك اليوم ${Math.round(spent.mb)} من ${NAME_FILL_DAILY_MB} ميجا`);
+            }
+          }
+        } catch (err) {
+          log(`⚠️ تعبئة الأسماء وقفت: ${String(err?.message || err).slice(0, 120)}`);
+        }
       }
       // الشريحة بتكتب اللي خلصه في ملف على فرعها، والكاتب بيدمجه بعدين
       if (SLICE) {
