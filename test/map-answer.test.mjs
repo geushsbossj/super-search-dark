@@ -156,7 +156,8 @@ const fillCorpus = createCorpus({
 });
 const fillRes = await fillCorpus.fillPieceNames({ hasName: (n) => Number(n) === 43, maxPieces: 10, maxBytes: 50 * 1024 * 1024 });
 ok('التعبئة فتحت اللي بلا اسم بس', fillSeen.length === 2 && !fillSeen.some((x) => x.n === 43), JSON.stringify(fillSeen));
-ok('والأكبر الأول', fillSeen[0]?.n === 41, JSON.stringify(fillSeen.map((x) => x.n)));
+// الأصغر الأول: أكبر عدد أسماء في نفس الميزانية (القياس في ٢٣ ديسمبر)
+ok('والأصغر الأول', fillSeen[0]?.n === 42, JSON.stringify(fillSeen.map((x) => x.n)));
 ok('وبتسجّل الملفات', fillSeen.every((x) => x.uids.length === 1), JSON.stringify(fillSeen));
 ok('وبترجّع اللي اتعمل', fillRes.filled === 2, JSON.stringify(fillRes));
 const capped = await fillCorpus.fillPieceNames({ hasName: () => false, maxPieces: 10, maxBytes: 4000 });

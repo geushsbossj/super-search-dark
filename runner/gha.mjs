@@ -2085,7 +2085,8 @@ async function main() {
           if (leftMb > 0) {
             const r = await corpus.fillPieceNames({
               hasName: (n) => namedPieces.has(Number(n)),
-              maxPieces: Math.max(1, Math.min(60, Math.round(leftMb / 30))),
+              // القطع الصغيرة كتير: السقف بالوقت والبايتات، مش بعدد ثابت صغير.
+              maxPieces: Math.max(1, Math.min(600, Math.round(leftMb / 20))),
               maxBytes: leftMb * 1048576,
               parallel: 2,
               deadline: Date.now() + 4 * 60 * 1000,

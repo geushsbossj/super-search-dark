@@ -1153,13 +1153,18 @@ export function createCorpus({
   // الخريطة دي بتخلّي البحث يسمّي الكتب من غير تنزيل، وناقصة عند معظم القطع
   // القديمة (اتبنَت قبل ما الجدول يتسجّل). التعبئة بتفتح قطعة واحدة كل مرة
   // وبتسجّل اللي جواها — مفيش أي حاجة تانية بتتغير، والقطع نفسها ما بتتمسحش.
-  async function fillPieceNames({ hasName = () => false, maxPieces = 20, maxBytes = 2 * 1024 * 1024 * 1024, parallel = 2, deadline = 0 } = {}) {
+  async function fillPieceNames({ hasName = () => false, maxPieces = 400, maxBytes = 2 * 1024 * 1024 * 1024, parallel = 2, deadline = 0 } = {}) {
     if (!download || typeof onPieceOpen !== 'function') return { filled: 0, bytes: 0, left: 0 };
     const byN = new Map((manifest || []).map((m) => [Number(m.n), m]));
-    // الأكبر الأول: القطعة الكبيرة = كتاب كبير = استعلامات أكتر بتصطدم بيه.
+    // ⚠️ الأصغر الأول، مش الأكبر. القياس (٢٣ ديسمبر، أول تشغيل للتعبئة):
+    // الأكبر الأول صرف الـ٤٠ جيجا اليومية على ٦٠ قطعة بس — ٧٠٠ ميجا للقطعة
+    // الواحدة في المتوسط، لأن أكبر الكتب هي اللي بتتقصّ الأول. والاسم اللي
+    // بيدخل الخريطة قيمته في إن البحث يلاقي كتاب، مش في حجم الكتاب. الأصغر
+    // الأول بيدي ~١٦٠٠ اسم في نفس ال٤٠ جيجا (متوسط القطعة ٢٥ ميجا)،
+    // فالتغطية بتوصل لكل القطع في أيام مش شهور.
     const todo = [...byN.keys()]
       .filter((n) => !hasName(n))
-      .sort((a, b) => (Number(byN.get(b)?.bytes) || 0) - (Number(byN.get(a)?.bytes) || 0));
+      .sort((a, b) => (Number(byN.get(a)?.bytes) || 0) - (Number(byN.get(b)?.bytes) || 0));
     if (!todo.length) return { filled: 0, bytes: 0, left: 0 };
     let filled = 0;
     let bytes = 0;
@@ -1172,7 +1177,9 @@ export function createCorpus({
         const n = queue.shift();
         const meta = byN.get(n);
         const want = Number(meta?.bytes) || 0;
-        if (bytes + want > maxBytes && filled > 0) break;
+        // قطعة أكبر من الباقي من ميزانية اليوم: بنسيبها لبكرة بدل ما نعدّي
+        // السقف بضربة واحدة (حصل: ١٣ جيجا في قطعة واحدة).
+        if (want > maxBytes - bytes) continue;
         try {
           const enc = await download(meta.asset, SEG_ASSET(n));
           rmSync(tmpPath, { force: true });
