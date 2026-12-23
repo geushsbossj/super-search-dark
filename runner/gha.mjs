@@ -858,7 +858,8 @@ async function main() {
       metaOnly: String(process.env.CORPUS_SELECTIVE || '') !== '1',
       onProgress: (got, total) => { idxState.wiGot = got; idxState.wiTotal = total; idxTick(); },
     }).then((r) => {
-      log(`📚 فهرس كلمات: ${r.words} كلمة · ${r.pieces} قطعة من ${r.blocks} ملف`);
+      // التغطية هي الرقم اللي بيقول إذا كان ربع الكوربس لسه مش قابل للبحث.
+      log(`📚 فهرس كلمات: ${r.words} كلمة · ${r.pieces} قطعة من ${(manifest || []).length} · تغطية ${(manifest || []).length ? Math.round((100 * r.pieces) / manifest.length) : 0}%`);
       if (wiStore.truncated && wiStore.truncated()) {
         // الخريطة وقفت عند السقف: الاختيار بيكمل بالبصمات، ولازم يبان في اللوج.
         log(`⚠️ فهرس الكلمات: الخريطة وقفت عند ${wiStore.maxWords} كلمة — البصمات بتكمّل اختيار القطع`);
@@ -1802,13 +1803,27 @@ async function main() {
   // جيجا). القاعدة من المالك: أول ما الذروة تعدّي ١١ جيجا ارجع لعامل واحد
   // على طول من غير سؤال. بنقيس RSS قبل كل لفّة استخراج وننزّل العدد.
   const MEM_LIMIT_MB = Math.max(1024, Number(env.MEM_LIMIT_MB || 11264));
+  // ⚠️ الحد الصلب: بعد ما فهرس الكلمات كبر، لازم سقف يوقف التشغيل **بنفسه**
+  // قبل ما النظام يقتله في نص كتابة (ده اللي بيسيب فهرس مقطوع). ١٣.٣ من
+  // ١٥.٧ جيجا: تحتها بننزّل العامل، وفوقها بنخرج بالحالة اللي اتحفظت.
+  const MEM_HARD_MB = Math.max(MEM_LIMIT_MB, Number(env.MEM_HARD_MB || 13312));
   let memPeakMb = 0;
+  let memHalt = false;
+  let lastPeakLog = 0;
   function guardMemory() {
     const rssMb = Math.round(process.memoryUsage().rss / 1048576);
     if (rssMb > memPeakMb) memPeakMb = rssMb;
     if (rssMb > MEM_LIMIT_MB && extractConcurrency > 1) {
       extractConcurrency = 1;
       log(`🧯 الذاكرة ${rssMb} ميجا عدّت السقف (${MEM_LIMIT_MB}) — نزّلت الاستخراج لعامل واحد · الذروة ${memPeakMb}`);
+    }
+    if (!memHalt && rssMb > MEM_HARD_MB) {
+      memHalt = true;
+      log(`🛑 الذاكرة ${rssMb} ميجا عدّت الحد الصلب (${MEM_HARD_MB}) — بوقف الشغل الجديد وبخرج بنفسي بدل ما اتقتل في نص كتابة · الذروة ${memPeakMb}`);
+    }
+    if (Date.now() - lastPeakLog > 10 * 60 * 1000) {
+      lastPeakLog = Date.now();
+      log(`🧠 الذروة: ${memPeakMb} ميجا · السقف اللين ${MEM_LIMIT_MB} · الصلب ${MEM_HARD_MB}`);
     }
     return rssMb;
   }
@@ -1993,6 +2008,12 @@ async function main() {
         if (pauseIndex) break;
         // السقف هنا كمان: ما نبدأش ملف جديد بعد آخر اللحظات، عشان التشغيل
         // يقف في وقته ويبعت اللي بعده بدل ما يتقتل في نص الشغل.
+        // الحد الصلب: بنخرج من عند نقطة آمنة (بين الملفات) والحالة محفوظة،
+        // بدل ما النظام يقتل العملية في نص كتابة.
+        if (memHalt) {
+          log(`🛑 خروج عند الحد الصلب للذاكرة (الذروة ${memPeakMb} ميجا) — الشغل الجديد وقف، والحالة اللي اتحفظت سليمة`);
+          process.exit(0);
+        }
         guardMemory();
         const done = await extractionPass(extractLimit, extractConcurrency, { deadline: until });
         exTotal += done;

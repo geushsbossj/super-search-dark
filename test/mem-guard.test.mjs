@@ -12,6 +12,11 @@ ok('بينزّل العامل لعامل واحد', /extractConcurrency = 1;/.te
 ok('بيتنده قبل كل لفّة استخراج', /guardMemory\(\);\s*\n\s*const done = await extractionPass/.test(src), 'missing');
 ok('بيتسجل في اللوج بالرقم', src.includes('عدّت السقف'), 'missing');
 ok('السقف الافتراضي ١١٢٦٤ ميجا (١١ جيجا)', src.includes("env.MEM_LIMIT_MB || 11264"), 'missing');
+// الحد الصلب: التشغيل بيوقف نفسه قبل ما النظام يقتله في نص كتابة
+ok('فيه حد صلب للذاكرة', src.includes('MEM_HARD_MB'), 'missing');
+ok('الحد الصلب ١٣٣١٢ ميجا', src.includes("env.MEM_HARD_MB || 13312"), 'missing');
+ok('بيخرج بنفسه عند الحد الصلب', /if \(memHalt\) \{[\s\S]{0,200}process\.exit\(0\)/.test(src), 'missing');
+ok('بيطبع الذروة كل شوية', src.includes('الذروة: ${memPeakMb}'), 'missing');
 
 // الوظيفة نفسها: نسخة مطابقة للاختبار
 function makeGuard(limitMb, startConc, rssReader) {
