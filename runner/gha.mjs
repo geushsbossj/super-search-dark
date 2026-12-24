@@ -2321,7 +2321,7 @@ async function main() {
             const sample = [];
             for (let i = 0; i < rows.length && sample.length < n; i += step) sample.push(rows[i]);
             const acc = { v1: [], v2: [], v3: [] };
-            const diag = { inCand: 0, titleAll: 0, rivals: [], crowded: 0, map: [] };
+            const diag = { inCand: 0, titleAll: 0, rivals: [], crowded: 0, map: [], content: 0 };
             const searchTokensOf = (t) => normalizeForSearch(t).split(' ').filter(Boolean);
             for (const it of sample) {
               const words = String(it.clean_title || it.title || '').replace(/\.[A-Za-z0-9]{2,5}$/, '').split(/\s+/).filter(Boolean).slice(0, 3);
@@ -2363,6 +2363,11 @@ async function main() {
                   map3 = c && c.mapMatches ? await c.mapMatches(toksA, { resolveUids: resolveUids3 }) : null;
                 } catch { map3 = null; }
                 if (map3) diag.map.push({ g: map3.groups, p: map3.pieces.length, u: map3.uids.length, c: map3.complete });
+                // هل مسار المحتوى نفسه لقى الهدف؟ ده مقياس مستقل عن ترتيب
+                // الرد: الترتيب بيحط مطابقات الاسم الأول، فمطابقة المحتوى
+                // عمرها ما تظهر في أول الرد — والرقم ده بيقول إذا كان
+                // المحتوى قادر يوصل للكتاب أصلاً، بغض النظر عن مكانه.
+                if (map3 && (map3.uids || []).some((u) => String(u) === String(it.uid))) diag.content = (diag.content || 0) + 1;
                 const hits3 = c && c.search ? c.search(toksA, { limit: 8 }) : [];
                 const order3 = [...new Set([...strong3, ...(map3 && map3.uids ? map3.uids.map(String) : []), ...hits3.map((h) => String(h.uid))])];
                 pos3 = order3.indexOf(String(it.uid)) + 1;
@@ -2411,6 +2416,7 @@ async function main() {
                 const maxP = mv.reduce((a, x) => Math.max(a, x.p), 0);
                 const skipped = mv.filter((x) => x.p > 50).length;
                 log(`reltest خريطة: عرفت الكلمات ${withMap}/${mv.length} · وسيط الملفات ${avgG} · أقصى قطع ${maxP} · تنزيل اتخطى ${skipped}`);
+                log(`reltest محتوى: الخريطة عرفت الهدف في ${diag.content || 0}/${mv.length}`);
               }
             } catch { /* مش قاتل */ }
             try {
