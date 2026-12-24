@@ -2086,20 +2086,21 @@ async function main() {
             const p = raw ? JSON.parse(raw) : null;
             if (p && p.day === today) spent = p;
           } catch { /* ابدأ من الصفر */ }
+          // ⚠️ دمج العدّاد وحفظه بيحصل حتى لو ميزانية اليوم خلصت: من غير كده
+          // عدّ الاستعلامات كان بيضيع في كل تشغيل بعد ما السقف يتستهلك،
+          // والتعبئة اللي بعده تبدأ من غير أولوية.
+          try {
+            const now = corpus.pieceHits ? corpus.pieceHits() : new Map();
+            for (const [n, c] of now) pieceHits[n] = (Number(pieceHits[n]) || 0) + Number(c || 0);
+            const top = Object.entries(pieceHits).sort((a, b) => b[1] - a[1]).slice(0, 3000);
+            pieceHits = Object.fromEntries(top);
+            if (Date.now() - hitsSavedAt > 10 * 60 * 1000) {
+              hitsSavedAt = Date.now();
+              await store.setSetting('piece_hits', JSON.stringify(pieceHits));
+            }
+          } catch { /* العدّ مش قاتل */ }
           const leftMb = Math.max(0, NAME_FILL_DAILY_MB - (Number(spent.mb) || 0));
           if (leftMb > 0) {
-            // دمج العدّاد اللي اتلمّ في التشغيل ده مع المحفوظ، وتقليمه لأكبر
-            // ٣٠٠٠ قطعة، وحفظه كل ١٠ دقايق بالكتير.
-            try {
-              const now = corpus.pieceHits ? corpus.pieceHits() : new Map();
-              for (const [n, c] of now) pieceHits[n] = (Number(pieceHits[n]) || 0) + Number(c || 0);
-              const top = Object.entries(pieceHits).sort((a, b) => b[1] - a[1]).slice(0, 3000);
-              pieceHits = Object.fromEntries(top);
-              if (Date.now() - hitsSavedAt > 10 * 60 * 1000) {
-                hitsSavedAt = Date.now();
-                await store.setSetting('piece_hits', JSON.stringify(pieceHits));
-              }
-            } catch { /* العدّ مش قاتل */ }
             const priority = Object.entries(pieceHits).sort((a, b) => b[1] - a[1]).map(([n]) => Number(n));
             const r = await corpus.fillPieceNames({
               priority,
