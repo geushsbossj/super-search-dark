@@ -163,6 +163,26 @@ ok('وبترجّع اللي اتعمل', fillRes.filled === 2, JSON.stringify(fi
 const capped = await fillCorpus.fillPieceNames({ hasName: () => false, maxPieces: 10, maxBytes: 4000 });
 ok('سقف البايتات بيوقف التعبئة', capped.bytes <= 5000, JSON.stringify(capped));
 
+// ٩) الأولوية: القطع اللي البحث وصّلها بتتعبّى الأول، وبعدها الأصغر
+const prioSeen = [];
+const prioCorpus = createCorpus({
+  dir: join(dir, 'corpus7'),
+  manifest: [
+    { n: 51, asset: 'a51', bytes: 1000, items: 1 },
+    { n: 52, asset: 'a52', bytes: 9000, items: 1 },
+  ],
+  download: async (asset) => pieceGzNoFiles(Number(String(asset).replace(/\D/g, '')) || 51, `book-${asset}`, 'كلمة'),
+  wiStore: { unitsFor: () => [], has: () => false, addPiece: () => 0, save: async () => 0 },
+  onPieceOpen: async ({ n }) => { prioSeen.push(n); },
+  log: () => {},
+});
+prioCorpus.notePieces([52]);
+prioCorpus.notePieces([52]);
+const hitsMap = prioCorpus.pieceHits();
+ok('العدّاد بيسجّل القطع', hitsMap.get(52) === 2, JSON.stringify([...hitsMap]));
+await prioCorpus.fillPieceNames({ hasName: () => false, priority: [52], maxPieces: 1, maxBytes: 50 * 1024 * 1024 });
+ok('اللي البحث وصّله بيتعبّى الأول (رغم إنه أكبر)', prioSeen[0] === 52, JSON.stringify(prioSeen));
+
 rmSync(dir, { recursive: true, force: true });
 console.log(`\n${fail ? 'FAIL' : 'OK'}  ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -793,6 +793,8 @@ export async function searchAndReply({ store, messenger, chatId, search = smartS
             return out;
           };
           mapHit = await store.corpus.mapMatches(full.tokens, { resolveUids });
+          // القطع اللي الاستعلام وصّلها بتتعدّ، عشان تعبئة الأسماء تبدأ بيها.
+          try { store.corpus.notePieces?.(mapHit?.pieces || []); } catch { /* العدّ مش قاتل */ }
           messenger.log?.(`بحث/خريطة: ${mapHit.groups} مجموعة · ${mapHit.uids.length} ملف · ${mapHit.pieces.length} قطعة · ${mapHit.complete ? 'كل الكلمات' : 'بعض الكلمات'}`);
         } catch { mapHit = null; }
       }

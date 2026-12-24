@@ -46,7 +46,7 @@ export function createSqlStore(db, options = {}) {
   // في settings، والبحث محتاج أسماء ملفات القطع اللي الخريطة رشحتها — قراية
   // واحدة بدل مية استعلام.
   async function settingsByKeys(keys = []) {
-    const list = (keys || []).map(String).filter(Boolean).slice(0, 400);
+    const list = (keys || []).map(String).filter(Boolean).slice(0, 600);
     if (!list.length) return [];
     return all(`SELECT key, value FROM settings WHERE key IN (${list.map(() => '?').join(',')})`, ...list);
   }

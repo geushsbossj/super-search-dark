@@ -772,6 +772,11 @@ async function main() {
   const relStore = githubReleaseStore({ repo, token, tag: corpusTag, log: (m) => console.log(m) });
   let manifest = [];
   try { manifest = JSON.parse((await store.getSetting(manifestKey)) || '[]'); } catch { manifest = []; }
+  // عدّاد القطع اللي البحث وصّلها (بين التشغيلات): التعبئة بتبدأ بالقطع دي
+  // بدل ما تمشي على الأصغر وخلاص.
+  let pieceHits = {};
+  try { pieceHits = JSON.parse((await store.getSetting('piece_hits')) || '{}') || {}; } catch { pieceHits = {}; }
+  let hitsSavedAt = 0;
   // القطع اللي عندها أسماء محفوظة — بنقراها مرة واحدة بدل استعلام لكل قطعة.
   try {
     const rows = store.settingsPrefix ? await store.settingsPrefix('piece_uids_') : [];
@@ -2083,7 +2088,21 @@ async function main() {
           } catch { /* ابدأ من الصفر */ }
           const leftMb = Math.max(0, NAME_FILL_DAILY_MB - (Number(spent.mb) || 0));
           if (leftMb > 0) {
+            // دمج العدّاد اللي اتلمّ في التشغيل ده مع المحفوظ، وتقليمه لأكبر
+            // ٣٠٠٠ قطعة، وحفظه كل ١٠ دقايق بالكتير.
+            try {
+              const now = corpus.pieceHits ? corpus.pieceHits() : new Map();
+              for (const [n, c] of now) pieceHits[n] = (Number(pieceHits[n]) || 0) + Number(c || 0);
+              const top = Object.entries(pieceHits).sort((a, b) => b[1] - a[1]).slice(0, 3000);
+              pieceHits = Object.fromEntries(top);
+              if (Date.now() - hitsSavedAt > 10 * 60 * 1000) {
+                hitsSavedAt = Date.now();
+                await store.setSetting('piece_hits', JSON.stringify(pieceHits));
+              }
+            } catch { /* العدّ مش قاتل */ }
+            const priority = Object.entries(pieceHits).sort((a, b) => b[1] - a[1]).map(([n]) => Number(n));
             const r = await corpus.fillPieceNames({
+              priority,
               hasName: (n) => namedPieces.has(Number(n)),
               // القطع الصغيرة كتير: السقف بالوقت والبايتات، مش بعدد ثابت صغير.
               maxPieces: Math.max(1, Math.min(600, Math.round(leftMb / 20))),

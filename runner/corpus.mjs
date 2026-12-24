@@ -1155,7 +1155,19 @@ export function createCorpus({
   // الخريطة دي بتخلّي البحث يسمّي الكتب من غير تنزيل، وناقصة عند معظم القطع
   // القديمة (اتبنَت قبل ما الجدول يتسجّل). التعبئة بتفتح قطعة واحدة كل مرة
   // وبتسجّل اللي جواها — مفيش أي حاجة تانية بتتغير، والقطع نفسها ما بتتمسحش.
-  async function fillPieceNames({ hasName = () => false, maxPieces = 400, maxBytes = 2 * 1024 * 1024 * 1024, parallel = 2, deadline = 0 } = {}) {
+  // ── عدّاد القطع اللي البحث بيصطدم بيها ──
+  // التعبئة كانت بتمشي على الأصغر الأول، والقياس (٢٤ ديسمبر) قال إن اللي
+  // بيتسمّى مش هو اللي الاستعلامات بتوصله: ٥٠٠ مجموعة متطابقة وفيها ١٧ اسم
+  // بس. فالقطع اللي البحث بيلمسها بتتعدّ هنا، والتعبئة بتبدأ بيها.
+  const pieceHits = new Map();
+  function notePieces(list = []) {
+    for (const n of list) {
+      const num = Number(n);
+      if (Number.isFinite(num)) pieceHits.set(num, (pieceHits.get(num) || 0) + 1);
+    }
+  }
+
+  async function fillPieceNames({ hasName = () => false, priority = [], maxPieces = 400, maxBytes = 2 * 1024 * 1024 * 1024, parallel = 2, deadline = 0 } = {}) {
     if (!download || typeof onPieceOpen !== 'function') return { filled: 0, bytes: 0, left: 0 };
     const byN = new Map((manifest || []).map((m) => [Number(m.n), m]));
     // ⚠️ الأصغر الأول، مش الأكبر. القياس (٢٣ ديسمبر، أول تشغيل للتعبئة):
@@ -1164,9 +1176,19 @@ export function createCorpus({
     // بيدخل الخريطة قيمته في إن البحث يلاقي كتاب، مش في حجم الكتاب. الأصغر
     // الأول بيدي ~١٦٠٠ اسم في نفس ال٤٠ جيجا (متوسط القطعة ٢٥ ميجا)،
     // فالتغطية بتوصل لكل القطع في أيام مش شهور.
+    // الأولوية: القطع اللي البحث وصّلها (بالترتيب اللي جاي من برّه)، وبعدها
+    // الأصغر — لأن الصغير بيدي أسماء أكتر في نفس الجيجابايت.
+    const prio = new Map();
+    (priority || []).forEach((n, i) => { if (!prio.has(Number(n))) prio.set(Number(n), i); });
     const todo = [...byN.keys()]
       .filter((n) => !hasName(n))
-      .sort((a, b) => (Number(byN.get(a)?.bytes) || 0) - (Number(byN.get(b)?.bytes) || 0));
+      .sort((a, b) => {
+        const pa = prio.has(a) ? 0 : 1;
+        const pb = prio.has(b) ? 0 : 1;
+        if (pa !== pb) return pa - pb;
+        if (pa === 0) return prio.get(a) - prio.get(b);
+        return (Number(byN.get(a)?.bytes) || 0) - (Number(byN.get(b)?.bytes) || 0);
+      });
     if (!todo.length) return { filled: 0, bytes: 0, left: 0 };
     let filled = 0;
     let bytes = 0;
@@ -1696,7 +1718,7 @@ export function createCorpus({
     return { added: true, lines: total, segments: made.length };
   }
 
-  return { load, add, addSharded, addShardedFromPath, close, flush, search, ensurePiecesFor, mapMatches, fillPieceNames, fpBackfill,
+  return { load, add, addSharded, addShardedFromPath, close, flush, search, ensurePiecesFor, mapMatches, fillPieceNames, notePieces, pieceHits: () => pieceHits, fpBackfill,
     pendingSave: () => ({ wi: wiPending, fp: fpPending }),
     flushIndexes: async () => { await maybeSaveFp(true); await maybeSaveWi(true); },
     beforeIndex: needIndex,
