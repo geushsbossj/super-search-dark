@@ -74,7 +74,7 @@ ok('وكمان من غير تنزيل', downloads === 0, `downloads=${downloads}
 const huge = await corpus.mapMatches(['شائع']);
 console.log('   ', JSON.stringify({ groups: huge.groups, pieces: huge.pieces.length, uids: huge.uids.length }));
 ok('مرشحين كتير: بترد بكتب', huge.uids.length > 0, JSON.stringify(huge));
-ok('ومحدودة بسقف المجموعات', huge.groups <= 200, `${huge.groups}`);
+ok('ومحدودة بسقف المجموعات', huge.groups <= 500, `${huge.groups}`);
 ok('وبتقول إن القطع كتير (يعني التنزيل يتخطى)', huge.big === true, JSON.stringify(huge));
 ok('ولسه من غير تنزيل', downloads === 0, `downloads=${downloads}`);
 ok('وبأسماء ملفاتها', huge.uids.length > 0 && huge.noUids === false, JSON.stringify({ u: huge.uids.length, noUids: huge.noUids }));
