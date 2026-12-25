@@ -1125,11 +1125,19 @@ export function createCorpus({
     }
     const pieces = new Set();
     const uids = new Set();
+    // كام قطعة مطابقة بتشاور على كل ملف: ده أقوى دليل ترتيب عندنا من غير
+    // تنزيل. ملف عنده ٤٠ قطعة فيها الكلمات أقوى من ملف عنده قطعة واحدة،
+    // والاسم لوحده مش كفاية لأن عشرين ملف ممكن يكون اسمهم فيه نفس الكلمات.
+    const counts = new Map();
     for (const g of picked) {
       const ps = piecesByG.get(g) || (wiStore.piecesOfGroup ? wiStore.piecesOfGroup(g) : []);
       for (const p of ps) {
         pieces.add(p);
-        if (wiStore.uidsFor) for (const u of wiStore.uidsFor(p)) uids.add(String(u));
+        if (wiStore.uidsFor) for (const u of wiStore.uidsFor(p)) {
+          const k = String(u);
+          uids.add(k);
+          counts.set(k, (counts.get(k) || 0) + 1);
+        }
       }
     }
     // أسماء الملفات: الفهرس بيحملها للقطع الجديدة بس. اللي ناقص بيتجاب من
@@ -1144,6 +1152,7 @@ export function createCorpus({
       groups: picked.length,
       pieces: [...pieces],
       uids: [...uids],
+      counts,
       complete: known === clean.length && !anyWord,
       known,
       total: clean.length,

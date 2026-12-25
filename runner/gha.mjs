@@ -25,7 +25,7 @@ import { normalizeForSearch } from '../src/core/normalize.js';
 import { recoveryMinutes, shouldAnnounceRecovery, recoveryMessage } from '../src/core/recovery.js';
 import { probeSearch, awaitIndexes } from './search-probe.mjs';
 import { measureChatLatency } from './latency-probe.mjs';
-import { searchAndReply } from '../src/core/commands.js';
+import { searchAndReply, orderResults } from '../src/core/commands.js';
 import { pushErrorText, makePushQueue } from './push.mjs';
 import { fullTextLine, queueStatesLine, crossTabLine, failuresLine, failureSamples } from './progress.mjs';
 import { dispatchAndVerify, waitingRun } from '../src/core/chain.js';
@@ -2363,14 +2363,17 @@ async function main() {
               let pos3 = -1;
               try {
                 const qtext = words.join(' ');
-                const r3 = await smartSearch(store, qtext, { limit: 50, filters: scope ? { chat_id: scope } : {}, rankV2: true });
+                // نفس سقف الرد (1000) مش ٥٠: الرد بيبني ترتيبه من القايمة
+                // الكاملة، فقياس بسقف أصغر بيقيس حاجة أضيق من اللي المستخدم
+                // بيشوفها ويطلّع رتبة أسوأ من الحقيقة.
+                const r3 = await smartSearch(store, qtext, { limit: 1000, filters: scope ? { chat_id: scope } : {}, rankV2: true });
                 const ph = normalizeForSearch(qtext);
                 const toks3 = r3.tokens || [];
                 const strong3 = (r3.items || []).filter((x) => {
                   const t = normalizeForSearch(x.clean_title || x.title || '');
                   if (!t) return false;
                   return (ph && t.includes(ph)) || (toks3.length && toks3.every((q) => t.includes(q)));
-                }).slice(0, 5).map((x) => String(x.uid));
+                }).slice(0, 5);
                 const c = corpusRef && corpusRef.value;
                 const toksA = toks3.length ? toks3 : words;
                 // المسار الجديد: الخريطة بترد بالكتب اللي فيها الكلمات من غير
@@ -2395,23 +2398,22 @@ async function main() {
                 // مطابقات المحتوى بتترتب بالاسم الأول (كلمات الاستعلام في
                 // العنوان)، زي مسار الرد نفسه — وإلا الهدف بيتحسب في آخر
                 // القايمة والمتوسط بيطلع ٧٠.
-                let mapRanked = [];
+                // مطابقات الخريطة كأوبچكتات (اسم + uid) عشان تدخل نفس دالة
+                // الترتيب اللي الرد بيستخدمها — مفيش ترتيب مكتوب مرتين.
+                let mapItems3 = [];
                 try {
                   const pool = (map3 && map3.uids ? map3.uids.map(String) : []).slice(0, 300);
                   const rows3 = typeof store.itemsByUids === 'function' ? await store.itemsByUids(pool) : [];
-                  const toksL = (toksA || []).map((t) => String(t).toLowerCase()).filter(Boolean);
-                  const sc = (r4) => {
-                    const t = String(r4?.clean_title || r4?.title || '').toLowerCase();
-                    if (!t || !toksL.length) return 0;
-                    let n = 0;
-                    for (const q of toksL) if (t.includes(q)) n += 1;
-                    return n === toksL.length ? n + 2 : n;
-                  };
-                  mapRanked = rows3.sort((a, b) => sc(b) - sc(a)).map((r4) => String(r4.uid));
-                  for (const u of pool) if (!mapRanked.includes(u)) mapRanked.push(u);
-                } catch { mapRanked = map3 && map3.uids ? map3.uids.map(String) : []; }
+                  mapItems3 = (rows3 || []).map((r4) => ({ uid: r4.uid, title: r4.clean_title || r4.title, clean_title: r4.clean_title || r4.title }));
+                } catch { mapItems3 = (map3 && map3.uids ? map3.uids.map((u) => ({ uid: u })) : []); }
                 const hits3 = c && c.search ? c.search(toksA, { limit: 8 }) : [];
-                const order3 = [...new Set([...strong3, ...mapRanked, ...hits3.map((h) => String(h.uid))])];
+                const order3 = orderResults({
+                  tokens: toksA,
+                  ranked: r3.items || [],
+                  map: mapItems3,
+                  mapCounts: map3 && map3.complete ? map3.counts : null,
+                  hits: hits3,
+                }).map((o) => String(o.uid));
                 pos3 = order3.indexOf(String(it.uid)) + 1;
               } catch { pos3 = -1; }
               acc.v3.push(pos3);

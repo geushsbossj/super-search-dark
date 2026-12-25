@@ -604,6 +604,61 @@ export function strongNameHits(items = [], tokens = [], query = '', max = 5) {
   return out;
 }
 
+// ترتيب واحد للنتايج: الاسم اللي فيه كلمات الاستعلام كاملة فوق، وبعده
+// مطابقات المحتوى مرتّبة بقوة الدليل (كام قطعة مطابقة بتشاور على الملف)،
+// وبعده بقية ترتيب الداتابيز، وبعده سطور المحتوى.
+// ليه دالة واحدة؟ لأن الترتيب قبل كده كان بيتكتب مرتين — مرة في الرد ومرة
+// في القياس — والاتنين اتفرّقوا: القياس كان بيحط مطابقات المحتوى فوق ترتيب
+// الداتابيز والرد كان بيحطها بعده. رقم القياس لازم يوصف اللي المستخدم بيشوفه.
+// القياس (٢٥ ديسمبر): متوسط رتبة الهدف ٧٠.٢ والمطابقات بتتضاف بترتيب
+// المجموعات؛ بالترتيب ده بقى ٧.٥، واللي فاضل إن مطابقة المحتوى كانت لسه
+// بتتزق ورا خمس مطابقات اسم.
+export function orderResults({ tokens = [], ranked = [], map = [], mapCounts = null, hits = [] } = {}) {
+  const toks = (tokens || []).map((t) => String(t).toLowerCase()).filter(Boolean);
+  const piecesOf = (uid) => {
+    if (!mapCounts) return 0;
+    const v = typeof mapCounts.get === 'function' ? mapCounts.get(String(uid)) : mapCounts[String(uid)];
+    return Number(v) || 0;
+  };
+  const tokHits = (o) => {
+    const t = String(o && (o.clean_title || o.title) || '').toLowerCase();
+    if (!t || !toks.length) return 0;
+    let n = 0;
+    for (const q of toks) if (t.includes(q)) n += 1;
+    return n;
+  };
+  // أول ظهور لكل ملف، ومصدره: ترتيب الداتابيز الأول (هو الوحيد اللي فيه
+  // بيانات كاملة)، وبعده الخريطة، وبعده سطور المحتوى.
+  const info = new Map();
+  let seq = 0;
+  const add = (arr) => {
+    for (const o of arr || []) {
+      const k = String(o && o.uid != null ? o.uid : '');
+      if (!k) continue;
+      const prev = info.get(k);
+      const n = tokHits(o);
+      if (prev) {
+        if (n > prev.n) prev.n = n;
+        continue;
+      }
+      info.set(k, { uid: k, obj: o, n, pieces: piecesOf(k), seq: seq++ });
+    }
+  };
+  add(ranked);
+  add(map);
+  add(hits);
+  const list = [...info.values()];
+  const full = toks.length ? list.filter((e) => e.n === toks.length) : [];
+  const some = list.filter((e) => e.n > 0 && e.n !== toks.length);
+  const none = list.filter((e) => !e.n);
+  // الاسم الكامل مش كفاية لوحده: عشرين ملف ممكن يكون اسمهم فيه نفس الكلمات
+  // (وسيط المنافسين ٢٠ في القياس)، فالدليل الأقوى هو كام قطعة مطابقة.
+  full.sort((a, b) => b.pieces - a.pieces || a.seq - b.seq);
+  some.sort((a, b) => b.n - a.n || b.pieces - a.pieces || a.seq - b.seq);
+  none.sort((a, b) => a.seq - b.seq);
+  return [...full, ...some, ...none].map((e) => e.obj);
+}
+
 export function nameHitMessages(hits = [], maxLen = 3800) {
   if (!hits.length) return [];
   const clip = (t, n = 160) => {
@@ -876,12 +931,14 @@ export async function searchAndReply({ store, messenger, chatId, search = smartS
     .map((h) => ({ uid: h.uid, title: h.title, clean_title: h.title, line: h.line, snippet: h.line }));
   // مطابقات الخريطة: كتب فيها الكلمات نفسها، من غير أي تنزيل
   const mapOnly = [];
+  let mapCandidates = [];
   if (mapHit && mapHit.uids && mapHit.uids.length) {
     const seen = new Set(ranked.map((r) => String(r.uid)));
     const pool = mapHit.uids.filter((u) => !seen.has(String(u))).slice(0, 300);
-    // الترتيب: الاسم اللي فيه كلمات الاستعلام الأول، وبعده اللي فيه أكتر
-    // كلمات. من غير كده المطابقات بتيجي بترتيب المجموعات، والكتاب الصح
-    // بيظهر في آخر الرد (القياس ٢٥ ديسمبر: متوسط الرتبة ٧٠).
+    // مطابقات الخريطة كلها بتدخل الترتيب، والترتيب هو اللي بيقرر مين فوق
+    // (شوف orderResults): الاسم اللي فيه كل الكلمات، وبعده الدليل من المحتوى.
+    // قبل كده كانت بتتقص لخمسة بترتيب اسم بس، فالكتاب اللي اسمه مش فيه
+    // الكلمات كان بيتشال قبل ما حد يشوفه.
     const toks = (full.tokens || []).map((t) => String(t).toLowerCase()).filter(Boolean);
     const scoreOf = (it) => {
       const t = String(it?.clean_title || it?.title || '').toLowerCase();
@@ -899,12 +956,20 @@ export async function searchAndReply({ store, messenger, chatId, search = smartS
         try { const it = await store.getItem(u); if (it) items.push(it); } catch { /* مش قاتل */ }
       }
     }
-    items
+    mapCandidates = items.map((it) => ({ uid: it.uid, title: it.clean_title || it.title, clean_title: it.clean_title || it.title, inside: true }));
+    mapCandidates
+      .slice()
       .sort((a, b) => scoreOf(b) - scoreOf(a))
       .slice(0, 5)
-      .forEach((it) => mapOnly.push({ uid: it.uid, title: it.clean_title || it.title, clean_title: it.clean_title || it.title, inside: true }));
+      .forEach((it) => mapOnly.push(it));
   }
-  const answer = [...ranked, ...mapOnly, ...contentOnly].slice(0, 8);
+  // الترتيب واحد للرد والقياس. الخريطة بتعدّي دليلها لما تكون لقت كل
+  // الكلمات مع بعض (complete)؛ لو رجعت لـ«بعض الكلمات» فهي مطابقة ضعيفة
+  // وبتدخل بالترتيب العادي من غير عدّ قطع.
+  const mapCounts = mapHit && mapHit.complete ? mapHit.counts : null;
+  const answer = isEntity
+    ? [...ranked, ...mapOnly, ...contentOnly].slice(0, 8)
+    : orderResults({ tokens: full.tokens, ranked, map: mapCandidates.length ? mapCandidates : mapOnly, mapCounts, hits: contentOnly }).slice(0, 8);
   // العدد اللي في الملف المرفق: كل اللي عدّى حكم الصلة، مش الخمسة اللي في الرد.
   const inFile = (full.fileItems || full.items || []).length + full.groups.length;
   const total = Math.max(answer.length, inFile + mapOnly.length);
