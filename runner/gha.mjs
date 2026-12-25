@@ -2392,8 +2392,26 @@ async function main() {
                 // عمرها ما تظهر في أول الرد — والرقم ده بيقول إذا كان
                 // المحتوى قادر يوصل للكتاب أصلاً، بغض النظر عن مكانه.
                 if (map3 && (map3.uids || []).some((u) => String(u) === String(it.uid))) diag.content = (diag.content || 0) + 1;
+                // مطابقات المحتوى بتترتب بالاسم الأول (كلمات الاستعلام في
+                // العنوان)، زي مسار الرد نفسه — وإلا الهدف بيتحسب في آخر
+                // القايمة والمتوسط بيطلع ٧٠.
+                let mapRanked = [];
+                try {
+                  const pool = (map3 && map3.uids ? map3.uids.map(String) : []).slice(0, 300);
+                  const rows3 = typeof store.itemsByUids === 'function' ? await store.itemsByUids(pool) : [];
+                  const toksL = (toksA || []).map((t) => String(t).toLowerCase()).filter(Boolean);
+                  const sc = (r4) => {
+                    const t = String(r4?.clean_title || r4?.title || '').toLowerCase();
+                    if (!t || !toksL.length) return 0;
+                    let n = 0;
+                    for (const q of toksL) if (t.includes(q)) n += 1;
+                    return n === toksL.length ? n + 2 : n;
+                  };
+                  mapRanked = rows3.sort((a, b) => sc(b) - sc(a)).map((r4) => String(r4.uid));
+                  for (const u of pool) if (!mapRanked.includes(u)) mapRanked.push(u);
+                } catch { mapRanked = map3 && map3.uids ? map3.uids.map(String) : []; }
                 const hits3 = c && c.search ? c.search(toksA, { limit: 8 }) : [];
-                const order3 = [...new Set([...strong3, ...(map3 && map3.uids ? map3.uids.map(String) : []), ...hits3.map((h) => String(h.uid))])];
+                const order3 = [...new Set([...strong3, ...mapRanked, ...hits3.map((h) => String(h.uid))])];
                 pos3 = order3.indexOf(String(it.uid)) + 1;
               } catch { pos3 = -1; }
               acc.v3.push(pos3);

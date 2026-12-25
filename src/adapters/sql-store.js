@@ -51,6 +51,13 @@ export function createSqlStore(db, options = {}) {
     return all(`SELECT key, value FROM settings WHERE key IN (${list.map(() => '?').join(',')})`, ...list);
   }
 
+  // أسماء ملفات دفعة واحدة: ترتيب مطابقات المحتوى محتاج عناوينها.
+  async function itemsByUids(uids = []) {
+    const list = (uids || []).map(String).filter(Boolean).slice(0, 400);
+    if (!list.length) return [];
+    return all(`SELECT uid, title, clean_title FROM items WHERE uid IN (${list.map(() => '?').join(',')})`, ...list);
+  }
+
   // مفاتيح بنفس البداية: خريطة «قطعة ← ملفات» مفتاحها piece_uids_<رقم>،
   // ولازم نعرف القطع اللي عندها اسم واللي لسه من غير ما نقرا كل مفتاح لوحده.
   async function settingsPrefix(prefix, limit = 20000) {
@@ -1917,7 +1924,7 @@ export function createSqlStore(db, options = {}) {
   }
 
   return {
-    getSetting, settingsByKeys, settingsPrefix, setSetting, delSetting, claimOwner, getOwners, addOwner, delOwner,
+    getSetting, settingsByKeys, settingsPrefix, itemsByUids, setSetting, delSetting, claimOwner, getOwners, addOwner, delOwner,
     addItem, getItem, itemByUniqueId, requeueExtract, doneSince, applySliceDone, archiveLeftovers, markOcr, markOcrSweep, ocrPending, saveClassification, deleteByUid, retryByUid, requeueEmptyText, reviveEmptyFailed, retryFailedText, finalTextFailed, 
     claimNext, finishItem, reviveForRebuild, reviveTickFailed, rebuildSearchIndex, backfillChunks,
     searchCandidates, recent, listRecent, listByCategory, listReview,

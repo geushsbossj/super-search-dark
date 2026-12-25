@@ -878,13 +878,31 @@ export async function searchAndReply({ store, messenger, chatId, search = smartS
   const mapOnly = [];
   if (mapHit && mapHit.uids && mapHit.uids.length) {
     const seen = new Set(ranked.map((r) => String(r.uid)));
-    const want = mapHit.uids.filter((u) => !seen.has(String(u))).slice(0, 5);
-    for (const u of want) {
-      try {
-        const it = await store.getItem(u);
-        if (it) mapOnly.push({ uid: it.uid, title: it.clean_title || it.title, clean_title: it.clean_title || it.title, inside: true });
-      } catch { /* السطر مش قاتل */ }
+    const pool = mapHit.uids.filter((u) => !seen.has(String(u))).slice(0, 300);
+    // الترتيب: الاسم اللي فيه كلمات الاستعلام الأول، وبعده اللي فيه أكتر
+    // كلمات. من غير كده المطابقات بتيجي بترتيب المجموعات، والكتاب الصح
+    // بيظهر في آخر الرد (القياس ٢٥ ديسمبر: متوسط الرتبة ٧٠).
+    const toks = (full.tokens || []).map((t) => String(t).toLowerCase()).filter(Boolean);
+    const scoreOf = (it) => {
+      const t = String(it?.clean_title || it?.title || '').toLowerCase();
+      if (!t || !toks.length) return 0;
+      let n = 0;
+      for (const q of toks) if (t.includes(q)) n += 1;
+      return n === toks.length ? n + 2 : n;
+    };
+    let items = [];
+    try {
+      items = typeof store.itemsByUids === 'function' ? await store.itemsByUids(pool) : [];
+    } catch { items = []; }
+    if (!items.length) {
+      for (const u of pool.slice(0, 5)) {
+        try { const it = await store.getItem(u); if (it) items.push(it); } catch { /* مش قاتل */ }
+      }
     }
+    items
+      .sort((a, b) => scoreOf(b) - scoreOf(a))
+      .slice(0, 5)
+      .forEach((it) => mapOnly.push({ uid: it.uid, title: it.clean_title || it.title, clean_title: it.clean_title || it.title, inside: true }));
   }
   const answer = [...ranked, ...mapOnly, ...contentOnly].slice(0, 8);
   // العدد اللي في الملف المرفق: كل اللي عدّى حكم الصلة، مش الخمسة اللي في الرد.
