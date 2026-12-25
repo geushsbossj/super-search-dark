@@ -1074,7 +1074,10 @@ export function createCorpus({
   // المرشحين قليلين.
   // ⚠️ السقف ٥٠٠ مش ٢٠٠: القياس (٢٤ ديسمبر) طلع وسيط ١٧٤ مجموعة وأقصى
   // ٤١٠، فالـ٢٠٠ كانت بتقص استعلامات كاملة قبل ما الأسماء تتشال منها أصلاً.
-  async function mapMatches(tokens = [], { maxGroups = 500, resolveUids = null } = {}) {
+  // ⚠️ السقف ٢٠٠٠: بعد ما الأسماء اتحمّلت (٧٦٨٦ قطعة)، لسه الهدف مش بيظهر
+  // لأن التقاطع بيعدّي ٥٠٠ مجموعة والقصّ كان عشوائي — بنجيب كل اللي في
+  // التقاطع ونسيب الترتيب للرد.
+  async function mapMatches(tokens = [], { maxGroups = 2000, resolveUids = null } = {}) {
     const empty = { groups: 0, pieces: [], uids: [], complete: false, known: 0, total: 0, big: false, noUids: false };
     if (!wiStore || !wiStore.unitsFor) return empty;
     await needIndex();
@@ -1133,7 +1136,7 @@ export function createCorpus({
     // خريطة «قطعة ← ملفات» المحفوظة في الحالة، من غير أي تنزيل.
     if (!uids.size && resolveUids && pieces.size) {
       try {
-        const got = await resolveUids([...pieces].slice(0, 600));
+        const got = await resolveUids([...pieces].slice(0, 2000));
         for (const u of got || []) if (u) uids.add(String(u));
       } catch { /* من غير أسماء: النداء اللي فوق بيقرر ينزّل ولا لأ */ }
     }
