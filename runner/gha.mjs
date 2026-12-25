@@ -777,17 +777,7 @@ async function main() {
   let pieceHits = {};
   try { pieceHits = JSON.parse((await store.getSetting('piece_hits')) || '{}') || {}; } catch { pieceHits = {}; }
   let hitsSavedAt = 0;
-  // القطع اللي عندها أسماء محفوظة — بنقراها مرة واحدة بدل استعلام لكل قطعة.
-  try {
-    const rows = store.settingsPrefix ? await store.settingsPrefix('piece_uids_') : [];
-    for (const r of rows || []) {
-      const n = Number(String(r.key || '').replace('piece_uids_', ''));
-      if (Number.isFinite(n)) namedPieces.add(n);
-    }
-  } catch { /* التعبئة هتعيد المحاولة */ }
-  // ⚠️ تشخيص لازق: الأسماء كانت بتتعبّى وترجع صفر في التشغيل اللي بعده،
-  // والفرق بين «اتكتبت» و«اتحمّلت» مش باين من غير السطر ده.
-  log(`🏷️ أسماء محمّلة عند البداية: ${namedPieces.size} قطعة`);
+
   // الريلز هو المصدر الحقيقي للقطع الموجودة: أي قطعة مرفوعة ومش في المانيڤست
   // بتضاف، وأي مدخل في المانيڤست من غير أصل بيتاخد أصله من الاسم. من غير ده
   // البحث بيشوف قطع أقل من اللي اتعملت فعلاً.
@@ -928,6 +918,17 @@ async function main() {
   // القطع اللي الخريطة عارفة أسماء ملفاتها. بتتحمّل مرة عند البداية، وبتكبر
   // مع كل قطعة تتفتح — فالتعبئة ما تعيدش فتح حاجة اتفتحت.
   const namedPieces = new Set();
+  // القطع اللي عندها أسماء محفوظة — بنقراها مرة واحدة بدل استعلام لكل قطعة.
+  try {
+    const rows = store.settingsPrefix ? await store.settingsPrefix('piece_uids_') : [];
+    for (const r of rows || []) {
+      const n = Number(String(r.key || '').replace('piece_uids_', ''));
+      if (Number.isFinite(n)) namedPieces.add(n);
+    }
+  } catch { /* التعبئة هتعيد المحاولة */ }
+  // ⚠️ تشخيص لازق: الأسماء كانت بتتعبّى وترجع صفر في التشغيل اللي بعده،
+  // والفرق بين «اتكتبت» و«اتحمّلت» مش باين من غير السطر ده.
+  log(`🏷️ أسماء محمّلة عند البداية: ${namedPieces.size} قطعة`);
   // سقف التعبئة اليومي: ٤٠ جيجا في اليوم، ومحدش بيتنافس مع البحث أو القراية.
   const NAME_FILL_DAILY_MB = Math.max(0, Number(env.NAME_FILL_DAILY_MB || 40960));
   const corpus = createCorpus({
