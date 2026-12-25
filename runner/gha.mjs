@@ -2774,6 +2774,10 @@ async function main() {
   let yielded = false;
   const yieldTimer = setInterval(async () => {
     if (yielded) return;
+    // ⚠️ التشغيل اللي جاي عشان يقيس (reltest) ما يسلّمش الدور قبل ما يقيس:
+    // حصل فعلًا (٢٥ ديسمبر) — التشغيل خرج بعد ١٠ دقايق «الطابور فاضي» وطلع
+    // من غير ما يطبع ولا رقم، والقياس اتأجل لفة كاملة.
+    if (String(env.SEARCH_SELFTEST || '').trim()) return;
     try {
       if (Date.now() - lastWorkAt < YIELD_IDLE_MS) return;
       const st = await store.stats().catch(() => null);
