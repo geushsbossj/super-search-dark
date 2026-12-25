@@ -2411,7 +2411,6 @@ async function main() {
                   tokens: toksA,
                   ranked: r3.items || [],
                   map: mapItems3,
-                  mapCounts: map3 && map3.complete ? map3.counts : null,
                   hits: hits3,
                 }).map((o) => String(o.uid));
                 pos3 = order3.indexOf(String(it.uid)) + 1;

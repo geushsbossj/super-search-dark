@@ -605,21 +605,15 @@ export function strongNameHits(items = [], tokens = [], query = '', max = 5) {
 }
 
 // ترتيب واحد للنتايج: الاسم اللي فيه كلمات الاستعلام كاملة فوق، وبعده
-// مطابقات المحتوى مرتّبة بقوة الدليل (كام قطعة مطابقة بتشاور على الملف)،
-// وبعده بقية ترتيب الداتابيز، وبعده سطور المحتوى.
+// مطابقات المحتوى، وبعده بقية ترتيب الداتابيز، وبعده سطور المحتوى.
 // ليه دالة واحدة؟ لأن الترتيب قبل كده كان بيتكتب مرتين — مرة في الرد ومرة
 // في القياس — والاتنين اتفرّقوا: القياس كان بيحط مطابقات المحتوى فوق ترتيب
 // الداتابيز والرد كان بيحطها بعده. رقم القياس لازم يوصف اللي المستخدم بيشوفه.
 // القياس (٢٥ ديسمبر): متوسط رتبة الهدف ٧٠.٢ والمطابقات بتتضاف بترتيب
 // المجموعات؛ بالترتيب ده بقى ٧.٥، واللي فاضل إن مطابقة المحتوى كانت لسه
 // بتتزق ورا خمس مطابقات اسم.
-export function orderResults({ tokens = [], ranked = [], map = [], mapCounts = null, hits = [] } = {}) {
+export function orderResults({ tokens = [], ranked = [], map = [], hits = [] } = {}) {
   const toks = (tokens || []).map((t) => String(t).toLowerCase()).filter(Boolean);
-  const piecesOf = (uid) => {
-    if (!mapCounts) return 0;
-    const v = typeof mapCounts.get === 'function' ? mapCounts.get(String(uid)) : mapCounts[String(uid)];
-    return Number(v) || 0;
-  };
   const tokHits = (o) => {
     const t = String(o && (o.clean_title || o.title) || '').toLowerCase();
     if (!t || !toks.length) return 0;
@@ -641,7 +635,7 @@ export function orderResults({ tokens = [], ranked = [], map = [], mapCounts = n
         if (n > prev.n) prev.n = n;
         continue;
       }
-      info.set(k, { uid: k, obj: o, n, pieces: piecesOf(k), seq: seq++ });
+      info.set(k, { uid: k, obj: o, n, seq: seq++ });
     }
   };
   add(ranked);
@@ -651,10 +645,11 @@ export function orderResults({ tokens = [], ranked = [], map = [], mapCounts = n
   const full = toks.length ? list.filter((e) => e.n === toks.length) : [];
   const some = list.filter((e) => e.n > 0 && e.n !== toks.length);
   const none = list.filter((e) => !e.n);
-  // الاسم الكامل مش كفاية لوحده: عشرين ملف ممكن يكون اسمهم فيه نفس الكلمات
-  // (وسيط المنافسين ٢٠ في القياس)، فالدليل الأقوى هو كام قطعة مطابقة.
-  full.sort((a, b) => b.pieces - a.pieces || a.seq - b.seq);
-  some.sort((a, b) => b.n - a.n || b.pieces - a.pieces || a.seq - b.seq);
+  // مفيش كسر تعادل بعدد القطع المطابقة: القياس (٢٦ ديسمبر) قال إنه نزّل
+  // «أول واحد صح» من ٥ لـ٤ من غير أي مكسب في «اتلقى» — فاتشال. اللي بيفرّق
+  // فعلًا هو إن الاسم فيه كل الكلمات، وبعده ترتيب المصدر (الداتابيز الأول).
+  full.sort((a, b) => a.seq - b.seq);
+  some.sort((a, b) => b.n - a.n || a.seq - b.seq);
   none.sort((a, b) => a.seq - b.seq);
   return [...full, ...some, ...none].map((e) => e.obj);
 }
@@ -963,13 +958,11 @@ export async function searchAndReply({ store, messenger, chatId, search = smartS
       .slice(0, 5)
       .forEach((it) => mapOnly.push(it));
   }
-  // الترتيب واحد للرد والقياس. الخريطة بتعدّي دليلها لما تكون لقت كل
-  // الكلمات مع بعض (complete)؛ لو رجعت لـ«بعض الكلمات» فهي مطابقة ضعيفة
-  // وبتدخل بالترتيب العادي من غير عدّ قطع.
-  const mapCounts = mapHit && mapHit.complete ? mapHit.counts : null;
+  // الترتيب واحد للرد والقياس: نفس الدالة، عشان الرقم اللي بنقيسه يوصف
+  // اللي المستخدم بيشوفه.
   const answer = isEntity
     ? [...ranked, ...mapOnly, ...contentOnly].slice(0, 8)
-    : orderResults({ tokens: full.tokens, ranked, map: mapCandidates.length ? mapCandidates : mapOnly, mapCounts, hits: contentOnly }).slice(0, 8);
+    : orderResults({ tokens: full.tokens, ranked, map: mapCandidates.length ? mapCandidates : mapOnly, hits: contentOnly }).slice(0, 8);
   // العدد اللي في الملف المرفق: كل اللي عدّى حكم الصلة، مش الخمسة اللي في الرد.
   const inFile = (full.fileItems || full.items || []).length + full.groups.length;
   const total = Math.max(answer.length, inFile + mapOnly.length);
