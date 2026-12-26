@@ -2345,7 +2345,7 @@ async function main() {
             const sample = [];
             for (let i = 0; i < rows.length && sample.length < n; i += step) sample.push(rows[i]);
             const acc = { v1: [], v2: [], v3: [] };
-            const diag = { inCand: 0, titleAll: 0, rivals: [], crowded: 0, map: [], content: 0, strong: [], ahead: [], inTop5: 0 };
+            const diag = { inCand: 0, titleAll: 0, rivals: [], crowded: 0, map: [], content: 0, strong: [], ahead: [], inTop5: 0, ph: 0, phFirst: 0, phN: [] };
             const searchTokensOf = (t) => normalizeForSearch(t).split(' ').filter(Boolean);
             for (const it of sample) {
               const words = String(it.clean_title || it.title || '').replace(/\.[A-Za-z0-9]{2,5}$/, '').split(/\s+/).filter(Boolean).slice(0, 3);
@@ -2376,6 +2376,19 @@ async function main() {
                 }).slice(0, 5);
                 // تشخيص ترتيب الاسم: كام ملف بيطابق الاسم، وكام واحد
                 // قبل الهدف، وهل اللي قبله فيه الاستعلام نفسه في اسمه.
+                try {
+                  // سقف الاستعلام: كام ملف اسمه فيه الاستعلام نفسه، والهدف
+                  // في أي مكان بينهم. لو الاسم ملتبس، الترتيب مش هو المشكلة.
+                  const phList = (r3.items || [])
+                    .filter((x) => {
+                      const t = normalizeForSearch(x.clean_title || x.title || '');
+                      return t && ph && t.includes(ph);
+                    })
+                    .map((x) => String(x.uid));
+                  diag.phN.push(phList.length);
+                  const pi = phList.indexOf(String(it.uid));
+                  if (pi >= 0) { diag.ph += 1; if (pi === 0) diag.phFirst += 1; }
+                } catch { /* مش قاتل */ }
                 try {
                   diag.strong.push(strong3.length);
                   const ti = strong3.indexOf(String(it.uid));
@@ -2483,6 +2496,9 @@ async function main() {
                   const ah = (diag.ahead || []).filter((x) => x >= 0);
                   const meanAhead = ah.length ? (ah.reduce((a, b) => a + b, 0) / ah.length).toFixed(1) : '-';
                   log(`reltest اسم: الهدف في أول ٥ ${diag.inTop5 || 0}/${mv.length} · وسيط مطابقات الاسم ${med} · متوسط اللي قبله ${meanAhead}`);
+                  const pn = (diag.phN || []).slice().sort((a, b) => a - b);
+                  const pmed = pn.length ? pn[Math.floor(pn.length / 2)] : 0;
+                  log(`reltest سقف: اسمه فيه الاستعلام ${diag.ph || 0}/${mv.length} · وأول واحد بينهم ${diag.phFirst || 0}/${mv.length} · وسيط اللي اسمه فيه الاستعلام ${pmed}`);
                 } catch { /* مش قاتل */ }
               }
             } catch { /* مش قاتل */ }
