@@ -612,7 +612,12 @@ export function strongNameHits(items = [], tokens = [], query = '', max = 5) {
 // القياس (٢٥ ديسمبر): متوسط رتبة الهدف ٧٠.٢ والمطابقات بتتضاف بترتيب
 // المجموعات؛ بالترتيب ده بقى ٧.٥، واللي فاضل إن مطابقة المحتوى كانت لسه
 // بتتزق ورا خمس مطابقات اسم.
-export function orderResults({ tokens = [], ranked = [], map = [], hits = [] } = {}) {
+// ⚠️ تجربة (٢٦ ديسمبر): طبقة «الاستعلام كله في الاسم» فوق طبقة «كل الكلمات
+// في الاسم». الافتراضي مقفول لحد ما القياس على نفس الـ١٢ استعلام يثبت إنه
+// بيرفع «أول واحد صح» من غير ما ينزّل «اتلقى» أو «المحتوى».
+const ORDER_PHRASE = String(process.env.ORDER_PHRASE || '') === '1';
+
+export function orderResults({ tokens = [], ranked = [], map = [], hits = [], phrase = '' } = {}) {
   const toks = (tokens || []).map((t) => String(t).toLowerCase()).filter(Boolean);
   const tokHits = (o) => {
     const t = String(o && (o.clean_title || o.title) || '').toLowerCase();
@@ -648,7 +653,13 @@ export function orderResults({ tokens = [], ranked = [], map = [], hits = [] } =
   // مفيش كسر تعادل بعدد القطع المطابقة: القياس (٢٦ ديسمبر) قال إنه نزّل
   // «أول واحد صح» من ٥ لـ٤ من غير أي مكسب في «اتلقى» — فاتشال. اللي بيفرّق
   // فعلًا هو إن الاسم فيه كل الكلمات، وبعده ترتيب المصدر (الداتابيز الأول).
-  full.sort((a, b) => a.seq - b.seq);
+  const ph = String(phrase || '').trim().toLowerCase() || toks.join(' ');
+  const phraseHit = (e) => {
+    const t = String(e && e.obj && (e.obj.clean_title || e.obj.title) || '').toLowerCase();
+    return ph && t && t.includes(ph) ? 1 : 0;
+  };
+  if (ORDER_PHRASE) full.sort((a, b) => phraseHit(b) - phraseHit(a) || a.seq - b.seq);
+  else full.sort((a, b) => a.seq - b.seq);
   some.sort((a, b) => b.n - a.n || a.seq - b.seq);
   none.sort((a, b) => a.seq - b.seq);
   return [...full, ...some, ...none].map((e) => e.obj);
@@ -962,7 +973,7 @@ export async function searchAndReply({ store, messenger, chatId, search = smartS
   // اللي المستخدم بيشوفه.
   const answer = isEntity
     ? [...ranked, ...mapOnly, ...contentOnly].slice(0, 8)
-    : orderResults({ tokens: full.tokens, ranked, map: mapCandidates.length ? mapCandidates : mapOnly, hits: contentOnly }).slice(0, 8);
+    : orderResults({ tokens: full.tokens, phrase: query, ranked, map: mapCandidates.length ? mapCandidates : mapOnly, hits: contentOnly }).slice(0, 8);
   // العدد اللي في الملف المرفق: كل اللي عدّى حكم الصلة، مش الخمسة اللي في الرد.
   const inFile = (full.fileItems || full.items || []).length + full.groups.length;
   const total = Math.max(answer.length, inFile + mapOnly.length);

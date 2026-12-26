@@ -2424,6 +2424,7 @@ async function main() {
                 } catch { mapItems3 = (map3 && map3.uids ? map3.uids.map((u) => ({ uid: u })) : []); }
                 const hits3 = c && c.search ? c.search(toksA, { limit: 8 }) : [];
                 const order3 = orderResults({
+                  phrase: qtext,
                   tokens: toksA,
                   ranked: r3.items || [],
                   map: mapItems3,
