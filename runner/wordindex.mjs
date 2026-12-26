@@ -167,12 +167,22 @@ export function createWordIndexStore({ download = null, upload = null, list = nu
   function absorbBlock(obj) {
     for (const [word, ids] of Object.entries(obj || {})) {
       const base = hash32(String(word)) * SPAN;
+      // ⚠️ المكرر بيتشال وقت الإضافة، مش بعد الترتيب. السقف بيتحسب على كل
+      // push، فلو المكرر دخل المصفوفة الأول السقف بيتقفل قبل ما نوصل لنفس
+      // عدد المدخلات الحقيقية — والقياس (٢٦ ديسمبر) قال إن ده اللي بيحصل:
+      // ٥٨٧.٥ مليون مدخل خام اتقلّموا لـ٣١٣ مليون متمايز، والتغطية ما اتحركتش.
+      const seenG = pieceFilesExternal ? new Set() : null;
       for (const id of ids || []) {
         const num = Number(id);
         if (!Number.isFinite(num) || num < 0) continue;
         pieces.add(num);
         const g = addToGroup(groupOf(num), num);
-        if (g >= 0) push(base + g);
+        if (g < 0) continue;
+        if (seenG) {
+          if (seenG.has(g)) continue;
+          seenG.add(g);
+        }
+        push(base + g);
       }
     }
   }
