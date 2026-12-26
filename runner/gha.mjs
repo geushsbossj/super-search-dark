@@ -2401,6 +2401,124 @@ async function main() {
             log(`ctest: ${pos.length} استعلام · جملة من جوه النص`);
             log(`ctest v3: أول واحد صح ${first}/${pos.length} · أول ٣ ${top3} · اتلقى ${got.length} · متوسط الرتبة ${mean}`);
             log(`ctest محتوى: الخريطة عرفت الهدف في ${mapHitN}/${pos.length}`);
+          // ── covtest:N — التغطية ولا الترتيب؟ ──
+          // نفس الجمل الداخلية بتاعة ctest، بس السؤال مختلف: كلمات الجملة
+          // معروفة لفهرس الكلمات أصلاً؟ قطع الهدف مسجّلة عليها؟ والهدف جوه
+          // تقاطع الكلمات؟ لو الهدف جوه التقاطع والبحث ما لقاهوش → ترتيب.
+          // لو مش جوه التقاطع (أو كلماته مش في الفهرس) → تغطية. أرقام بس.
+          } else if (q.startsWith('covtest:')) {
+            const n = Math.max(1, Math.min(40, Number(q.split(':')[1]) || 12));
+            const all = await store.recent(2000, scope ? { chat_id: scope } : {});
+            const done = (all || []).filter((r) => r.text_status === 'done' && String(r.text_excerpt || '').trim().length > 400);
+            const step = Math.max(1, Math.floor(done.length / n));
+            const sample = [];
+            for (let i = 0; i < done.length && sample.length < n; i += step) sample.push(done[i]);
+            // خريطة «ملف ← قطعه» من الحالة: مفيش أي تنزيل في القياس ده.
+            const piecesByUid = new Map();
+            try {
+              const pr = store.settingsPrefix ? await store.settingsPrefix('piece_uids_') : [];
+              for (const r0 of pr || []) {
+                const p0 = Number(String(r0.key || '').replace('piece_uids_', ''));
+                if (!Number.isFinite(p0)) continue;
+                for (const u of String(r0.value || '').split(' ')) {
+                  if (!u) continue;
+                  if (!piecesByUid.has(u)) piecesByUid.set(u, new Set());
+                  piecesByUid.get(u).add(p0);
+                }
+              }
+            } catch { /* القياس بيكمل بأرقام أقل */ }
+            // تغطية المكتبة كلها: كام ملف متقرا نصّه داخل فهرس الكلمات.
+            let libDone = 0;
+            let libNamed = 0;
+            let libIdx = 0;
+            for (const r0 of (all || [])) {
+              if (r0.text_status !== 'done') continue;
+              libDone += 1;
+              const ps = piecesByUid.get(String(r0.uid));
+              if (!ps || !ps.size) continue;
+              libNamed += 1;
+              for (const p0 of ps) { if (wiStore && wiStore.has && wiStore.has(p0)) { libIdx += 1; break; } }
+            }
+            const alt = (t) => (t.startsWith('\u0627\u0644') && t.length > 4 ? [t, t.slice(2)] : [t, `\u0627\u0644${t}`]);
+            const piecesOfWord = (w) => {
+              for (const v of alt(w)) {
+                const s0 = wiStore && wiStore.piecesFor ? wiStore.piecesFor(v) : null;
+                if (s0 && s0.size) return s0;
+              }
+              return null;
+            };
+            const tally = { noPiece: 0, wordMiss: 0, allWords: 0, onTarget: 0, inInter: 0, found: 0, first: 0, top3: 0 };
+            const interSizes = [];
+            let causeCov = 0;
+            let causeRank = 0;
+            for (const it of sample) {
+              const title = normalizeForSearch(it.clean_title || it.title || '');
+              const body = String(it.text_excerpt || '');
+              const words = body.split(/\s+/).map((w) => w.replace(/[^\p{L}\p{N}_]/gu, '')).filter(Boolean);
+              let phrase = '';
+              for (let i = 0; i + 4 <= words.length && i < 200; i += 1) {
+                const cand = words.slice(i, i + 4);
+                if (cand.some((w) => w.length < 5)) continue;
+                const ph = cand.join(' ');
+                if (title && title.includes(normalizeForSearch(ph))) continue;
+                phrase = ph;
+                if (cand.some((w) => w.length >= 7)) break;
+              }
+              if (!phrase) continue;
+              const toks = normalizeForSearch(phrase).split(' ').filter(Boolean);
+              const tps = piecesByUid.get(String(it.uid)) || new Set();
+              if (!tps.size) tally.noPiece += 1;
+              const per = toks.map(piecesOfWord);
+              const knownAll = per.every(Boolean);
+              if (knownAll) tally.allWords += 1; else tally.wordMiss += 1;
+              if (knownAll && per.every((s0) => [...tps].some((p0) => s0.has(p0)))) tally.onTarget += 1;
+              let inter = null;
+              for (const s0 of per.filter(Boolean)) inter = inter ? new Set([...inter].filter((x) => s0.has(x))) : new Set(s0);
+              interSizes.push(inter ? inter.size : 0);
+              const inInter = !!(inter && [...tps].some((p0) => inter.has(p0)));
+              if (inInter) tally.inInter += 1;
+              let p3 = -1;
+              try {
+                const r4 = await smartSearch(store, phrase, { limit: 50, filters: scope ? { chat_id: scope } : {}, rankV2: true });
+                const toks4 = r4.tokens || [];
+                const c4 = corpusRef && corpusRef.value;
+                let map4 = null;
+                try {
+                  const resolveUids4 = async (pieces) => {
+                    if (typeof store.settingsByKeys !== 'function') return [];
+                    const rr = await store.settingsByKeys((pieces || []).map((x) => `piece_uids_${x}`));
+                    const out = [];
+                    for (const r5 of rr || []) for (const u of String(r5.value || '').split(' ')) if (u) out.push(u);
+                    return out;
+                  };
+                  map4 = c4 && c4.mapMatches ? await c4.mapMatches(toks4.length ? toks4 : [phrase], { resolveUids: resolveUids4 }) : null;
+                } catch { map4 = null; }
+                let mapItems4 = [];
+                try {
+                  const pool4 = (map4 && map4.uids ? map4.uids.map(String) : []).slice(0, 300);
+                  const rows4 = typeof store.itemsByUids === 'function' ? await store.itemsByUids(pool4) : [];
+                  mapItems4 = (rows4 || []).map((r6) => ({ uid: r6.uid, title: r6.clean_title || r6.title, clean_title: r6.clean_title || r6.title }));
+                } catch { mapItems4 = []; }
+                const hits4 = c4 && c4.search ? c4.search(toks4.length ? toks4 : [phrase], { limit: 8 }) : [];
+                const order4 = orderResults({ phrase, tokens: toks4.length ? toks4 : [phrase], ranked: r4.items || [], map: mapItems4, hits: hits4 }).map((o) => String(o.uid));
+                p3 = order4.indexOf(String(it.uid)) + 1;
+              } catch { p3 = -1; }
+              if (p3 > 0) tally.found += 1;
+              if (p3 === 1) tally.first += 1;
+              if (p3 > 0 && p3 <= 3) tally.top3 += 1;
+              if (p3 === 1) continue;
+              if (inInter) causeRank += 1; else causeCov += 1;
+            }
+            interSizes.sort((a, b) => a - b);
+            const med = interSizes.length ? interSizes[Math.floor(interSizes.length / 2)] : 0;
+            log(`cov: ${sample.length} استعلام · قراية ${(all || []).length} ملف`);
+            log(`cov فهرس المكتبة: ${libIdx}/${libDone} ملف نصّه داخل فهرس الكلمات · ${libNamed} منهم عندهم خريطة قطع`);
+            log(`cov أ: الهدف من غير قطع معروفة ${tally.noPiece} · كلمات ناقصة من الفهرس ${tally.wordMiss}`);
+            log(`cov ب: كل الكلمات معروفة ${tally.allWords} · وكلها مسجّلة على قطع الهدف ${tally.onTarget}`);
+            log(`cov ج: الهدف جوه التقاطع ${tally.inInter} · وسيط التقاطع ${med} قطعة`);
+            log(`cov د: أول واحد ${tally.first} · أول ٣ ${tally.top3} · اتلقى ${tally.found}`);
+            log(`cov هـ: سبب الضياع — تغطية ${causeCov} · ترتيب ${causeRank}`);
+            log(`cov و: فهرس الكلمات ${wiStore ? wiStore.words() : 0} مدخل · ${wiStore ? wiStore.size() : 0} قطعة · مقطوع ${wiStore && wiStore.truncated ? wiStore.truncated() : '?'}`);
           } else if (q.startsWith('reltest:')) {
             const n = Math.max(1, Math.min(40, Number(q.split(':')[1]) || 10));
             const rows = (await store.recent(600, scope ? { chat_id: scope } : {}))
