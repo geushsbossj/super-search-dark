@@ -865,7 +865,7 @@ async function main() {
       onProgress: (got, total) => { idxState.wiGot = got; idxState.wiTotal = total; idxTick(); },
     }).then((r) => {
       // التغطية هي الرقم اللي بيقول إذا كان ربع الكوربس لسه مش قابل للبحث.
-      log(`📚 فهرس كلمات: ${r.words} كلمة · ${r.pieces} قطعة من ${(manifest || []).length} · تغطية ${(manifest || []).length ? Math.round((100 * r.pieces) / manifest.length) : 0}%`);
+      log(`📚 فهرس كلمات: ${r.words} كلمة · ${r.pieces} قطعة من ${(manifest || []).length} · تغطية ${(manifest || []).length ? Math.round((100 * r.pieces) / manifest.length) : 0}% · تحميل ${Math.round((Date.now() - idxStartedAt) / 1000)} ث`);
       if (wiStore.truncated && wiStore.truncated()) {
         // الخريطة وقفت عند السقف: الاختيار بيكمل بالبصمات، ولازم يبان في اللوج.
         log(`⚠️ فهرس الكلمات: الخريطة وقفت عند ${wiStore.maxWords} كلمة — البصمات بتكمّل اختيار القطع`);
@@ -913,22 +913,32 @@ async function main() {
   // التحميل بيبدأ مع بداية التشغيل زي الأول: المستخدم بيسأل في أي وقت،
   // وأول سؤال ما يستناش ٦ دقايق عشان الفهرس. الإشعارات فوق بتشتغل بس لو
   // استعلام لاقى التحميل لسه شغال.
-  startIndexes();
-
   // القطع اللي الخريطة عارفة أسماء ملفاتها. بتتحمّل مرة عند البداية، وبتكبر
   // مع كل قطعة تتفتح — فالتعبئة ما تعيدش فتح حاجة اتفتحت.
   const namedPieces = new Set();
+  // ⚠️ تجميع فهرس الكلمات بالمِلَف محتاج خريطة «قطعة ← ملف»، وهي بتتقرا
+  // هنا. التحميل بقى بيبدأ بعد القراية دي مش قبلها: أي حاجة بتتحمّل قبل
+  // اللي بتعتمد عليه بتفضل فاضية في صمت.
+  const pieceFiles = new Map();
   // القطع اللي عندها أسماء محفوظة — بنقراها مرة واحدة بدل استعلام لكل قطعة.
   try {
     const rows = store.settingsPrefix ? await store.settingsPrefix('piece_uids_') : [];
     for (const r of rows || []) {
       const n = Number(String(r.key || '').replace('piece_uids_', ''));
-      if (Number.isFinite(n)) namedPieces.add(n);
+      if (!Number.isFinite(n)) continue;
+      namedPieces.add(n);
+      const u = String(r.value || '').split(' ').find(Boolean);
+      if (u) pieceFiles.set(n, u);
     }
   } catch { /* التعبئة هتعيد المحاولة */ }
   // ⚠️ تشخيص لازق: الأسماء كانت بتتعبّى وترجع صفر في التشغيل اللي بعده،
   // والفرق بين «اتكتبت» و«اتحمّلت» مش باين من غير السطر ده.
   log(`🏷️ أسماء محمّلة عند البداية: ${namedPieces.size} قطعة`);
+  if (wiStore && wiStore.setPieceFiles) {
+    const grouped = wiStore.setPieceFiles(pieceFiles);
+    log(`🧮 تجميع فهرس الكلمات بالمِلَف: ${grouped ? `شغّال (${pieceFiles.size} قطعة عندها ملف)` : 'مقفول'}`);
+  }
+  startIndexes();
   // سقف التعبئة اليومي: ٤٠ جيجا في اليوم، ومحدش بيتنافس مع البحث أو القراية.
   const NAME_FILL_DAILY_MB = Math.max(0, Number(env.NAME_FILL_DAILY_MB || 40960));
   const corpus = createCorpus({
@@ -2448,6 +2458,7 @@ async function main() {
               return null;
             };
             const tally = { noPiece: 0, wordMiss: 0, allWords: 0, onTarget: 0, inInter: 0, found: 0, first: 0, top3: 0 };
+            const qms = [];
             const interSizes = [];
             let causeCov = 0;
             let causeRank = 0;
@@ -2478,6 +2489,7 @@ async function main() {
               const inInter = !!(inter && [...tps].some((p0) => inter.has(p0)));
               if (inInter) tally.inInter += 1;
               let p3 = -1;
+              const t1 = Date.now();
               try {
                 const r4 = await smartSearch(store, phrase, { limit: 50, filters: scope ? { chat_id: scope } : {}, rankV2: true });
                 const toks4 = r4.tokens || [];
@@ -2503,6 +2515,7 @@ async function main() {
                 const order4 = orderResults({ phrase, tokens: toks4.length ? toks4 : [phrase], ranked: r4.items || [], map: mapItems4, hits: hits4 }).map((o) => String(o.uid));
                 p3 = order4.indexOf(String(it.uid)) + 1;
               } catch { p3 = -1; }
+              qms.push(Date.now() - t1);
               if (p3 > 0) tally.found += 1;
               if (p3 === 1) tally.first += 1;
               if (p3 > 0 && p3 <= 3) tally.top3 += 1;
@@ -2519,6 +2532,8 @@ async function main() {
             log(`cov د: أول واحد ${tally.first} · أول ٣ ${tally.top3} · اتلقى ${tally.found}`);
             log(`cov هـ: سبب الضياع — تغطية ${causeCov} · ترتيب ${causeRank}`);
             log(`cov و: فهرس الكلمات ${wiStore ? wiStore.words() : 0} مدخل · ${wiStore ? wiStore.size() : 0} قطعة · مقطوع ${wiStore && wiStore.truncated ? wiStore.truncated() : '?'}`);
+            qms.sort((x, y) => x - y);
+            log(`cov ز: زمن الاستعلام — وسيط ${qms.length ? qms[Math.floor(qms.length / 2)] : '?'} مللي · أقصى ${qms.length ? qms[qms.length - 1] : '?'} مللي`);
           } else if (q.startsWith('reltest:')) {
             const n = Math.max(1, Math.min(40, Number(q.split(':')[1]) || 10));
             const rows = (await store.recent(600, scope ? { chat_id: scope } : {}))

@@ -94,6 +94,17 @@ export function createWordIndexStore({ download = null, upload = null, list = nu
   // القطع اللي اتضافت في التشغيل ده — دي بس اللي بتتحفظ (ملفات دلتا).
   const dirty = new Map();
   const blockAssets = new Map(); // block → { name, asset }
+  // ⚠️ تجربة تغطية (مقفولة افتراضيًا): الفهرس بيخزّن (كلمة × قطعة)، والكتاب
+  // هنا ~١١ قطعة، فنفس الكلمة في نفس الكتاب بتتخزن ١١ مرة. لو خريطة
+  // «قطعة ← ملف» من الحالة اتقدمت هنا، المدخلات بتتقلّص لـ(كلمة × كتاب)
+  // والتغطية تبقى كاملة من غير ما نلمس السقف. الافتراضي زي ما هو.
+  const groupByFile = String(process.env.WI_GROUP_BY_FILE || '') === '1';
+  let pieceFilesExternal = null;
+  function setPieceFiles(m) {
+    if (!groupByFile) return false;
+    pieceFilesExternal = m instanceof Map && m.size ? m : null;
+    return !!pieceFilesExternal;
+  }
   const failedBlocks = new Set();
   let listOk = true;
   let loadedFromRelease = false;
@@ -126,6 +137,10 @@ export function createWordIndexStore({ download = null, upload = null, list = nu
   // مفتاح المجموعة: الملف لو عارفينه، وإلا حزمة من ١٠ قطع متتالية. القطع
   // بتتكتب بالترتيب جوه الملف، فالحزمة ≈ ملف حتى لو الخريطة مش موجودة.
   function groupOf(piece) {
+    if (pieceFilesExternal) {
+      const f = pieceFilesExternal.get(Number(piece));
+      if (f) return `u:${f}`;
+    }
     const uids = pieceUids.get(piece);
     if (uids && uids.length) return `u:${uids[0]}`;
     return `b:${Math.floor(piece / WI_BUCKET)}`;
@@ -262,6 +277,14 @@ export function createWordIndexStore({ download = null, upload = null, list = nu
     if (sortedUpTo === n) return;
     if (n < 4096 || n - sortedUpTo > TAIL_SORT_AT) {
       vals.subarray(0, n).sort();
+      // ⚠️ المكرر بيتشال هنا: (كلمة × مجموعة) بتتضاف أكتر من مرة لما الكلمة
+      // تظهر في أكتر من قطعة من نفس الكتاب. التجميع بالمِلَف ما بيوفّرش حاجة
+      // غير لما المكرر ده يتشال — والترتيب بيخلي المكرر جنب بعضه.
+      let w = 0;
+      for (let i = 0; i < n; i += 1) {
+        if (w === 0 || vals[i] !== vals[w - 1]) { vals[w] = vals[i]; w += 1; }
+      }
+      n = w;
       sortedUpTo = n;
       // مضاعفة السعة بتسيب لحد ضعف الذاكرة فاضية؛ بعد الترتيب بنقصّرها.
       if (vals.length > n * 1.1) {
@@ -396,7 +419,7 @@ export function createWordIndexStore({ download = null, upload = null, list = nu
   const uidsFor = (num) => (pieceUids.get(Number(num)) || []).slice();
 
   return {
-    loadAll, has, piecesFor, groupsFor, unitsFor, piecesOfGroup, uidsFor, addPiece, save, missingBlocks,
+    loadAll, has, piecesFor, groupsFor, unitsFor, piecesOfGroup, uidsFor, addPiece, save, missingBlocks, setPieceFiles,
     // للاختبارات والقياس: عدد المجموعات (ملفات/حزم) اللي الفهرس بيعرفها.
     groups: () => groups.size,
     // عدّاد أزواج (كلمة × ملف) للبناء: الرقم اللي بيحدد حجم الشكل على مستوى

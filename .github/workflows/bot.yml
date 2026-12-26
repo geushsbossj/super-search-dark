@@ -277,6 +277,9 @@ jobs:
           RANK_PHRASE_BONUS: ${{ inputs.trace_text == 'rank3' && '140' || '' }}
           # تجربة ترتيب: trace_text=ord2 بيقدّم «الاستعلام كله في الاسم» طبقة.
           ORDER_PHRASE: ${{ inputs.trace_text == 'ord2' && '1' || '' }}
+          # تجربة تغطية: trace_text=grp1 بيجمّع فهرس الكلمات بالمِلَف بدل القطعة
+          # (مقفول افتراضيًا — الشغل العادي ما بيشوفهوش).
+          WI_GROUP_BY_FILE: ${{ inputs.trace_text == 'grp1' && '1' || '' }}
           # مؤقت: قياس زمن الرد مرة واحدة في التشغيل. بيتشال من هنا بعد ما الرقم
           # يتسجل، زي ما اتعمل مع SEARCH_SELFTEST فوق.
           LATENCY_SELFTEST: ${{ inputs.latency_selftest || '1' }}
