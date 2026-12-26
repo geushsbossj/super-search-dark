@@ -2345,7 +2345,7 @@ async function main() {
             const sample = [];
             for (let i = 0; i < rows.length && sample.length < n; i += step) sample.push(rows[i]);
             const acc = { v1: [], v2: [], v3: [] };
-            const diag = { inCand: 0, titleAll: 0, rivals: [], crowded: 0, map: [], content: 0 };
+            const diag = { inCand: 0, titleAll: 0, rivals: [], crowded: 0, map: [], content: 0, strong: [], ahead: [], inTop5: 0 };
             const searchTokensOf = (t) => normalizeForSearch(t).split(' ').filter(Boolean);
             for (const it of sample) {
               const words = String(it.clean_title || it.title || '').replace(/\.[A-Za-z0-9]{2,5}$/, '').split(/\s+/).filter(Boolean).slice(0, 3);
@@ -2374,6 +2374,22 @@ async function main() {
                   if (!t) return false;
                   return (ph && t.includes(ph)) || (toks3.length && toks3.every((q) => t.includes(q)));
                 }).slice(0, 5);
+                // تشخيص ترتيب الاسم: كام ملف بيطابق الاسم، وكام واحد
+                // قبل الهدف، وهل اللي قبله فيه الاستعلام نفسه في اسمه.
+                try {
+                  diag.strong.push(strong3.length);
+                  const ti = strong3.indexOf(String(it.uid));
+                  if (ti >= 0 && ti < 5) diag.inTop5 += 1;
+                  if (ti > 0) {
+                    let ahead = 0;
+                    for (let k = 0; k < ti; k += 1) {
+                      const rk = (r3.items || []).find((x) => String(x.uid) === String(strong3[k]));
+                      const t2 = normalizeForSearch(rk?.clean_title || rk?.title || '');
+                      if (t2 && ph && t2.includes(ph)) ahead += 1;
+                    }
+                    diag.ahead.push(ahead);
+                  } else if (ti === -1) diag.ahead.push(-1);
+                } catch { /* التشخيص مش قاتل */ }
                 const c = corpusRef && corpusRef.value;
                 const toksA = toks3.length ? toks3 : words;
                 // المسار الجديد: الخريطة بترد بالكتب اللي فيها الكلمات من غير
@@ -2460,6 +2476,13 @@ async function main() {
                 const skipped = mv.filter((x) => x.p > 50).length;
                 log(`reltest خريطة: عرفت الكلمات ${withMap}/${mv.length} · وسيط الملفات ${avgG} · أقصى قطع ${maxP} · تنزيل اتخطى ${skipped}`);
                 log(`reltest محتوى: الخريطة عرفت الهدف في ${diag.content || 0}/${mv.length}`);
+                try {
+                  const sv = (diag.strong || []).slice().sort((a, b) => a - b);
+                  const med = sv.length ? sv[Math.floor(sv.length / 2)] : 0;
+                  const ah = (diag.ahead || []).filter((x) => x >= 0);
+                  const meanAhead = ah.length ? (ah.reduce((a, b) => a + b, 0) / ah.length).toFixed(1) : '-';
+                  log(`reltest اسم: الهدف في أول ٥ ${diag.inTop5 || 0}/${mv.length} · وسيط مطابقات الاسم ${med} · متوسط اللي قبله ${meanAhead}`);
+                } catch { /* مش قاتل */ }
               }
             } catch { /* مش قاتل */ }
             try {
