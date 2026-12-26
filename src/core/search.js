@@ -412,6 +412,11 @@ export function qualifies(row, tokens, weights, opts = {}) {
  * بتفصل في التعادل بس. الحداثة كانت بتاخد ٥٠ نقطة، فملف جديد ملهوش علاقة
  * كان بيغلب مطابقة اسم قديمة.
  */
+// قوة دليل «الاستعلام كله موجود في الاسم». الافتراضي ٢٠ زي ما كان، والقياس
+// (٢٦ ديسمبر) بيشغّل ١٤٠ من مدخل موجود عشان نقارن على نفس الـ١٢ استعلام قبل
+// ما نغيّر الافتراضي.
+const PHRASE_TITLE_BONUS = Number(process.env.RANK_PHRASE_BONUS || 20) || 20;
+
 export function scoreRowV3(row, tokens, weights, phrase = '', opts = {}) {
   const docTokens = rowTokens(row);
   if (!docTokens.length || !tokens.length) return 0;
@@ -447,7 +452,7 @@ export function scoreRowV3(row, tokens, weights, phrase = '', opts = {}) {
     score *= Math.min(1, 0.45 + 0.15 * (hits - 1));
   }
   score += titleCov * 25;
-  if (ph && title && title.includes(ph)) score += 20;
+  if (ph && title && title.includes(ph)) score += PHRASE_TITLE_BONUS;
   if (ph && title === ph) score += 40;
   const ageDays = (Date.now() / 1000 - (Number(row.added_at) || 0)) / 86400;
   if (ageDays >= 0 && ageDays < 14) score += ((14 - ageDays) / 14) * 6;

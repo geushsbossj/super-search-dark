@@ -272,6 +272,9 @@ jobs:
           STATE_BRANCH: ${{ inputs.state_branch || '' }}
           # القياس اتسجل خلاص (طماطم ٣ نتايج على تغطية كاملة 129/129، وطماطمايه صفر على 146/146)،
           SEARCH_SELFTEST: ${{ inputs.search_selftest || '' }}
+          # قياس ترتيب الاسم: trace_text=rank3 بيرفع وزن «الاستعلام في الاسم»
+          # من ٢٠ لـ١٤٠ من غير ما يغيّر الافتراضي.
+          RANK_PHRASE_BONUS: ${{ inputs.trace_text == 'rank3' && '140' || '' }}
           # مؤقت: قياس زمن الرد مرة واحدة في التشغيل. بيتشال من هنا بعد ما الرقم
           # يتسجل، زي ما اتعمل مع SEARCH_SELFTEST فوق.
           LATENCY_SELFTEST: ${{ inputs.latency_selftest || '1' }}
