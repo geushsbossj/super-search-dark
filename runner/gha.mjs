@@ -2457,7 +2457,7 @@ async function main() {
               }
               return null;
             };
-            const tally = { noPiece: 0, wordMiss: 0, allWords: 0, onTarget: 0, inInter: 0, found: 0, first: 0, top3: 0 };
+            const tally = { noPiece: 0, pieceOut: 0, wordMiss: 0, allWords: 0, onTarget: 0, inInter: 0, found: 0, first: 0, top3: 0 };
             const qms = [];
             const interSizes = [];
             let causeCov = 0;
@@ -2479,6 +2479,10 @@ async function main() {
               const toks = normalizeForSearch(phrase).split(' ').filter(Boolean);
               const tps = piecesByUid.get(String(it.uid)) || new Set();
               if (!tps.size) tally.noPiece += 1;
+              // ⚠️ الرقم اللي بيفصل «متشافش أصلاً» عن «اتقصّ بالسقف»: قطعة
+              // الهدف موجودة في الفهرس (ليها بلوك) ولا لأ. الأول تنزيل،
+              // والتاني سقف.
+              if (tps.size && ![...tps].some((p0) => wiStore && wiStore.has && wiStore.has(p0))) tally.pieceOut += 1;
               const per = toks.map(piecesOfWord);
               const knownAll = per.every(Boolean);
               if (knownAll) tally.allWords += 1; else tally.wordMiss += 1;
@@ -2526,7 +2530,7 @@ async function main() {
             const med = interSizes.length ? interSizes[Math.floor(interSizes.length / 2)] : 0;
             log(`cov: ${sample.length} استعلام · قراية ${(all || []).length} ملف`);
             log(`cov فهرس المكتبة: ${libIdx}/${libDone} ملف نصّه داخل فهرس الكلمات · ${libNamed} منهم عندهم خريطة قطع`);
-            log(`cov أ: الهدف من غير قطع معروفة ${tally.noPiece} · كلمات ناقصة من الفهرس ${tally.wordMiss}`);
+            log(`cov أ: الهدف من غير قطع معروفة ${tally.noPiece} · قطعة الهدف مش في الفهرس ${tally.pieceOut} · كلمات ناقصة من الفهرس ${tally.wordMiss}`);
             log(`cov ب: كل الكلمات معروفة ${tally.allWords} · وكلها مسجّلة على قطع الهدف ${tally.onTarget}`);
             log(`cov ج: الهدف جوه التقاطع ${tally.inInter} · وسيط التقاطع ${med} قطعة`);
             log(`cov د: أول واحد ${tally.first} · أول ٣ ${tally.top3} · اتلقى ${tally.found}`);
