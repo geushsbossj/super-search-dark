@@ -2528,6 +2528,17 @@ async function main() {
             }
             interSizes.sort((a, b) => a - b);
             const med = interSizes.length ? interSizes[Math.floor(interSizes.length / 2)] : 0;
+            // تكلفة التغطية الحقيقية: حجم القطع اللي مش في الفهرس خالص.
+            // ده اللي بيتنزّل لو قررنا نكمّل الفهرسة، مش متوسط تقديري.
+            try {
+              let outBytes = 0; let outN = 0; let inBytes = 0; let inN = 0;
+              for (const m of manifest || []) {
+                const n0 = Number(m.n);
+                const bb = Number(m.bytes || 0);
+                if (wiStore && wiStore.has && wiStore.has(n0)) { inN += 1; inBytes += bb; } else { outN += 1; outBytes += bb; }
+              }
+              log(`cov ط: قطع مش في الفهرس ${outN} · ${Math.round(outBytes / 1073741824)} جيجا · في الفهرس ${inN} · ${Math.round(inBytes / 1073741824)} جيجا`);
+            } catch { /* القياس بيكمل */ }
             log(`cov: ${sample.length} استعلام · قراية ${(all || []).length} ملف`);
             log(`cov فهرس المكتبة: ${libIdx}/${libDone} ملف نصّه داخل فهرس الكلمات · ${libNamed} منهم عندهم خريطة قطع`);
             log(`cov أ: الهدف من غير قطع معروفة ${tally.noPiece} · قطعة الهدف مش في الفهرس ${tally.pieceOut} · كلمات ناقصة من الفهرس ${tally.wordMiss}`);
