@@ -87,7 +87,12 @@ export function createWordIndexStore({ download = null, upload = null, list = nu
   const groupIndex = new Map();      // groupKey → رقم صغير
   const pieceUids = new Map();       // piece → [uid]
   let filePairs = 0;                 // أزواج (كلمة × ملف) اللي اتضافت
-  let vals = new Float64Array(4096);
+  // ⚠️ الحجز المسبق لما السقف متحدد صراحة (WI_MAX_BYTES): النمو التدريجي
+  // بيعمل نسخة من المصفوفة كل ما تكبر، ولحظة النسخة الذاكرة بتتضاعف.
+  // القياس (٢٦ ديسمبر): سقف ٧ جيجا وصل ذروة ١٤.٤ جيجا وقتل التشغيل عند الحد
+  // الصلب — ومعظمها نسخة النمو مش الفهرس نفسه.
+  const prealloc = Number(process.env.WI_MAX_BYTES || 0) > 0;
+  let vals = new Float64Array(prealloc ? Math.floor(WI_BUDGET_BYTES / BYTES_PER_ENTRY) + 1 : 4096);
   let n = 0;
   let sortedUpTo = 0;
   let truncated = false;
@@ -115,12 +120,14 @@ export function createWordIndexStore({ download = null, upload = null, list = nu
   };
 
   function push(value) {
-    if ((n + 1) * BYTES_PER_ENTRY > budget()) { truncated = true; return false; }
+    const capEntries = Math.max(4096, Math.floor(budget() / BYTES_PER_ENTRY) + 1);
+    if (n + 1 > capEntries) { truncated = true; return false; }
     if (n === vals.length) {
+      // المصفوفة محجوزة للسقف خلاص: مفيش نسخة تانية، بنقف هنا.
+      if (vals.length >= capEntries) { truncated = true; return false; }
       // النمو: مضاعفة صغيرة في الأول، وبعد مليون مدخل زيادة ٢٥٪ (أو ٣٢ مليون
       // مدخل) — المضاعفة عند ٣٣٣ مليون معناها حجز ٢.١ جيجا زيادة في لحظة
       // واحدة فوق ١.٠٧ جيجا قديمة، وده اللي ممكن يوقع التشغيل.
-      const capEntries = Math.max(4096, Math.floor(budget() / BYTES_PER_ENTRY) + 1);
       const grow = vals.length < 1_000_000
         ? vals.length * 2
         : vals.length + Math.max(32_000_000, Math.floor(vals.length * 0.25));
