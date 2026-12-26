@@ -2337,7 +2337,71 @@ async function main() {
           // ٣ كلمات من اسمه ككويري، وبنشوف الملف نفسه طلع رقم كام. أرقام بس
           // في اللوج (مفيش أسماء)، وبنقيس الترتيب القديم والجديد على نفس
           // الاستعلامات عشان الفرق يبقى مقاس مش مظنون.
-          if (q.startsWith('reltest:')) {
+          // ── ctest:N — استعلام من جوه الكتاب ──
+          // reltest بيسأل باسم الملف، والاسم في الكوربس ده ملتبس (وسيط ٦
+          // ملفات بنفس أول ٣ كلمات)، فمش بيقيس اللي صاحب البوت بيشتكي منه.
+          // هنا الاستعلام جملة من جوه النص نفسه: إجابة واحدة صح ومفيش توأم.
+          if (q.startsWith('ctest:')) {
+            const n = Math.max(1, Math.min(30, Number(q.split(':')[1]) || 10));
+            const rows = (await store.recent(600, scope ? { chat_id: scope } : {}))
+              .filter((r) => r.text_status === 'done' && String(r.text_excerpt || '').trim().length > 400);
+            const step = Math.max(1, Math.floor(rows.length / n));
+            const sample = [];
+            for (let i = 0; i < rows.length && sample.length < n; i += step) sample.push(rows[i]);
+            const pos = [];
+            let mapHitN = 0;
+            for (const it of sample) {
+              const title = normalizeForSearch(it.clean_title || it.title || '');
+              const body = String(it.text_excerpt || '');
+              const words = body.split(/\s+/).map((w) => w.replace(/[^\p{L}\p{N}_]/gu, '')).filter(Boolean);
+              // جملة ٤ كلمات، أطول كلمة فيها ٥ حروف على الأقل، ومش موجودة في الاسم
+              let phrase = '';
+              for (let i = 0; i + 4 <= words.length && i < 200; i += 1) {
+                const cand = words.slice(i, i + 4);
+                if (cand.some((w) => w.length < 5)) continue;
+                const ph = cand.join(' ');
+                if (title && title.includes(normalizeForSearch(ph))) continue;
+                phrase = ph;
+                if (cand.some((w) => w.length >= 7)) break;
+              }
+              if (!phrase) { pos.push(-1); continue; }
+              let p3 = -1;
+              try {
+                const r4 = await smartSearch(store, phrase, { limit: 50, filters: scope ? { chat_id: scope } : {}, rankV2: true });
+                const toks4 = r4.tokens || [];
+                const c4 = corpusRef && corpusRef.value;
+                let map4 = null;
+                try {
+                  const resolveUids4 = async (pieces) => {
+                    if (typeof store.settingsByKeys !== 'function') return [];
+                    const rr = await store.settingsByKeys((pieces || []).map((x) => `piece_uids_${x}`));
+                    const out = [];
+                    for (const r5 of rr || []) for (const u of String(r5.value || '').split(' ')) if (u) out.push(u);
+                    return out;
+                  };
+                  map4 = c4 && c4.mapMatches ? await c4.mapMatches(toks4.length ? toks4 : [phrase], { resolveUids: resolveUids4 }) : null;
+                } catch { map4 = null; }
+                if (map4 && (map4.uids || []).some((u) => String(u) === String(it.uid))) mapHitN += 1;
+                let mapItems4 = [];
+                try {
+                  const pool4 = (map4 && map4.uids ? map4.uids.map(String) : []).slice(0, 300);
+                  const rows4 = typeof store.itemsByUids === 'function' ? await store.itemsByUids(pool4) : [];
+                  mapItems4 = (rows4 || []).map((r6) => ({ uid: r6.uid, title: r6.clean_title || r6.title, clean_title: r6.clean_title || r6.title }));
+                } catch { mapItems4 = []; }
+                const hits4 = c4 && c4.search ? c4.search(toks4.length ? toks4 : [phrase], { limit: 8 }) : [];
+                const order4 = orderResults({ phrase, tokens: toks4.length ? toks4 : [phrase], ranked: r4.items || [], map: mapItems4, hits: hits4 }).map((o) => String(o.uid));
+                p3 = order4.indexOf(String(it.uid)) + 1;
+              } catch { p3 = -1; }
+              pos.push(p3);
+            }
+            const got = pos.filter((x) => x > 0);
+            const first = pos.filter((x) => x === 1).length;
+            const top3 = pos.filter((x) => x > 0 && x <= 3).length;
+            const mean = got.length ? (got.reduce((a, b) => a + b, 0) / got.length).toFixed(1) : '-';
+            log(`ctest: ${pos.length} استعلام · جملة من جوه النص`);
+            log(`ctest v3: أول واحد صح ${first}/${pos.length} · أول ٣ ${top3} · اتلقى ${got.length} · متوسط الرتبة ${mean}`);
+            log(`ctest محتوى: الخريطة عرفت الهدف في ${mapHitN}/${pos.length}`);
+          } else if (q.startsWith('reltest:')) {
             const n = Math.max(1, Math.min(40, Number(q.split(':')[1]) || 10));
             const rows = (await store.recent(600, scope ? { chat_id: scope } : {}))
               .filter((r) => r.text_status === 'done' && String(r.clean_title || r.title || '').trim().length > 8);
