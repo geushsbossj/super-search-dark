@@ -120,10 +120,10 @@ export function createWordIndexStore({ download = null, upload = null, list = nu
   };
 
   function push(value) {
-    const capEntries = Math.max(4096, Math.floor(budget() / BYTES_PER_ENTRY) + 1);
-    if (n + 1 > capEntries) { truncated = true; return false; }
+    if ((n + 1) * BYTES_PER_ENTRY > budget()) { truncated = true; return false; }
     if (n === vals.length) {
       // المصفوفة محجوزة للسقف خلاص: مفيش نسخة تانية، بنقف هنا.
+      const capEntries = Math.max(4096, Math.floor(budget() / BYTES_PER_ENTRY) + 1);
       if (vals.length >= capEntries) { truncated = true; return false; }
       // النمو: مضاعفة صغيرة في الأول، وبعد مليون مدخل زيادة ٢٥٪ (أو ٣٢ مليون
       // مدخل) — المضاعفة عند ٣٣٣ مليون معناها حجز ٢.١ جيجا زيادة في لحظة

@@ -386,6 +386,15 @@ export function setExtLine(line) {
   if (t) latestExt = `${new Date().toISOString()} ${t}`;
 }
 
+// فهرس روابط الريلز (اسم ← رابط مباشر) بيتكتب في فرع الحالة عشان التشغيل
+// اللي بعده يقراه من غير ما يسأل الـ API — وده اللي بيمنع 403 لما حدّ
+// التوكن يخلص في نص تحميل الفهرس.
+let releaseUrlProvider = null;
+export function setReleaseUrlProvider(fn) {
+  releaseUrlProvider = fn;
+}
+let lastUrlCount = -1;
+
 export function setStatsLine(line) {
   const t = String(line || '').trim();
   if (t) latestStats = `${new Date().toISOString()} ${t}`;
@@ -406,6 +415,15 @@ export function startHeartbeat() {
           git(['add', '-f', 'stats.txt'], STATE_DIR);
         } catch { /* المرة الجاية */ }
       }
+      try {
+        const snap = releaseUrlProvider ? releaseUrlProvider() : null;
+        const count = snap && snap.names ? Object.keys(snap.names).length : 0;
+        if (count && count !== lastUrlCount) {
+          writeFileSync(join(STATE_DIR, 'relurls.json'), JSON.stringify(snap));
+          git(['add', '-f', 'relurls.json'], STATE_DIR);
+          lastUrlCount = count;
+        }
+      } catch { /* المرة الجاية */ }
       if (latestExt) {
         try {
           writeFileSync(join(STATE_DIR, 'ext.txt'), `${latestExt}\n`);
@@ -770,6 +788,7 @@ async function main() {
   // مسح واسع عند البداية: بيلقط أي ملف اترفع والبوت كان واقف
   await recoverNow('بداية التشغيل', true);
   const relStore = githubReleaseStore({ repo, token, tag: corpusTag, log: (m) => console.log(m) });
+  try { setReleaseUrlProvider(() => (relStore && relStore.urlSnapshot ? relStore.urlSnapshot() : null)); } catch { /* مش قاتل */ }
   let manifest = [];
   try { manifest = JSON.parse((await store.getSetting(manifestKey)) || '[]'); } catch { manifest = []; }
   // عدّاد القطع اللي البحث وصّلها (بين التشغيلات): التعبئة بتبدأ بالقطع دي

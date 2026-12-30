@@ -30,6 +30,25 @@ export function githubReleaseStore({
     'X-Api-Version': '2022-11-28',
     'User-Agent': 'reven-archive-bot',
   };
+  // ⚠️ القراءة من غير توكن: المستودع عام، وحدّ التوكن اللي جيت هَب بيديه
+  // للوركفلو ألف طلب في الساعة. تحميل فهرس الكلمات لوحده بيطلب مئات
+  // الملفات، فالتوكن كان بيخلص في نص التحميل ويرجع 403 — وساعتها الفهرس
+  // بيفضل صفر والبحث بيقع على الداتابيز بس (٣١ ديسمبر: تشغيلات كاملة
+  // بفهرس صفر). التوكن بقى للكتابة بس (رفع/حذف/فتح ريلز).
+  const anonHeaders = {
+    Accept: 'application/vnd.github+json',
+    'X-Api-Version': '2022-11-28',
+    'User-Agent': 'reven-archive-bot',
+  };
+  async function readFetch(url, init = {}) {
+    const merged = { ...(init || {}), headers: { ...anonHeaders, ...((init && init.headers) || {}) } };
+    const anon = await fetchImpl(url, merged);
+    if (anon.status !== 401 && anon.status !== 403) return anon;
+    // المجهول ٦٠ طلب في الساعة: لو خلص، بنجرب التوكن كخط تاني بدل ما نقع.
+    try {
+      return await fetchImpl(url, { ...(init || {}), headers: { ...headers, ...((init && init.headers) || {}) } });
+    } catch { return anon; }
+  }
   const baseTag = tag;
   const cap = Math.max(1, Number(maxAssetsPerRelease) || 900);
   const tagFor = (i) => (i === 1 ? baseTag : `${baseTag}-${i}`);
@@ -60,9 +79,35 @@ export function githubReleaseStore({
 
   // فهرس (اسم ← رابط) و(رقم ← رابط) مرة واحدة في التشغيل. التنزيل من الرابط
   // المباشر مش بيتحسب من حدّ طلبات الـ API.
+  // فهرس الروابط محفوظ في فرع الحالة (relurls.json) — قرايته من
+  // raw.githubusercontent مش طلب API أصلاً. من غيره كل تشغيل بيعيد بناء
+  // الفهرس بمئات الطلبات، وده اللي كان بيخلص الحد ويرجّع 403.
+  const urlCacheUrl = () => `https://raw.githubusercontent.com/${repo}/state/relurls.json`;
+  let urlCacheLoaded = false;
+  let urlCacheOk = false;
+  async function loadUrlCache() {
+    if (urlCacheLoaded) return urlCacheOk;
+    urlCacheLoaded = true;
+    try {
+      const r = await fetchImpl(`${urlCacheUrl()}?t=${Date.now()}`, { headers: { 'User-Agent': 'reven-archive-bot' } });
+      if (!r.ok) return false;
+      const j = await r.json();
+      for (const [n, u] of Object.entries(j.names || {})) if (n && u) urlByName.set(String(n), String(u));
+      for (const [i, u] of Object.entries(j.ids || {})) if (i && u) urlById.set(String(i), String(u));
+      urlCacheOk = urlByName.size > 0;
+      if (urlCacheOk) log(`🔗 فهرس روابط الريلز من الحالة: ${urlByName.size} ملف (من غير أي طلب API)`);
+      return urlCacheOk;
+    } catch { return false; }
+  }
+  function urlSnapshot() {
+    if (!urlByName.size) return null;
+    return { at: new Date().toISOString(), names: Object.fromEntries(urlByName), ids: Object.fromEntries(urlById) };
+  }
+
   async function ensureUrlIndex() {
     if (urlIndexPromise) return urlIndexPromise;
     urlIndexPromise = (async () => {
+      if (await loadUrlCache()) return;
       for (const rel of await ourReleases()) {
         for (const a of await assetsOfCached(rel.id)) {
           if (!a.url) continue;
@@ -78,7 +123,7 @@ export function githubReleaseStore({
   }
 
   async function findRelease(t) {
-    const res = await fetchImpl(`${api}/repos/${repo}/releases/tags/${encodeURIComponent(t)}`, { headers });
+    const res = await readFetch(`${api}/repos/${repo}/releases/tags/${encodeURIComponent(t)}`);
     if (res.status === 404) return null;
     if (!res.ok) throw new Error(`سؤال الريلز ${t} فشل: ${res.status}`);
     return res.json();
@@ -97,7 +142,7 @@ export function githubReleaseStore({
   async function assetsOf(id) {
     const out = [];
     for (let page = 1; page <= 30; page += 1) {
-      const res = await fetchImpl(`${api}/repos/${repo}/releases/${id}/assets?per_page=100&page=${page}`, { headers });
+      const res = await readFetch(`${api}/repos/${repo}/releases/${id}/assets?per_page=100&page=${page}`);
       if (!res.ok) throw new Error(`قايمة القطع فشلت: ${res.status}`);
       const body = await res.json();
       if (!Array.isArray(body) || !body.length) break;
@@ -133,7 +178,7 @@ export function githubReleaseStore({
 
   async function findAsset(releaseId, name) {
     for (let page = 1; page <= 30; page += 1) {
-      const res = await fetchImpl(`${api}/repos/${repo}/releases/${releaseId}/assets?per_page=100&page=${page}`, { headers });
+      const res = await readFetch(`${api}/repos/${repo}/releases/${releaseId}/assets?per_page=100&page=${page}`);
       if (!res.ok) throw new Error(`دوران على ${name} فشل: ${res.status}`);
       const body = await res.json();
       if (!Array.isArray(body) || !body.length) break;
@@ -183,7 +228,7 @@ export function githubReleaseStore({
   // والحجم اتسجل والبایتات لسه ما وصلتش (أو ضاعت) — والـ GET بيرجّع 404.
   async function assetState(id) {
     try {
-      const res = await fetchImpl(`${api}/repos/${repo}/releases/assets/${id}`, { headers });
+      const res = await readFetch(`${api}/repos/${repo}/releases/assets/${id}`);
       if (!res.ok) return { ok: false, state: `HTTP ${res.status}`, bytes: 0 };
       const j = await res.json();
       return { ok: String(j.state || '') === 'uploaded', state: String(j.state || '?'), bytes: Number(j.size || 0) };
@@ -244,6 +289,13 @@ export function githubReleaseStore({
         rel.assets += 1;
         log(`☁️ قطعة ${name} اترفعت واتأكدت (${(claimed / 1048576).toFixed(1)} ميجا · ${((Date.now() - tUp) / 1000).toFixed(0)} ث)`);
         if (nameIndex) nameIndex.set(String(name), { name: String(name), asset: id, bytes: claimed, release: rel.tag });
+        // الرابط المباشر معروف من الاسم والريلز: بنسجّله فورًا عشان الفهرس
+        // يفضل كامل في التشغيل ده قبل ما يتكتب في الحالة.
+        try {
+          const direct = `https://github.com/${repo}/releases/download/${rel.tag}/${encodeURIComponent(String(name))}`;
+          urlByName.set(String(name), direct);
+          urlById.set(id, direct);
+        } catch { /* مش قاتل */ }
         return { asset: id, bytes: claimed, release: rel.tag };
       }
       const text = await res.text().catch(() => '');
@@ -279,6 +331,13 @@ export function githubReleaseStore({
   // فبنقرا الريلز ونكمّل الناقص. الاسم المكرر بين ريلزين بيتاخد مرة واحدة
   // (الأقدم)، والقطعة نصها مكتوب ما بتتحسبش.
   async function list() {
+    // لو فهرس الروابط محفوظ في الحالة، القايمة بتتبني منه على طول: صفر طلبات
+    // API. ده المسار اللي بيمنع 403 في التشغيلات العادية.
+    if (await loadUrlCache()) {
+      const cached = [];
+      for (const [name, url] of urlByName) cached.push({ name, asset: '', bytes: 0, state: 'uploaded', url });
+      if (cached.length) return cached;
+    }
     const out = [];
     const seen = new Map();
     for (const rel of await ourReleases()) {
@@ -367,5 +426,5 @@ export function githubReleaseStore({
     throw err;
   }
 
-  return { upload, download, list, available: true, _reset: () => { current = null; nameIndex = null; } };
+  return { upload, download, list, urlSnapshot, available: true, _reset: () => { current = null; nameIndex = null; } };
 }
