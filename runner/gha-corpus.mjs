@@ -97,6 +97,15 @@ export function githubReleaseStore({
       // عشان ما ندورش عليها في الـ API كل مرة — الدوران عليها كان بياكل حدّ
       // التوكن ويوقّع سلسلة التشغيل بـ403.
       for (const n of (j.bad || [])) if (n) badNames.add(String(n));
+      // ملف منفصل لأن البوت بيعيد كتابة relurls.json كل حفظ، فأي تعديل
+      // عليه بيتمسح. bad-assets.json مش البوت اللي بيكتبه.
+      try {
+        const rb = await fetchImpl(`https://raw.githubusercontent.com/${repo}/state/bad-assets.json?t=${Date.now()}`, { headers: { 'User-Agent': 'reven-archive-bot' } });
+        if (rb.ok) {
+          const jb = await rb.json();
+          for (const n of (jb.bad || [])) if (n) badNames.add(String(n));
+        }
+      } catch { /* مش قاتل */ }
       for (const [i, u] of Object.entries(j.ids || {})) if (i && u) urlById.set(String(i), String(u));
       urlCacheOk = urlByName.size > 0;
       if (urlCacheOk) log(`🔗 فهرس روابط الريلز من الحالة: ${urlByName.size} ملف (من غير أي طلب API)`);
