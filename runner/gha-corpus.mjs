@@ -93,6 +93,10 @@ export function githubReleaseStore({
       if (!r.ok) return false;
       const j = await r.json();
       for (const [n, u] of Object.entries(j.names || {})) if (n && u) urlByName.set(String(n), String(u));
+      // الأسماء اللي حالتها مش uploaded (اسم من غير بايتات): بنعرفها من الحالة
+      // عشان ما ندورش عليها في الـ API كل مرة — الدوران عليها كان بياكل حدّ
+      // التوكن ويوقّع سلسلة التشغيل بـ403.
+      for (const n of (j.bad || [])) if (n) badNames.add(String(n));
       for (const [i, u] of Object.entries(j.ids || {})) if (i && u) urlById.set(String(i), String(u));
       urlCacheOk = urlByName.size > 0;
       if (urlCacheOk) log(`🔗 فهرس روابط الريلز من الحالة: ${urlByName.size} ملف (من غير أي طلب API)`);
@@ -101,7 +105,7 @@ export function githubReleaseStore({
   }
   function urlSnapshot() {
     if (!urlByName.size) return null;
-    return { at: new Date().toISOString(), names: Object.fromEntries(urlByName), ids: Object.fromEntries(urlById) };
+    return { at: new Date().toISOString(), names: Object.fromEntries(urlByName), ids: Object.fromEntries(urlById), bad: [...badNames] };
   }
 
   async function ensureUrlIndex() {
@@ -348,6 +352,7 @@ export function githubReleaseStore({
         if (a.state !== 'uploaded') {
           if (!stubNames.has(a.name)) {
             stubNames.add(a.name);
+            badNames.add(a.name);
             log(`⚠️ ${a.name} على ${rel.tag} حالته «${a.state}» — اسم من غير بايتات، مش بيتحسب`);
           }
           continue;
@@ -371,6 +376,8 @@ export function githubReleaseStore({
   // دقيقة أو أكتر. ١٢ قطعة ناقصة كانت بتوقف التنزيل دقايق كل ما تعدي عليها.
   const missingNames = new Set();
   const stubNames = new Set();
+  // أسماء معروفة من الحالة إنها بلا بايتات: مفيش أي طلب API عليها.
+  const badNames = new Set();
 
   async function download(assetId, name = null) {
     // الطريق الرخيص الأول: الرابط المباشر من فهرس مرة واحدة. الـ API
@@ -392,6 +399,11 @@ export function githubReleaseStore({
       if (!name) throw new Error(`تنزيل القطعة ${assetId} فشل: ${res.status}`);
     }
     if (!name) throw new Error('تنزيل قطعة من غير id ولا اسم');
+    if (badNames.has(name)) {
+      const err = new Error(`القطعة ${name} اسمها محجوز وبايتاتها مش متخزنة`);
+      err.notFound = true;
+      throw err;
+    }
     if (missingNames.has(name)) {
       const err = new Error(`القطعة ${name} مش موجودة في أي ريلز`);
       err.notFound = true;
