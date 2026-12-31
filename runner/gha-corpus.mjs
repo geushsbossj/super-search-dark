@@ -387,6 +387,7 @@ export function githubReleaseStore({
   const stubNames = new Set();
   // أسماء معروفة من الحالة إنها بلا بايتات: مفيش أي طلب API عليها.
   const badNames = new Set();
+  let skippedByIndex = 0;
 
   async function download(assetId, name = null) {
     // الطريق الرخيص الأول: الرابط المباشر من فهرس مرة واحدة. الـ API
@@ -408,6 +409,16 @@ export function githubReleaseStore({
       if (!name) throw new Error(`تنزيل القطعة ${assetId} فشل: ${res.status}`);
     }
     if (!name) throw new Error('تنزيل قطعة من غير id ولا اسم');
+    // ⚠️ لو فهرس الروابط اتحمّل من الحالة والاسم مش جواه، يبقى الأصل ده
+    // مش موجود ببايتات (حالته starter أو اتشال). الدوران على الـ API وراه
+    // كان بيكلف ~٢٥ طلب لكل أصل ويخلّص حدّ التوكن ويوقّع التشغيل بـ403.
+    if (urlCacheOk && name && !urlByName.has(String(name))) {
+      skippedByIndex += 1;
+      if (skippedByIndex <= 5) log(`🛑 ${name} مش في فهرس الروابط — اتخطى من غير أي طلب API`);
+      const err = new Error(`القطعة ${name} مش في فهرس الروابط`);
+      err.notFound = true;
+      throw err;
+    }
     if (badNames.has(name)) {
       const err = new Error(`القطعة ${name} اسمها محجوز وبايتاتها مش متخزنة`);
       err.notFound = true;
